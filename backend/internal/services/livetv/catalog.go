@@ -183,7 +183,13 @@ func buildCatalog(ctx context.Context, client, lanClient *http.Client, st Settin
 	}
 
 	byID := map[string]*Channel{}
+	raw := make(map[string]rawChannel, len(channels))
 	for _, rc := range channels {
+		raw[rc.ID] = rc
+		// iptv-org calls the United Kingdom "UK"; settings use ISO "GB".
+		if strings.EqualFold(rc.Country, "UK") {
+			rc.Country = "GB"
+		}
 		if rc.IsNSFW || rc.Closed != nil || !countries[strings.ToUpper(rc.Country)] {
 			continue
 		}
@@ -270,6 +276,15 @@ func buildCatalog(ctx context.Context, client, lanClient *http.Client, st Settin
 			continue
 		}
 		cat.Channels = append(cat.Channels, yc)
+	}
+
+	// Free-TV: a curated list of channels that are free for everyone. It adds
+	// backup streams for channels above and channels iptv-org doesn't have.
+	if st.FreeTV {
+		if entries, err := fetchM3UEntries(ctx, client, FreeTVPlaylist); err == nil {
+			mergeFreeTV(cat, entries, raw, countries, excluded)
+			cat.Source += " + Free-TV"
+		}
 	}
 
 	for _, pl := range st.CustomPlaylists {

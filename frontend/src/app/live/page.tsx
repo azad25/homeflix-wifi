@@ -13,11 +13,16 @@ interface Facet {
 }
 
 const flag = (cc: string) =>
-  cc.length === 2 && cc !== "ZZ" ? String.fromCodePoint(...cc.toUpperCase().split("").map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)) : "📺";
+  cc.length === 2 && cc !== "ZZ"
+    ? String.fromCodePoint(...cc.toUpperCase().split("").map((c) => 0x1f1e6 + c.charCodeAt(0) - 65))
+    : cc === "INT"
+      ? "🌐"
+      : "📺";
 
 let regionNames: Intl.DisplayNames | null = null;
 const countryName = (cc: string) => {
   if (cc === "ZZ") return "My Channels";
+  if (cc === "INT") return "International";
   try {
     regionNames = regionNames || new Intl.DisplayNames(["en"], { type: "region" });
     return regionNames.of(cc) || cc;

@@ -29,19 +29,47 @@ type Settings struct {
 	OfficialYouTube bool `json:"official_youtube"`
 	// Extra YouTube live channels added by the admin.
 	YouTubeChannels []YouTubeChannel `json:"youtube_channels"`
+	// The Free-TV playlist: hand-picked free channels (over the air, or
+	// free online like Pluto TV and Samsung TV Plus) for the selected
+	// countries, plus world channels under "International".
+	FreeTV bool `json:"free_tv"`
+	// SourcesVersion lets an update turn new sources on once for existing
+	// installs (0 = settings saved before Free-TV and International).
+	SourcesVersion int `json:"sources_version"`
 }
 
-// DefaultSettings: Bangladesh, India, USA, China, Korea, major EU countries
-// and Arab countries.
+// currentSourcesVersion: 1 added Free-TV and the International group.
+const currentSourcesVersion = 1
+
+// migrateSources turns on sources added since the settings were saved,
+// once, so an update brings the new channels without a trip to Settings.
+func migrateSources(st *Settings) bool {
+	if st.SourcesVersion >= currentSourcesVersion {
+		return false
+	}
+	if st.SourcesVersion < 1 {
+		st.FreeTV = true
+		if !contains(st.Countries, InternationalCountry) {
+			st.Countries = append(st.Countries, InternationalCountry)
+		}
+	}
+	st.SourcesVersion = currentSourcesVersion
+	return true
+}
+
+// DefaultSettings: Bangladesh, India, USA, China, Korea, major EU countries,
+// Arab countries and international channels.
 func DefaultSettings() Settings {
 	return Settings{
 		Enabled:           true,
-		Countries:         []string{"BD", "IN", "US", "CN", "KR", "GB", "FR", "DE", "ES", "IT", "NL", "SA", "AE", "QA", "EG", "KW", "LB"},
+		Countries:         []string{"BD", "IN", "US", "CN", "KR", "GB", "FR", "DE", "ES", "IT", "NL", "SA", "AE", "QA", "EG", "KW", "LB", InternationalCountry},
 		ExcludeCategories: []string{},
 		CustomPlaylists:   []string{},
 		HideOffline:       true,
 		OfficialYouTube:   true,
 		YouTubeChannels:   []YouTubeChannel{},
+		FreeTV:            true,
+		SourcesVersion:    currentSourcesVersion,
 	}
 }
 
@@ -79,7 +107,19 @@ func NewService() *Service {
 	}
 	s.yt = newYTResolver(newClient(false, 20*time.Second))
 	s.settings = DefaultSettings()
-	_ = s.store.load("settings.json", &s.settings)
+	if err := s.store.load("settings.json", &s.settings); err == nil {
+		// Saved before newer sources existed (no sources_version yet).
+		var saved struct {
+			SourcesVersion *int `json:"sources_version"`
+		}
+		_ = s.store.load("settings.json", &saved)
+		if saved.SourcesVersion == nil {
+			s.settings.SourcesVersion = 0
+		}
+		if migrateSources(&s.settings) {
+			_ = s.store.save("settings.json", s.settings)
+		}
+	}
 	var cat Catalog
 	if err := s.store.load("catalog.json", &cat); err == nil {
 		s.setCatalog(&cat)
@@ -134,6 +174,11 @@ func (s *Service) UpdateSettings(st Settings) error {
 	}
 	s.mu.Lock()
 	old := s.settings
+	if st.SourcesVersion < old.SourcesVersion {
+		// An older settings page doesn't know about newer sources: don't
+		// switch them back on behind the user's back.
+		st.SourcesVersion = old.SourcesVersion
+	}
 	s.settings = st
 	s.mu.Unlock()
 	if err := s.store.save("settings.json", st); err != nil {
@@ -142,7 +187,7 @@ func (s *Service) UpdateSettings(st Settings) error {
 	if strings.Join(old.Countries, ",") != strings.Join(st.Countries, ",") ||
 		strings.Join(old.ExcludeCategories, ",") != strings.Join(st.ExcludeCategories, ",") ||
 		strings.Join(old.CustomPlaylists, "\n") != strings.Join(st.CustomPlaylists, "\n") ||
-		old.OfficialYouTube != st.OfficialYouTube || fmt.Sprint(old.YouTubeChannels) != fmt.Sprint(st.YouTubeChannels) {
+		old.OfficialYouTube != st.OfficialYouTube || old.FreeTV != st.FreeTV || fmt.Sprint(old.YouTubeChannels) != fmt.Sprint(st.YouTubeChannels) {
 		s.Refresh()
 	}
 	return nil
