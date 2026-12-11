@@ -1,11 +1,16 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 
 	"homeflix-backend/internal/models"
 	"gorm.io/gorm"
 )
+
+// ErrBuiltInPage is returned when a change would delete or re-route the
+// built-in Home page.
+var ErrBuiltInPage = errors.New("the built-in Home page can't be deleted or re-routed")
 
 type PageService struct {
 	db *gorm.DB
@@ -17,6 +22,41 @@ func NewPageService(db *gorm.DB) *PageService {
 
 func (s *PageService) Migrate() error {
 	return models.MigratePageTables(s.db)
+}
+
+// EnsureHomePage makes sure the built-in Home page ("home") is listed with
+// the other pages, so its widgets can be edited from Settings > Pages. Home
+// already has its own menu entry, so it stays out of the dynamic nav.
+func (s *PageService) EnsureHomePage() error {
+	var page models.Page
+	err := s.db.Where("slug = ?", models.WidgetPageHome).First(&page).Error
+	if err == gorm.ErrRecordNotFound {
+		page = models.Page{
+			Slug:        models.WidgetPageHome,
+			Title:       "Home",
+			Description: "The home page: its widgets show below the hero and rows",
+			NavOrder:    0,
+		}
+		if err := s.db.Create(&page).Error; err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if page.IsDefault && !page.IsNavVisible && !page.IsHomePage {
+		return nil
+	}
+	// A map, so false is written (the columns default to true).
+	return s.db.Model(&page).Updates(map[string]interface{}{
+		"is_default":     true,
+		"is_nav_visible": false,
+		"is_home_page":   false,
+	}).Error
+}
+
+// isBuiltIn reports whether a page is the built-in Home page.
+func isBuiltIn(page *models.Page) bool {
+	return page.Slug == models.WidgetPageHome
 }
 
 func (s *PageService) GetAllPages() ([]models.Page, error) {
@@ -56,6 +96,16 @@ func (s *PageService) Update(slug string, updates map[string]interface{}) (*mode
 	if err != nil {
 		return nil, err
 	}
+	if isBuiltIn(page) {
+		// The built-in Home page keeps its slug and its place: it is the home
+		// page already and has its own menu entry.
+		for _, k := range []string{"slug", "is_home_page", "is_nav_visible", "is_default"} {
+			delete(updates, k)
+		}
+		if len(updates) == 0 {
+			return page, nil
+		}
+	}
 	
 	// If setting this page as home page, unset any other home page first
 	if isHomePage, ok := updates["is_home_page"].(bool); ok && isHomePage {
@@ -80,6 +130,9 @@ func (s *PageService) Delete(slug string) error {
 	if err != nil {
 		return err
 	}
+	if isBuiltIn(page) {
+		return ErrBuiltInPage
+	}
 	// Optional: reassign widgets referencing this page to 'home'
 	if err := s.db.Model(&models.Widget{}).Where("page = ?", page.Slug).Update("page", models.WidgetPageHome).Error; err != nil {
 		return fmt.Errorf("failed to reassign widgets: %w", err)
@@ -101,6 +154,9 @@ func (s *PageService) GetHomePage() (*models.Page, error) {
 
 // SetHomePage sets a page as the home page (unsets any previous home page)
 func (s *PageService) SetHomePage(slug string) (*models.Page, error) {
+	if slug == models.WidgetPageHome {
+		return nil, ErrBuiltInPage
+	}
 	// Unset any existing home page
 	if err := s.db.Model(&models.Page{}).Where("is_home_page = ?", true).Updates(map[string]interface{}{
 		"is_home_page": false,

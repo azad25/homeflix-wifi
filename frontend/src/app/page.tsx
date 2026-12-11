@@ -113,31 +113,37 @@ export default function Home() {
     <div className="min-h-screen bg-black">
       <Navbar onSearch={handleSearch} />
 
-      {/* HomeflixHero Section - Enhanced hero with preview clips and YouTube trailers */}
-      <MemoizedHomeflixHero onPlay={handlePlay} onInfo={handleInfo} maxMovies={10} paused={isPlayerOpen} />
-
-      {/* Personalised rows learned from watch history */}
-      <ErrorBoundary>
-        <div className="relative z-10 pt-6">
-          <ForYouShelves />
-        </div>
-      </ErrorBoundary>
-
-      {/* What everyone's watching (TMDB); hover plays the trailer */}
-      <div className="relative z-10 space-y-10 pt-10 md:space-y-12">
-        <ErrorBoundary>
-          <ComingSoonShowcase />
-        </ErrorBoundary>
-        <TMDBShelf name="trending" subtitle="Movies and shows everyone's watching" />
-        <TMDBShelf name="now-playing" />
+      {/* HomeflixHero Section - Enhanced hero with preview clips and YouTube trailers.
+          The hero is the only trailer on Home that plays with sound. */}
+      <div data-hfx-hero="">
+        <MemoizedHomeflixHero onPlay={handlePlay} onInfo={handleInfo} maxMovies={10} paused={isPlayerOpen} />
       </div>
 
-      {/* Widgets configured for the home page (Settings > Pages/Widgets).
-          This was dropped by mistake in an unrelated commit, which left the
-          home page as a lone hero and hid every "home" widget. */}
-      <ErrorBoundary>
-        <BackendWidgetRenderer page="home" className="relative z-10 space-y-10 pb-20 pt-6 md:space-y-12" />
-      </ErrorBoundary>
+      {/* Everything below the hero is a trailer zone (see lib/youtube.ts):
+          its trailers play muted, only while on screen, and start when you
+          scroll to them. Sound only comes from their own unmute button. */}
+      <div data-hfx-trailer="" className="pb-20">
+        {/* Personalised rows learned from watch history */}
+        <ErrorBoundary>
+          <div className="relative z-10 pt-6">
+            <ForYouShelves />
+          </div>
+        </ErrorBoundary>
+
+        {/* What everyone's watching (TMDB); hover plays the trailer */}
+        <div className="relative z-10 space-y-10 pt-10 md:space-y-12">
+          <ErrorBoundary>
+            <ComingSoonShowcase />
+          </ErrorBoundary>
+          <TMDBShelf name="trending" subtitle="Movies and shows everyone's watching" />
+          <TMDBShelf name="now-playing" />
+        </div>
+
+        {/* Widgets for the home page: edit them in Settings > Pages > Home. */}
+        <ErrorBoundary>
+          <BackendWidgetRenderer page="home" className="relative z-10 space-y-10 pt-6 md:space-y-12" />
+        </ErrorBoundary>
+      </div>
 
       {/* Video Player Modal */}
       {selectedMedia && (

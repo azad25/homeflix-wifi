@@ -345,14 +345,18 @@ export default function PageManager() {
           <div className="p-6 text-white/60">No pages yet.</div>
         ) : (
           <div className="divide-y divide-white/10">
-            {pages.map((p) => (
+            {pages.map((p) => {
+              // The built-in Home page: its widgets are editable like any
+              // other page, but it can't be deleted, hidden or re-routed.
+              const builtInHome = p.slug === "home";
+              return (
               <div key={p.slug} className="p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div>
                       <div className="text-white font-medium flex items-center gap-2">
                         {p.title} <span className="text-white/50">/ {p.slug}</span>
-                        {p.is_home_page && (
+                        {(p.is_home_page || builtInHome) && (
                           <span className="px-2 py-0.5 bg-white rounded text-black text-xs font-semibold">
                             HOME PAGE
                           </span>
@@ -362,6 +366,7 @@ export default function PageManager() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {!builtInHome && (
                     <label className="flex items-center gap-2 text-white/80 text-sm px-3 py-1.5 bg-white/5 hover:bg-white/10 rounded-lg border border-white/10 cursor-pointer transition-colors">
                       <input
                         type="checkbox"
@@ -371,12 +376,14 @@ export default function PageManager() {
                       />
                       Set as Home
                     </label>
-                    <a href={`/${p.slug}`} target="_blank" rel="noopener noreferrer" className="px-2 py-1 bg-white/10 hover:bg-white/15 rounded-lg border border-white/10 text-white/80 flex items-center gap-1 text-xs">
+                    )}
+                    <a href={builtInHome ? "/" : `/${p.slug}`} target="_blank" rel="noopener noreferrer" className="px-2 py-1 bg-white/10 hover:bg-white/15 rounded-lg border border-white/10 text-white/80 flex items-center gap-1 text-xs">
                       <ExternalLink className="w-4 h-4" /> View
                     </a>
                     <button onClick={() => handleManageWidgets(p.slug)} className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-lg border border-white/10 text-white text-sm flex items-center gap-2">
                       <Settings className="w-4 h-4" /> Manage Widgets
                     </button>
+                    {!builtInHome && (
                     <button
                       onClick={() => toggleVisible(p.slug, p.is_nav_visible)}
                       className="px-2 py-1 bg-white/10 hover:bg-white/15 rounded-lg border border-white/10"
@@ -385,9 +392,12 @@ export default function PageManager() {
                     >
                       {p.is_nav_visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
                     </button>
+                    )}
+                    {!builtInHome && (
                     <button onClick={() => deletePage(p.slug)} className="px-2 py-1 bg-white/10 hover:bg-white/20 rounded-lg border border-white/10 text-white">
                       <Trash2 className="w-4 h-4" />
                     </button>
+                    )}
                   </div>
                 </div>
 
@@ -496,7 +506,8 @@ export default function PageManager() {
                   )}
                 </AnimatePresence>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

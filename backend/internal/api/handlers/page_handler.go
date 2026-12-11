@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"homeflix-backend/internal/models"
@@ -63,7 +64,14 @@ func (h *PageHandler) Update(c *gin.Context) {
 func (h *PageHandler) Delete(c *gin.Context) {
 	slug := c.Param("slug")
 	if slug == "" { c.JSON(http.StatusBadRequest, gin.H{"error": "slug required"}); return }
-	if err := h.service.Delete(slug); err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()}); return }
+	if err := h.service.Delete(slug); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, services.ErrBuiltInPage) {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 }
 
