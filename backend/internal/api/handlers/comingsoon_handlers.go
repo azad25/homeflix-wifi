@@ -25,6 +25,7 @@ type ComingSoonItem struct {
 	DaysUntil    int      `json:"days_until"`
 	PosterURL    string   `json:"poster_url"`
 	BackdropURL  string   `json:"backdrop_url"`
+	LogoURL      string   `json:"logo_url,omitempty"` // TMDB title logo, once the next refresh has fetched it
 	Genres       []string `json:"genres"`
 	Cast         []string `json:"cast"`
 	Studio       string   `json:"studio,omitempty"`
@@ -54,7 +55,7 @@ func tmdbImg(p, size string) string {
 func comingSoonView(e comingsoon.Entry, notify map[string]string) ComingSoonItem {
 	v := ComingSoonItem{TMDBID: e.TMDBID, MediaType: e.MediaType, Title: e.Title, Overview: e.Overview, Tagline: e.Tagline,
 		ReleaseDate: e.ReleaseDate, ReleaseLabel: e.ReleaseLabel, Season: e.Season, PosterURL: tmdbImg(e.PosterPath, "w500"),
-		BackdropURL: tmdbImg(e.BackdropPath, "w1280"), Genres: e.Genres, Cast: e.Cast, Studio: e.Studio, Rank: e.Rank}
+		BackdropURL: tmdbImg(e.BackdropPath, "w1280"), LogoURL: tmdbImg(e.LogoPath, "w500"), Genres: e.Genres, Cast: e.Cast, Studio: e.Studio, Rank: e.Rank}
 	if t, err := time.Parse("2006-01-02", e.ReleaseDate); err == nil {
 		v.DaysUntil = int(time.Until(t).Hours()/24) + 1
 	}

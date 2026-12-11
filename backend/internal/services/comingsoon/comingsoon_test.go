@@ -251,3 +251,19 @@ func TestExcludesTheatricalAndLibraryTitles(t *testing.T) {
 		t.Fatalf("picked %+v %v", got, err)
 	}
 }
+
+func TestBestLogoPrefersEnglishPNG(t *testing.T) {
+	en, fr := "en", "fr"
+	got := bestLogo([]logo{
+		{FilePath: "/fr.png", Language: &fr, VoteAverage: 9, Width: 2000},
+		{FilePath: "/null.png", Language: nil, VoteAverage: 8, Width: 1000},
+		{FilePath: "/en.svg", Language: &en, VoteAverage: 10, Width: 3000},
+		{FilePath: "/en.png", Language: &en, VoteAverage: 5, Width: 500},
+	})
+	if got != "/en.png" {
+		t.Fatalf("got %q", got)
+	}
+	if bestLogo([]logo{{FilePath: "/null.png"}}) != "/null.png" || bestLogo(nil) != "" {
+		t.Fatal("language-free logo is the fallback; no logos gives none")
+	}
+}
