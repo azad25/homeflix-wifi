@@ -560,8 +560,9 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 
 		// Coming Soon: the 10 most anticipated upcoming movies and series, with
 		// trailers downloaded for smooth playback (docs/COMING_SOON.md).
+		var comingSoon *comingsoon.Service // nil without TMDB; the screen saver then shows new arrivals only
 		if tmdbService != nil {
-			comingSoon := comingsoon.New(tmdbService)
+			comingSoon = comingsoon.New(tmdbService)
 			// Never feature what the library already has (movie, new series,
 			// or that new season).
 			comingSoon.InLibrary = func(mediaType string, tmdbID, season int) bool {
@@ -592,6 +593,8 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 			api.PUT("/admin/comingsoon/settings", handlers.UpdateComingSoonSettings(comingSoon))
 			api.POST("/admin/comingsoon/ytdlp", handlers.UpdateComingSoonTool(comingSoon))
 		}
+		// TV app screen saver: upcoming trailers mixed with clips of new arrivals.
+		api.GET("/screensaver", handlers.GetScreensaver(comingSoon, mediaService))
 		api.GET("/autodownload/settings", handlers.GetAutoDownloadSettings(autoDL))
 		api.PUT("/autodownload/settings", handlers.UpdateAutoDownloadSettings(autoDL))
 

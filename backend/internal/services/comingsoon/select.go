@@ -35,6 +35,7 @@ type Candidate struct {
 	Score        float64  `json:"score"`
 	YouTubeID    string   `json:"youtube_id"`
 	TrailerName  string   `json:"trailer_name,omitempty"`
+	LogoPath     string   `json:"logo_path,omitempty"` // TMDB title-treatment logo (TV screen saver, heroes)
 }
 
 func (c Candidate) Key() string { return fmt.Sprintf("%s-%d", c.MediaType, c.TMDBID) }
@@ -56,6 +57,39 @@ type video struct {
 	Official    bool   `json:"official"`
 	Language    string `json:"iso_639_1"`
 	PublishedAt string `json:"published_at"`
+}
+
+// logo is one TMDB title-treatment image (from append_to_response=images).
+type logo struct {
+	FilePath    string  `json:"file_path"`
+	Language    *string `json:"iso_639_1"`
+	VoteAverage float64 `json:"vote_average"`
+	Width       int     `json:"width"`
+}
+
+// imageQuery asks TMDB for English and language-free logos only.
+const imageLanguages = "en,null"
+
+// bestLogo picks the title logo to show: English over language-free, PNG over
+// SVG (TV apps can't draw SVG), then the best voted and widest.
+func bestLogo(ls []logo) string {
+	best, bestScore := "", -1.0
+	for _, l := range ls {
+		if l.FilePath == "" {
+			continue
+		}
+		s := l.VoteAverage + float64(l.Width)/100000
+		if l.Language != nil && *l.Language == "en" {
+			s += 100
+		}
+		if strings.HasSuffix(strings.ToLower(l.FilePath), ".png") {
+			s += 50
+		}
+		if s > bestScore {
+			best, bestScore = l.FilePath, s
+		}
+	}
+	return best
 }
 
 // bestTrailer: official English YouTube trailer, newest first; then any
@@ -226,6 +260,7 @@ func PickMovies(t TMDB, now time.Time, want int, skip Skip) ([]Candidate, error)
 			ProductionCompanies []struct{ Name string }     `json:"production_companies"`
 			Credits             struct{ Cast []castMember } `json:"credits"`
 			Videos              struct{ Results []video }   `json:"videos"`
+			Images              struct{ Logos []logo }      `json:"images"`
 			ReleaseDates        struct {
 				Results []struct {
 					ISO   string `json:"iso_3166_1"`
@@ -236,7 +271,7 @@ func PickMovies(t TMDB, now time.Time, want int, skip Skip) ([]Candidate, error)
 				} `json:"results"`
 			} `json:"release_dates"`
 		}
-		if t.Get(fmt.Sprintf("/movie/%d", id), url.Values{"append_to_response": {"credits,videos,release_dates"}}, &d) != nil {
+		if t.Get(fmt.Sprintf("/movie/%d", id), url.Values{"append_to_response": {"credits,videos,release_dates,images"}, "include_image_language": {imageLanguages}}, &d) != nil {
 			continue
 		}
 		if d.Adult || d.OriginalLanguage != "en" || d.Status == "Released" || d.PosterPath == "" || d.BackdropPath == "" {
@@ -299,7 +334,7 @@ func PickMovies(t TMDB, now time.Time, want int, skip Skip) ([]Candidate, error)
 		}
 		c := Candidate{TMDBID: d.ID, MediaType: "movie", Title: d.Title, Overview: d.Overview, Tagline: d.Tagline,
 			ReleaseDate: release, PosterPath: d.PosterPath, BackdropPath: d.BackdropPath, Cast: cast,
-			Popularity: d.Popularity, StarPower: stars, YouTubeID: tr.Key, TrailerName: tr.Name}
+			Popularity: d.Popularity, StarPower: stars, YouTubeID: tr.Key, TrailerName: tr.Name, LogoPath: bestLogo(d.Images.Logos)}
 		for _, g := range d.Genres {
 			c.Genres = append(c.Genres, g.Name)
 		}
@@ -361,8 +396,9 @@ func PickSeries(t TMDB, now time.Time, want int, skip Skip) ([]Candidate, error)
 				Cast []castMember `json:"cast"`
 			} `json:"aggregate_credits"`
 			Videos struct{ Results []video } `json:"videos"`
+			Images struct{ Logos []logo }    `json:"images"`
 		}
-		if t.Get(fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"aggregate_credits,videos"}}, &d) != nil {
+		if t.Get(fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"aggregate_credits,videos,images"}, "include_image_language": {imageLanguages}}, &d) != nil {
 			continue
 		}
 		if d.Adult || d.OriginalLanguage != "en" || d.PosterPath == "" || d.BackdropPath == "" {
@@ -384,7 +420,7 @@ func PickSeries(t TMDB, now time.Time, want int, skip Skip) ([]Candidate, error)
 			continue
 		}
 		c := Candidate{TMDBID: d.ID, MediaType: "tv", Title: d.Name, Overview: d.Overview, Tagline: d.Tagline,
-			PosterPath: d.PosterPath, BackdropPath: d.BackdropPath, Popularity: d.Popularity}
+			PosterPath: d.PosterPath, BackdropPath: d.BackdropPath, Popularity: d.Popularity, LogoPath: bestLogo(d.Images.Logos)}
 		switch {
 		case d.FirstAirDate != "" && d.FirstAirDate >= from.Format(day):
 			c.ReleaseDate, c.Season, c.ReleaseLabel = d.FirstAirDate, 1, "New Series"
