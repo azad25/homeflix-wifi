@@ -23,11 +23,38 @@ let ytPromise: Promise<any> | null = null;
 // - when a player starts playing unmuted, or is unmuted, all others are muted;
 // - a player scrolled mostly out of view is muted, and gets its sound back
 //   when it is scrolled into view again (if it was audible before).
+//
+// Trailer zones: a page can mark its secondary trailers with
+// [data-hfx-trailer] and its hero with [data-hfx-hero] (Home does). Inside a
+// trailer zone, outside the hero:
+// - a trailer always plays muted; it only gets sound when the user unmutes it
+//   themselves (a click on its own sound button), never by itself;
+// - it never gets its sound back on scroll (only the hero does);
+// - it plays only while it is on screen: it is paused when scrolled away and
+//   starts again (muted) when scrolled back to.
 // ---------------------------------------------------------------------------
 const players = new Set<any>();
 const autoMuted = new WeakSet<any>();
 let observer: IntersectionObserver | null = null;
 const byFrame = new WeakMap<Element, any>();
+
+/** Share of a trailer that must be on screen for it to play. */
+const TRAILER_VISIBLE = 0.35;
+const autoPaused = new WeakSet<object>();
+const ratioOf = new WeakMap<Element, number>();
+const watchedMedia = new Set<HTMLMediaElement>();
+
+function inTrailerZone(el?: Element | null): boolean {
+  if (!el || typeof el.closest !== "function") return false;
+  return !!el.closest("[data-hfx-trailer]") && !el.closest("[data-hfx-hero]");
+}
+
+// True right after a click/tap/key press. Browsers without the
+// UserActivation API keep the old behaviour (sound allowed).
+const userGesture = () => {
+  const ua = typeof navigator !== "undefined" ? (navigator as any).userActivation : undefined;
+  return ua ? !!ua.isActive : true;
+};
 
 function safe<T>(fn: () => T): T | undefined {
   try {
@@ -69,9 +96,34 @@ function silenceMedia(owner: any) {
   });
 }
 
+function watchMedia(m: HTMLMediaElement) {
+  if (watchedMedia.has(m)) return;
+  const io = visibilityObserver();
+  if (!io) return;
+  watchedMedia.add(m);
+  io.observe(m);
+}
+
 function mediaTookFocus(e: Event) {
   const m = e.target as HTMLMediaElement;
-  if (!(m instanceof HTMLMediaElement) || !audible(m)) return;
+  if (!(m instanceof HTMLMediaElement)) return;
+  if (!isMain(m) && inTrailerZone(m)) {
+    watchMedia(m);
+    // Started while scrolled away: wait until it's on screen.
+    const ratio = ratioOf.get(m);
+    if (e.type !== "volumechange" && ratio !== undefined && ratio < TRAILER_VISIBLE && !m.paused) {
+      m.muted = true;
+      m.pause();
+      autoPaused.add(m);
+      return;
+    }
+    // A secondary trailer that unmuted itself goes quiet again.
+    if (audible(m) && !userGesture()) {
+      m.muted = true;
+      return;
+    }
+  }
+  if (!audible(m)) return;
   if (!isMain(m) && mainPlaying()) {
     m.muted = true; // the full player keeps the sound
     return;
@@ -90,14 +142,51 @@ if (typeof document !== "undefined") {
   document.addEventListener("volumechange", mediaTookFocus, true);
 }
 
+// Trailer-zone <video>/<audio>: play on screen (muted), pause when away.
+function mediaVisibility(m: HTMLMediaElement, ratio: number) {
+  if (!m.isConnected || isMain(m) || !inTrailerZone(m)) return;
+  if (ratio < TRAILER_VISIBLE) {
+    m.muted = true;
+    if (!m.paused) {
+      m.pause();
+      autoPaused.add(m);
+    }
+  } else if (autoPaused.has(m)) {
+    autoPaused.delete(m);
+    m.muted = true;
+    m.play().catch(() => undefined);
+  }
+}
+
 function visibilityObserver(): IntersectionObserver | null {
   if (observer || typeof IntersectionObserver === "undefined") return observer;
   observer = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
+        ratioOf.set(e.target, e.intersectionRatio);
+        if (e.target instanceof HTMLMediaElement) {
+          mediaVisibility(e.target, e.intersectionRatio);
+          continue;
+        }
         const p = byFrame.get(e.target);
         if (!p || !players.has(p)) continue;
-        const playing = safe(() => p.getPlayerState?.()) === 1;
+        const state = safe(() => p.getPlayerState?.());
+        const playing = state === 1;
+        if (inTrailerZone(e.target)) {
+          // Secondary trailer: muted, and only playing while on screen.
+          if (e.intersectionRatio < TRAILER_VISIBLE) {
+            safe(() => p.mute());
+            if (state === 1 || state === 3) {
+              safe(() => p.pauseVideo());
+              autoPaused.add(p);
+            }
+          } else if (autoPaused.has(p)) {
+            autoPaused.delete(p);
+            safe(() => p.mute());
+            safe(() => p.playVideo());
+          }
+          continue;
+        }
         if (e.intersectionRatio < 0.35) {
           if (safe(() => p.isMuted?.()) === false) {
             safe(() => p.mute());
@@ -130,6 +219,11 @@ function installAudioFocus(YT: any) {
       if (unMute && !p.__hfxWrapped) {
         p.__hfxWrapped = true;
         p.unMute = () => {
+          // A secondary trailer gets sound only from the user's own click.
+          if (inTrailerZone(safe(() => p.getIframe?.())) && !userGesture()) {
+            safe(() => p.mute());
+            return;
+          }
           silenceOthers(p);
           // While the full player plays, silenceOthers() has just muted this
           // trailer: don't unmute it straight back behind the player.
@@ -142,11 +236,31 @@ function installAudioFocus(YT: any) {
       if (frame) {
         byFrame.set(frame, p);
         visibilityObserver()?.observe(frame);
+        if (inTrailerZone(frame)) safe(() => p.mute());
       }
       userReady?.(e);
     };
     events.onStateChange = (e: any) => {
-      if (e.data === 1 && safe(() => e.target.isMuted?.()) === false) silenceOthers(e.target);
+      const p = e.target;
+      if (e.data === 1) {
+        let quiet = false;
+        const frame = safe(() => p.getIframe?.());
+        if (inTrailerZone(frame)) {
+          if (!userGesture()) {
+            safe(() => p.mute());
+            quiet = true;
+          }
+          // Started while scrolled away: wait until it's on screen.
+          const ratio = frame ? ratioOf.get(frame) : undefined;
+          if (ratio !== undefined && ratio < TRAILER_VISIBLE) {
+            safe(() => p.mute());
+            safe(() => p.pauseVideo());
+            autoPaused.add(p);
+            quiet = true;
+          }
+        }
+        if (!quiet && safe(() => p.isMuted?.()) === false) silenceOthers(p);
+      }
       userState?.(e);
     };
     self = new Original(el, { ...opts, events });
@@ -173,6 +287,13 @@ if (typeof window !== "undefined") {
       if (!frame || !frame.isConnected) {
         safe(() => p.stopVideo?.());
         players.delete(p);
+        if (frame) observer?.unobserve(frame);
+      }
+    });
+    watchedMedia.forEach((m) => {
+      if (!m.isConnected) {
+        observer?.unobserve(m);
+        watchedMedia.delete(m);
       }
     });
   }, 3000);
