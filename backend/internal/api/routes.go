@@ -95,6 +95,10 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 				IsNavVisible: true,
 			})
 		}
+		// List the built-in Home page with the others (Settings > Pages).
+		if err := pageService.EnsureHomePage(); err != nil {
+			log.Printf("pages: could not add the Home page: %v", err)
+		}
 
 		// Initialize collection service and handler
 		collectionService := services.NewCollectionService(db)

@@ -8,6 +8,7 @@ import VideoPlayer from '@/components/VideoPlayer';
 import { Media } from '@/types/media';
 import HomeflixHero from '@/components/LocalMoviesHeroSlider';
 import { WidgetManagementButton } from '@/components/widgets';
+import BackendWidgetRenderer from '@/components/widgets/BackendWidgetRenderer';
 import ErrorBoundary from "@/components/ErrorBoundary";
 import ForYouShelves from "@/components/tv/ForYouShelves";
 import TMDBShelf from "@/components/tv/TMDBShelf";
@@ -137,6 +138,11 @@ export default function Home() {
           <TMDBShelf name="trending" subtitle="Movies and shows everyone's watching" />
           <TMDBShelf name="now-playing" />
         </div>
+
+        {/* Widgets for the home page: edit them in Settings > Pages > Home. */}
+        <ErrorBoundary>
+          <BackendWidgetRenderer page="home" className="relative z-10 space-y-10 pt-6 md:space-y-12" />
+        </ErrorBoundary>
       </div>
 
       {/* Video Player Modal */}
