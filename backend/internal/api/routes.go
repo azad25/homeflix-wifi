@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"homeflix-backend/internal/api/handlers"
-	torrentHandlers "homeflix-backend/internal/handlers"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/scanner"
 	"homeflix-backend/internal/services"
@@ -75,7 +74,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		scannerHandlers := handlers.NewScannerHandlers(mediaScanner)
 		watcherHandler := NewWatcherHandler(watcherService)
 		newsHandlers := handlers.NewNewsHandlers(newsService)
-		mediaPathsHandler := torrentHandlers.NewMediaPathsHandler(db, mediaScanner)
+		mediaPathsHandler := handlers.NewMediaPathsHandler(db, mediaScanner)
 
 		// Initialize widget service and handler
 		widgetService := services.NewWidgetService(db, mediaService, tmdbService, notificationService, playbackService)
@@ -534,13 +533,13 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/providers/:id/new", handlers.GetProviderNewReleases(providerService))
 		api.GET("/content/:type/:id/providers", handlers.GetContentProviders(providerService))
 
-		var torrentHandler *torrentHandlers.TorrentHandler
+		var torrentHandler *handlers.TorrentHandler
 		if notificationService != nil {
 			// Initialize torrent handler with notification service
-			torrentHandler = torrentHandlers.NewTorrentHandler(db, mediaScanner, notificationService)
+			torrentHandler = handlers.NewTorrentHandler(db, mediaScanner, notificationService)
 		} else {
 			// Initialize torrent handler without notification service
-			torrentHandler = torrentHandlers.NewTorrentHandler(db, mediaScanner, nil)
+			torrentHandler = handlers.NewTorrentHandler(db, mediaScanner, nil)
 		}
 
 		// Torrent download endpoints
