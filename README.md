@@ -54,7 +54,7 @@ network, and can download, subtitle and preview titles for you.
 
 ## Install
 
-**Requirements:** Linux (or macOS), Go 1.21+, Node.js 18+ and FFmpeg.
+**Requirements:** Linux (or macOS), Go 1.24+, Node.js 18+ and FFmpeg.
 Optional: Redis (faster asset loading), Docker (for Jackett), rclone (for
 cloud drives).
 

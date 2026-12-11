@@ -1,4 +1,4 @@
-FROM golang:1.21-bullseye AS builder
+FROM golang:1.24-bullseye AS builder
 
 # Install dependencies
 RUN apt-get update && apt-get install -y \
@@ -38,6 +38,6 @@ COPY --from=builder /app/main .
 # Create directories
 RUN mkdir -p thumbnails
 
-EXPOSE 8251
+EXPOSE 8252
 
 CMD ["./main"]
