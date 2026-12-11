@@ -1,0 +1,21 @@
+# Keep the Docker build context small and reproducible: the image builds the
+# server from source, so local binaries, databases and generated media stay out.
+.git
+main
+homeflix-backend
+homeflix-server
+media.json
+*.pid
+*.db
+*.db-shm
+*.db-wal
+*.log
+tasks/__pycache__
+thumbnails/
+posters/
+previews/
+subtitles/
+optimized/
+backdrops/
+logos/
+alac_audio/
