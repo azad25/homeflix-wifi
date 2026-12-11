@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"homeflix-backend/internal/api/handlers"
+	"homeflix-backend/internal/services/discovery"
 	"homeflix-backend/internal/services/governor"
 	"homeflix-backend/internal/services/libclean"
 	"homeflix-backend/internal/services/libgen"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -387,6 +389,14 @@ func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8252"
+	}
+
+	// Let the TV app find this server on the home network (UDP 8253).
+	// Turn off with HOMEFLIX_DISCOVERY=off.
+	if httpPort, err := strconv.Atoi(port); err == nil {
+		if cfg, ok := discovery.ConfigFromEnv(httpPort); ok {
+			discovery.Start(context.Background(), cfg)
+		}
 	}
 
 	// Create HTTP server with optimized settings
