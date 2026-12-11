@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"log"
-	"math/rand"
 	"net/http"
 	"os"
 	"os/exec"
@@ -169,6 +168,7 @@ type tvAppMediaResult struct {
 	SeriesID        *uint          `json:"series_id,omitempty"`
 	ViewCount       int            `json:"view_count,omitempty"`
 	LastUpdated     string         `json:"last_updated,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
 }
 
 func toTVAppMediaResults(items []models.Media) []tvAppMediaResult {
@@ -221,6 +221,7 @@ func toTVAppMediaResults(items []models.Media) []tvAppMediaResult {
 			SeriesID:        item.SeriesID,
 			ViewCount:       item.ViewCount,
 			LastUpdated:     item.LastUpdated,
+			CreatedAt:       item.CreatedAt,
 		})
 	}
 	return results
@@ -287,25 +288,15 @@ func GetMovies(mediaService *services.MediaService) gin.HandlerFunc {
 		}
 
 		if isTVAppClient(c) {
-			// SQL already sorts by year and limits to the pool size
+			// Newest releases first, sorted by full release date inside each
+			// year (SQL). Kept in that order: personalizing or shuffling here
+			// mixed older releases in among the newest. The TV app builds its
+			// own personalized rows from /recommendations/for-you.
 			recentPool, err := mediaService.GetRecentMoviesPool(80)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			recentPool = mediaService.PersonalizeMediaResults(resolveUserID(c), recentPool, "")
-
-			// Stable per-user daily shuffle: page 2 continues page 1 instead
-			// of a fresh reshuffle (no duplicates or gaps across pages)
-			seed := int64(0)
-			for _, ch := range resolveUserID(c) {
-				seed = seed*31 + int64(ch)
-			}
-			seed += int64(time.Now().YearDay())
-			rng := rand.New(rand.NewSource(seed))
-			rng.Shuffle(len(recentPool), func(i, j int) {
-				recentPool[i], recentPool[j] = recentPool[j], recentPool[i]
-			})
 
 			sliced := paginateMedia(recentPool, offset, limit)
 			c.JSON(http.StatusOK, toTVAppMediaResults(sliced))

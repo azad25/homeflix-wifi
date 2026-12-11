@@ -535,14 +535,23 @@ func (s *MediaService) GetMoviesPaged(offset, limit int) ([]models.Media, error)
 	return movies, err
 }
 
-// GetRecentMoviesPool returns the newest N movies (by year, then id) - the
-// pool the TV app personalizes and shuffles. SQL does the sort and limit.
+// newestReleaseOrder sorts movies newest release first: by year, then by the
+// full release date inside that year (titles with no real date go after the
+// dated ones of their year), then newest addition. Sorting by year alone left
+// titles of the same year in insertion order, so an older release added later
+// looked "recent".
+const newestReleaseOrder = "year DESC, " +
+	"CASE WHEN release_date IS NULL OR release_date < '1900-01-01' THEN 1 ELSE 0 END, " +
+	"release_date DESC, created_at DESC, id DESC"
+
+// GetRecentMoviesPool returns the newest N movies by release (see
+// newestReleaseOrder), newest first. SQL does the sort and limit.
 func (s *MediaService) GetRecentMoviesPool(poolSize int) ([]models.Media, error) {
 	var movies []models.Media
 	err := s.DBManager.WithReadOnly(func(db *gorm.DB) error {
 		return db.Preload("Genres").
 			Where("type = ?", "movie").
-			Order("year DESC, id DESC").
+			Order(newestReleaseOrder).
 			Limit(poolSize).
 			Find(&movies).Error
 	})
