@@ -1,12 +1,29 @@
 # Live TV
 
-HomeFlix builds a Live TV lineup from public, free-to-air stream listings
-(the community-maintained [iptv-org](https://github.com/iptv-org/iptv) index),
+HomeFlix builds a Live TV lineup from public, free-to-air stream listings,
 checks which streams actually work **from your server**, and relays them to
 the web app and the TV app through its own signed HLS proxy.
 
-- Countries, excluded categories and your own M3U playlists are set in
-  **Settings > Live TV**. Adult channels are always excluded.
+Sources (**Settings > Live TV > Sources**):
+
+| Source | What it adds | Default |
+| --- | --- | --- |
+| [iptv-org](https://github.com/iptv-org/iptv) | The main index of public, free-to-air streams, by country | always on |
+| [Free-TV](https://github.com/Free-TV/IPTV) | A hand-picked list of channels that are free for everyone (over the air in their country, or free online such as Pluto TV, Samsung TV Plus and Plex). Its streams become backup sources for channels iptv-org already lists (same channel id, or same country and name), and channels iptv-org doesn't have are added. Twitch and on-demand (VOD) entries are skipped. | on |
+| Official YouTube live streams | Broadcasters' own 24/7 YouTube streams | on |
+| Your own M3U playlists | e.g. a tuner on your network, under "My Channels" (`ZZ`) | none |
+
+- Countries, excluded categories and the sources are set in **Settings > Live
+  TV**. Adult channels are always excluded. The picker is grouped by region.
+- **International** (country code `INT`) is picked like a country. It holds
+  channels made for everyone rather than one country: world news (Al Jazeera,
+  DW, France 24, CGTN, Sky News...), business (Bloomberg, CNBC...) and weather.
+  Clients show it as 🌐 International.
+- Updating to this version turns Free-TV and International on once for
+  existing installs (`sources_version` in `settings.json`); turning them off
+  afterwards sticks.
+- iptv-org lists the United Kingdom as `UK`; HomeFlix maps it to `GB`, the
+  code the settings use.
 - The list is refreshed daily; every stream is health-checked every 6 hours
   (playlist -> variant -> first video segment, so geo-blocked streams are
   caught). Data lives in `backend/data/livetv/` (`HOMEFLIX_LIVETV_DIR`).
@@ -33,7 +50,7 @@ Optional query: `country=BD`, `category=news`, `q=somoy`.
     {
       "id": "SomoyTV.bd",
       "name": "Somoy TV",
-      "country": "BD",
+      "country": "BD",             // ISO code; "INT" = International, "ZZ" = My Channels
       "categories": ["news"],
       "logo": "https://…/somoy.png",
       "status": "online",          // online | offline | unknown

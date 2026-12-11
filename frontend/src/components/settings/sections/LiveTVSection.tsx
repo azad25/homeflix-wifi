@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Activity, Tv, Check } from "lucide-react";
+import { RefreshCw, Activity, Tv, Check, Radio } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { useLog } from "../activity";
 import { Badge, Button, Field, Group, Notice, Row, SectionHeader, Stat, Toggle, inputClass } from "../ui";
@@ -13,6 +13,8 @@ interface Settings {
   custom_playlists: string[];
   hide_offline: boolean;
   official_youtube?: boolean;
+  free_tv?: boolean;
+  sources_version?: number;
   youtube_channels?: { name: string; ref: string; country: string; category: string }[];
 }
 
@@ -29,13 +31,29 @@ interface Status {
   error?: string;
 }
 
-const COUNTRIES: [string, string][] = [
-  ["BD", "Bangladesh"], ["IN", "India"], ["PK", "Pakistan"], ["US", "United States"], ["CA", "Canada"], ["GB", "United Kingdom"],
-  ["CN", "China"], ["HK", "Hong Kong"], ["TW", "Taiwan"], ["KR", "South Korea"], ["JP", "Japan"], ["FR", "France"], ["DE", "Germany"],
-  ["ES", "Spain"], ["IT", "Italy"], ["NL", "Netherlands"], ["PT", "Portugal"], ["SE", "Sweden"], ["IE", "Ireland"], ["TR", "Turkey"],
-  ["SA", "Saudi Arabia"], ["AE", "UAE"], ["QA", "Qatar"], ["KW", "Kuwait"], ["EG", "Egypt"], ["LB", "Lebanon"], ["JO", "Jordan"],
-  ["MA", "Morocco"], ["AU", "Australia"], ["BR", "Brazil"], ["MX", "Mexico"],
+// Countries offered in the picker, grouped by region. "INT" is not a country:
+// it holds world channels (news, business, weather...) made for everyone.
+const REGIONS: [string, string[]][] = [
+  ["International", ["INT"]],
+  ["South Asia", ["BD", "IN", "PK", "NP", "LK", "AF"]],
+  ["East & Southeast Asia", ["CN", "HK", "MO", "TW", "KR", "JP", "MN", "ID", "MY", "SG", "PH", "TH", "VN", "KZ"]],
+  ["Middle East & North Africa", ["SA", "AE", "QA", "KW", "BH", "OM", "EG", "LB", "JO", "IQ", "IR", "IL", "TR", "MA", "DZ", "TN"]],
+  ["Europe", ["GB", "IE", "FR", "DE", "ES", "IT", "NL", "BE", "PT", "CH", "AT", "SE", "NO", "DK", "FI", "IS", "PL", "CZ", "SK", "HU", "RO", "BG", "GR", "HR", "RS", "BA", "AL", "MK", "UA", "RU", "BY", "GE", "AM", "AZ", "LT", "LV", "EE"]],
+  ["Americas", ["US", "CA", "MX", "BR", "AR", "CL", "CO", "PE", "VE"]],
+  ["Africa", ["NG", "KE", "ZA", "GH", "SO", "ET"]],
+  ["Oceania", ["AU", "NZ"]],
 ];
+
+let regionNames: Intl.DisplayNames | null = null;
+const countryName = (cc: string) => {
+  if (cc === "INT") return "International";
+  try {
+    regionNames = regionNames || new Intl.DisplayNames(["en"], { type: "region" });
+    return regionNames.of(cc) || cc;
+  } catch {
+    return cc;
+  }
+};
 
 const CATEGORIES = [
   "animation", "auto", "business", "classic", "comedy", "cooking", "culture", "documentary", "education", "entertainment", "family",
@@ -43,7 +61,8 @@ const CATEGORIES = [
   "shop", "sports", "travel", "weather",
 ];
 
-const flag = (cc: string) => String.fromCodePoint(...cc.split("").map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+const flag = (cc: string) =>
+  cc.length === 2 ? String.fromCodePoint(...cc.split("").map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)) : cc === "INT" ? "🌐" : "📺";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export default function LiveTVSection() {
@@ -163,25 +182,53 @@ export default function LiveTVSection() {
         </Row>
       </Group>
 
-      <Group title="Countries" description="Channels from these countries are included." padded>
-        <div className="flex flex-wrap gap-2">
-          {COUNTRIES.map(([code, name]) => {
-            const on = settings.countries.includes(code);
-            return (
-              <button
-                key={code}
-                type="button"
-                onClick={() => toggleIn("countries", code)}
-                aria-pressed={on}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-                  on ? "bg-white text-black" : "bg-white/[0.08] text-white/70 hover:bg-white/[0.14]"
-                }`}
-              >
-                {on && <Check className="h-3.5 w-3.5" />}
-                {flag(code)} {name}
-              </button>
-            );
-          })}
+      <Group title="Sources" description="Where channels come from. Every source lists only free channels, and each one can be turned off.">
+        <Row
+          icon={<Tv />}
+          title="iptv-org"
+          description="The community index of public, free-to-air streams. It's the main list and is always used."
+        >
+          <Badge tone="info">Always on</Badge>
+        </Row>
+        <Row
+          icon={<Radio />}
+          title="Free-TV"
+          description="A hand-picked list of channels that are free for everyone: over the air in their country, or free online (Pluto TV, Samsung TV Plus, Plex). Adds backup streams for channels above and channels they don't have."
+        >
+          <Toggle label="Free-TV" checked={settings.free_tv !== false} onChange={(v) => save({ ...current, free_tv: v })} />
+        </Row>
+      </Group>
+
+      <Group
+        title="Countries"
+        description={`Channels from these countries are included (${settings.countries.length} selected). International holds world news, business and weather channels.`}
+        padded
+      >
+        <div className="space-y-5">
+          {REGIONS.map(([region, codes]) => (
+            <div key={region}>
+              <div className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-white/45">{region}</div>
+              <div className="flex flex-wrap gap-2">
+                {codes.map((code) => {
+                  const on = settings.countries.includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => toggleIn("countries", code)}
+                      aria-pressed={on}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors ${
+                        on ? "bg-white text-black" : "bg-white/[0.08] text-white/70 hover:bg-white/[0.14]"
+                      }`}
+                    >
+                      {on && <Check className="h-3.5 w-3.5" />}
+                      {flag(code)} {countryName(code)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       </Group>
 
