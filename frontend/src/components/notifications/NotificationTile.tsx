@@ -1,38 +1,23 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Play,
-  Star,
-  Calendar,
-  Clock,
-  TrendingUp,
-  Sparkles,
-  Award,
-  Heart,
-  RotateCcw,
-  Plus,
-  Tv,
-  Zap,
-  Eye,
-  Volume2,
-  VolumeX
-} from 'lucide-react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { Star, Volume2, VolumeX } from 'lucide-react';
 import { Notification } from '@/types/notifications';
 import { getApiUrl } from '@/lib/api';
-import { getColorPaletteByGenre } from '@/types/widgets';
 import { loadYouTubeAPI } from '@/lib/youtube';
+import { tileContentLayout, TileKind } from '@/lib/notificationMosaic';
 
 interface NotificationTileProps {
   notification: Notification;
-  size: 'small' | 'medium' | 'large' | 'banner' | 'hero';
+  size: TileKind;
   className?: string;
   onTrailerEnd?: () => void;
   onTrailerStart?: () => void;
   onTileClick?: () => void;
+  /** @deprecated no longer used */
   autoPlayAudio?: boolean;
-  canPlayVideo?: boolean; // New prop to control video playback
+  /** Hero and large tiles may play a trailer or preview clip when allowed. */
+  canPlayVideo?: boolean;
 }
 
 // Declare global YouTube types
@@ -40,14 +25,11 @@ declare global {
   interface Window {
     YT: any;
     onYouTubeIframeAPIReady: () => void;
-    __initializedYTPlayers?: Set<string>; // Track initialized players globally
+    __initializedYTPlayers?: Set<string>;
   }
 }
 
-// Initialize global player tracking
-if (typeof window !== 'undefined' && !window.__initializedYTPlayers) {
-  window.__initializedYTPlayers = new Set();
-}
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const TYPE_LABEL: Record<string, string> = {
   new_movies: 'New in Library',
@@ -69,6 +51,84 @@ const TYPE_LABEL: Record<string, string> = {
   tmdb_now_airing_tv: 'Now Airing',
 };
 
+// One accent colour per kind of update, used for the small dot in the caption.
+const ACCENT: Record<string, string> = {
+  trending: '#ff9f0a',
+  new: '#30d158',
+  recommended: '#ff375f',
+  watchlist: '#64d2ff',
+};
+
+const clamp = (min: number, value: number, max: number) => Math.min(max, Math.max(min, value));
+
+function formatTimestamp(timestamp: number) {
+  const diff = Date.now() / 1000 - timestamp;
+  if (diff < 60) return 'Just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}
+
+const uniq = (urls: (string | null | undefined)[]) =>
+  urls.filter((u, i, a): u is string => !!u && !!u.trim() && a.indexOf(u) === i);
+
+function localId(n: Notification): number | null {
+  if (n.movie_ids?.length && n.movie_ids[0] > 0) return n.movie_ids[0];
+  const first = n.media_details?.[0];
+  if (first?.source_type === 'local' && first.id) return first.id;
+  return null;
+}
+
+/** Wide artwork, best first. */
+function backdropCandidates(n: Notification, apiUrl: string): string[] {
+  const id = localId(n);
+  return uniq([
+    n.backdrop_url,
+    n.media_details?.[0]?.backdrop_url,
+    id ? `${apiUrl}/api/admin/assets/banner_${id}.jpg` : null,
+    id ? `${apiUrl}/api/admin/assets/backdrop_${id}.jpg` : null,
+    id ? `${apiUrl}/api/thumbnails/${id}` : null,
+  ]);
+}
+
+/** Portrait artwork, best first. */
+function posterCandidates(n: Notification, apiUrl: string): string[] {
+  const id = localId(n) ?? n.media_details?.[0]?.id ?? null;
+  return uniq([
+    n.poster_url,
+    n.media_details?.[0]?.poster_url,
+    id ? `${apiUrl}/api/posters/${id}` : null,
+  ]);
+}
+
+function logoCandidates(n: Notification, apiUrl: string): string[] {
+  const id = localId(n);
+  return uniq([n.logo_url, id ? `${apiUrl}/api/admin/assets/logo_${id}.png` : null]);
+}
+
+function isTVSeries(n: Notification) {
+  return n.type === 'tmdb_upcoming_tv' || n.type === 'tmdb_now_airing_tv' || n.type === 'new_episodes' || !!n.series_id;
+}
+
+/** The tile's real size in CSS pixels (ignores hover and layout transforms). */
+function useBoxSize(ref: React.RefObject<HTMLElement | null>) {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useIsoLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      setSize(s => (Math.abs(s.w - w) < 1 && Math.abs(s.h - h) < 1 ? s : { w, h }));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return size;
+}
+
 const NotificationTile: React.FC<NotificationTileProps> = ({
   notification,
   size,
@@ -76,924 +136,465 @@ const NotificationTile: React.FC<NotificationTileProps> = ({
   onTrailerEnd,
   onTrailerStart,
   onTileClick,
-  canPlayVideo = true // Default to true for backward compatibility
+  canPlayVideo = true,
 }) => {
   const apiUrl = getApiUrl();
-  // Type alias for cleaner code - notification already has all enhanced fields
-  const enhancedNotification = notification;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const box = useBoxSize(rootRef);
+  const measured = box.w > 0 && box.h > 0;
+  const { layout, portrait } = tileContentLayout(box.w, box.h);
 
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageError, setImageError] = useState(false);
-  const [currentImageUrl, setCurrentImageUrl] = useState<string | null>(null);
-  const [isMuted, setIsMuted] = useState(true);
-  const [ytReady, setYtReady] = useState(false);
-  const [videoReady, setVideoReady] = useState(false);
-  const [trailerPlaying, setTrailerPlaying] = useState(false);
-  const [usePreviewVideo, setUsePreviewVideo] = useState(false);
-  const [previewVideoLoaded, setPreviewVideoLoaded] = useState(false);
-  const playerRef = useRef<any>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const playerInitializedRef = useRef(false);
-  const imageRetryCountRef = useRef(0);
-  const failedUrlsRef = useRef<Set<string>>(new Set());
-  const trailerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const hasPlayedRef = useRef(false);
-  const containerIdRef = useRef(`yt-player-${notification.id}`); // Stable container ID
-  
-  // Store callbacks in refs to prevent re-initialization
+  // Callbacks live in refs so the player is never re-created by a re-render.
   const onTrailerEndRef = useRef(onTrailerEnd);
   const onTrailerStartRef = useRef(onTrailerStart);
   const onTileClickRef = useRef(onTileClick);
-  
-  // Update refs when callbacks change
   useEffect(() => {
     onTrailerEndRef.current = onTrailerEnd;
     onTrailerStartRef.current = onTrailerStart;
     onTileClickRef.current = onTileClick;
   }, [onTrailerEnd, onTrailerStart, onTileClick]);
 
-  // Initialize image URL once
+  // --- Artwork: posters for tall tiles, backdrops for wide ones -------------
+  const artwork = useMemo(() => {
+    const wide = backdropCandidates(notification, apiUrl);
+    const tall = posterCandidates(notification, apiUrl);
+    return portrait ? uniq([...tall, ...wide]) : uniq([...wide, ...tall]);
+  }, [notification, apiUrl, portrait]);
+  const artworkKey = artwork.join('|');
+  const [artIndex, setArtIndex] = useState(0);
+  const [artLoaded, setArtLoaded] = useState(false);
   useEffect(() => {
-    const backdropUrl = getBackdropUrl();
-    if (backdropUrl && !currentImageUrl) {
-      setCurrentImageUrl(backdropUrl);
-    }
-  }, [notification.id]); // Only on mount or ID change
+    setArtIndex(0);
+    setArtLoaded(false);
+  }, [artworkKey]);
+  // Wait for the first measurement so a tall tile doesn't load the wide art first.
+  const artUrl = measured ? artwork[artIndex] ?? null : null;
 
-  // Load YouTube IFrame API
+  const logos = useMemo(() => logoCandidates(notification, apiUrl), [notification, apiUrl]);
+  const [logoIndex, setLogoIndex] = useState(0);
+  const [logoLoaded, setLogoLoaded] = useState(false);
+  const logoUrl = logos[logoIndex] ?? null;
+
+  // --- Video (hero and large tiles only) ------------------------------------
+  const videoAllowed = canPlayVideo && (size === 'hero' || size === 'large');
+  const trailerKey = videoAllowed ? notification.trailer_key : undefined;
+  const clipId = localId(notification) ?? notification.media_details?.[0]?.id ?? null;
+  const previewVideoUrl = videoAllowed && clipId ? `${apiUrl}/api/preview-clips/${clipId}?quality=medium&format=mp4` : null;
+
+  const [isMuted, setIsMuted] = useState(true);
+  const [ytReady, setYtReady] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [usePreviewVideo, setUsePreviewVideo] = useState(false);
+  const [previewVideoLoaded, setPreviewVideoLoaded] = useState(false);
+  const playerRef = useRef<any>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hasPlayedRef = useRef(false);
+  const startedRef = useRef(false);
+  const endCheckRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const containerIdRef = useRef(`yt-player-${notification.id}-${Math.random().toString(36).slice(2, 8)}`);
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+
   useEffect(() => {
-        // Shared loader: one script, one promise, and it chains
-        // window.onYouTubeIframeAPIReady instead of overwriting it (several
-        // components used to clobber each other's ready callback).
-        let cancelled = false;
-        loadYouTubeAPI().then(() => { if (!cancelled) setYtReady(true); }).catch(() => { /* offline */ });
-        return () => { cancelled = true; };
-    }, []);
+    if (!trailerKey) return;
+    let cancelled = false;
+    // Shared loader: one script, one promise.
+    loadYouTubeAPI().then(() => { if (!cancelled) setYtReady(true); }).catch(() => { /* offline */ });
+    return () => { cancelled = true; };
+  }, [trailerKey]);
 
-  // Initialize YouTube player - STRICT SIZE AND TRAILER CHECKS
   useEffect(() => {
-    // STRICT CHECKS: Only hero and large tiles with explicit trailers
-    if (!ytReady ||
-      (size !== 'hero' && size !== 'large') ||
-      !enhancedNotification.trailer_key) return; // Only hero and large tiles
+    if (!ytReady || !trailerKey || playerRef.current || hasPlayedRef.current) return;
 
-    const containerId = containerIdRef.current;
+    // Fall back to the local preview clip if the trailer doesn't start soon.
+    const fallback = setTimeout(() => {
+      if (!startedRef.current) setUsePreviewVideo(true);
+    }, 3500);
 
-    // Only initialize once per notification - CRITICAL: Check if player already exists
-    if (playerInitializedRef.current || playerRef.current) {
-      console.log('🔒 Player already initialized, skipping:', notification.title);
-      return;
-    }
+    const finish = () => {
+      if (hasPlayedRef.current) return;
+      hasPlayedRef.current = true;
+      if (endCheckRef.current) clearInterval(endCheckRef.current);
+      try { playerRef.current?.stopVideo(); } catch { /* destroyed */ }
+      setVideoReady(false);
+      onTrailerEndRef.current?.();
+    };
 
-    console.log(`🎬 Initializing trailer for ${size} tile:`, notification.title);
-
-    // Set timeout to fallback to preview video if trailer takes too long (3 seconds - reduced)
-    trailerTimeoutRef.current = setTimeout(() => {
-      if (!videoReady && !trailerPlaying) {
-        console.log('⏱️ Trailer timeout, switching to preview video:', notification.title);
-        setUsePreviewVideo(true);
-      }
-    }, 3000); // Reduced from 5s to 3s
-
-    // IMMEDIATE initialization - no delay for instant playback
-    const container = document.getElementById(containerId);
-    if (!container) {
-      // Container not ready yet, try again very soon
-      setTimeout(() => {
-        const retryContainer = document.getElementById(containerId);
-        if (!retryContainer) return;
-        initializePlayer(retryContainer);
-      }, 100);
-      return;
-    }
-
-    initializePlayer(container);
-
-    function initializePlayer(container: HTMLElement) {
+    const start = () => {
+      if (!document.getElementById(containerIdRef.current)) return false;
       try {
-        playerRef.current = new window.YT.Player(containerId, {
-          videoId: enhancedNotification.trailer_key,
+        playerRef.current = new window.YT.Player(containerIdRef.current, {
+          videoId: trailerKey,
           playerVars: {
-            autoplay: 1,
-            mute: 1,
-            controls: 0,
-            showinfo: 0,
-            rel: 0,
-            iv_load_policy: 3,
-            modestbranding: 1,
-            playsinline: 1,
-            disablekb: 1,
-            fs: 0,
-            cc_load_policy: 0,
-            enablejsapi: 1,
-            loop: 0,
-            start: 10, // Start 10 seconds in to skip intro
+            autoplay: 1, mute: 1, controls: 0, rel: 0, iv_load_policy: 3, modestbranding: 1,
+            playsinline: 1, disablekb: 1, fs: 0, cc_load_policy: 0, enablejsapi: 1, loop: 0,
+            start: 10, // skip studio logos
             origin: window.location.origin,
           },
           events: {
-            onStateChange: (event: any) => {
-              if (event.data === 1) { // Playing
-                setVideoReady(true);
-                setTrailerPlaying(true);
-                setUsePreviewVideo(false); // Cancel preview fallback
-                if (trailerTimeoutRef.current) {
-                  clearTimeout(trailerTimeoutRef.current);
-                }
-                onTrailerStartRef.current?.();
-              } else if (event.data === 0) { // Ended
-                console.log('🎬 YouTube trailer ended for:', notification.title);
-                hasPlayedRef.current = true; // Mark as played
-                event.target.stopVideo(); // FORCE STOP to prevent looping/restarting
-                setVideoReady(false);
-                setTrailerPlaying(false);
-                onTrailerEndRef.current?.(); // Notify parent that trailer ended
-              } else if (event.data === 2) { // Paused
-                setTrailerPlaying(false);
-              }
-            },
             onReady: (event: any) => {
-              if (hasPlayedRef.current) return; // Don't replay if already finished
-              const iframe = event.target.getIframe();
-              if (iframe) {
-                iframe.referrerPolicy = "strict-origin-when-cross-origin";
-              }
-              if (!isMuted) {
-                event.target.unMute();
-              }
-              event.target.seekTo(10, true); // Explicitly seek to 10s with allowSeekAhead
+              if (hasPlayedRef.current) return;
+              const iframe = event.target.getIframe?.();
+              if (iframe) iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+              if (!isMutedRef.current) event.target.unMute();
+              event.target.seekTo(10, true);
               event.target.playVideo();
-              console.log('✅ Trailer ready:', notification.title);
-
-              // Set up interval to end video 15 seconds early (matching LocalMoviesHeroSlider)
-              const checkEndTime = setInterval(() => {
+              // End 15 seconds early, before the end cards.
+              endCheckRef.current = setInterval(() => {
                 try {
-                  const player = event.target;
-                  const duration = player.getDuration();
-                  const currentTime = player.getCurrentTime();
-
-                  // End 15 seconds before actual end
-                  if (duration > 0 && currentTime >= duration - 15) {
-                    clearInterval(checkEndTime);
-                    console.log('🎬 YouTube trailer ending early for:', notification.title);
-                    hasPlayedRef.current = true;
-                    player.stopVideo();
-                    setVideoReady(false);
-                    setTrailerPlaying(false);
-                    onTrailerEndRef.current?.();
-                  }
-                } catch (e) {
-                  // Player might be destroyed
-                  clearInterval(checkEndTime);
+                  const d = event.target.getDuration();
+                  if (d > 0 && event.target.getCurrentTime() >= d - 15) finish();
+                } catch {
+                  if (endCheckRef.current) clearInterval(endCheckRef.current);
                 }
               }, 500);
-
-              // Store interval ref for cleanup
-              (event.target as any)._endCheckInterval = checkEndTime;
             },
-            onError: (event: any) => {
-              console.error('❌ Trailer error:', event.data, '- switching to preview');
+            onStateChange: (event: any) => {
+              if (event.data === 1) {
+                startedRef.current = true;
+                clearTimeout(fallback);
+                setVideoReady(true);
+                setUsePreviewVideo(false);
+                onTrailerStartRef.current?.();
+              } else if (event.data === 0) {
+                finish();
+              }
+            },
+            onError: () => {
               setVideoReady(false);
-              setUsePreviewVideo(true); // Fallback to preview on error
-            }
+              setUsePreviewVideo(true);
+              onTrailerEndRef.current?.();
+            },
           },
         });
-        playerInitializedRef.current = true;
-        console.log('🎬 Initialized trailer for:', notification.title);
-      } catch (error) {
-        console.error('Failed to initialize trailer:', error);
-        setUsePreviewVideo(true); // Fallback to preview on error
+      } catch {
+        setUsePreviewVideo(true);
       }
-    }
+      return true;
+    };
+
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    if (!start()) retry = setTimeout(start, 100);
 
     return () => {
-      if (trailerTimeoutRef.current) {
-        clearTimeout(trailerTimeoutRef.current);
-      }
+      clearTimeout(fallback);
+      if (retry) clearTimeout(retry);
     };
-  }, [ytReady, notification.id, size]); // CRITICAL: Minimal dependencies to prevent re-initialization
+  }, [ytReady, trailerKey]);
 
-  const getNotificationIcon = (type: string) => {
-    const iconProps = { className: "w-4 h-4" };
-
-    switch (type) {
-      case 'tmdb_upcoming':
-      case 'tmdb_upcoming_tv':
-      case 'tmdb_coming_soon':
-        return <Calendar {...iconProps} />;
-      case 'tmdb_now_playing':
-      case 'tmdb_now_airing_tv':
-        return <Sparkles {...iconProps} />;
-      case 'tmdb_trending':
-      case 'local_trending':
-        return <TrendingUp {...iconProps} />;
-      case 'new_episodes':
-        return <Tv {...iconProps} />;
-      case 'new_movies':
-      case 'recently_added':
-        return <Plus {...iconProps} />;
-      case 'movie_suggestion':
-        return <Award {...iconProps} />;
-      case 'single_movie_suggestion':
-        return <Star {...iconProps} />;
-      case 'watch_again':
-      case 'continue_watching':
-        return <RotateCcw {...iconProps} />;
-      case 'genre_based':
-        return <Heart {...iconProps} />;
-      default:
-        return <Zap {...iconProps} />;
-    }
-  };
-
-  const getThemeColors = () => {
-    if (enhancedNotification.genres && enhancedNotification.genres.length > 0) {
-      return getColorPaletteByGenre(enhancedNotification.genres);
-    }
-
-    switch (enhancedNotification.category || notification.type) {
-      case 'trending':
-        return {
-          primary: '#ff6b35',
-          secondary: '#ff8c42',
-          accent: '#ffa726',
-          background: 'linear-gradient(135deg, #1a0f00 0%, #331e00 50%, #000000 100%)',
-          text: '#ffffff',
-        };
-      case 'new':
-        return {
-          primary: '#4caf50',
-          secondary: '#66bb6a',
-          accent: '#81c784',
-          background: 'linear-gradient(135deg, #0d1a0d 0%, #1a331a 50%, #000000 100%)',
-          text: '#ffffff',
-        };
-      case 'recommended':
-        return {
-          primary: '#e91e63',
-          secondary: '#f06292',
-          accent: '#f48fb1',
-          background: 'linear-gradient(135deg, #1a0d14 0%, #330d1a 50%, #000000 100%)',
-          text: '#ffffff',
-        };
-      default:
-        return {
-          primary: '#e50914',
-          secondary: '#831010',
-          accent: '#ff6b6b',
-          background: 'linear-gradient(135deg, #141414 0%, #1a1a1a 50%, #000000 100%)',
-          text: '#ffffff',
-        };
-    }
-  };
-
-  const getBackdropUrl = () => {
-    const apiUrl = getApiUrl();
-
-    // Priority 1: Use backend-provided backdrop_url directly (backend handles TMDB URLs)
-    if (enhancedNotification.backdrop_url && !failedUrlsRef.current.has(enhancedNotification.backdrop_url)) {
-      console.log('🎬 Using backend backdrop URL:', enhancedNotification.backdrop_url.substring(0, 60) + '...');
-      return enhancedNotification.backdrop_url;
-    }
-
-    // Priority 2: Check media_details for backend-provided URLs
-    if (enhancedNotification.media_details && enhancedNotification.media_details.length > 0) {
-      const firstMedia = enhancedNotification.media_details[0];
-
-      // Use backend-provided backdrop URL
-      if (firstMedia.backdrop_url && !failedUrlsRef.current.has(firstMedia.backdrop_url)) {
-        console.log('🎬 Using media_details backdrop URL:', firstMedia.backdrop_url.substring(0, 60) + '...');
-        return firstMedia.backdrop_url;
-      }
-
-      // Try local media ID with different sources for local content only
-      if (firstMedia.source_type === 'local' && firstMedia.id) {
-        const backdropSources = [
-          `${apiUrl}/api/admin/assets/banner_${firstMedia.id}.jpg`,
-          `${apiUrl}/api/admin/assets/backdrop_${firstMedia.id}.jpg`,
-          `${apiUrl}/api/thumbnails/${firstMedia.id}`,
-          `${apiUrl}/api/posters/${firstMedia.id}`,
-        ];
-
-        for (const backdropUrl of backdropSources) {
-          if (!failedUrlsRef.current.has(backdropUrl)) {
-            return backdropUrl;
-          }
-        }
-      }
-    }
-
-    // Priority 3: Check if this is a local movie/series with movie_ids
-    if (notification.movie_ids && notification.movie_ids.length > 0) {
-      const movieId = notification.movie_ids[0];
-
-      // Try different backdrop sources like HomeflixHero
-      const backdropSources = [
-        `${apiUrl}/api/admin/assets/banner_${movieId}.jpg`, // Banner (best for backdrop)
-        `${apiUrl}/api/admin/assets/backdrop_${movieId}.jpg`, // Direct backdrop
-        `${apiUrl}/api/thumbnails/${movieId}`, // Thumbnail fallback
-        `${apiUrl}/api/posters/${movieId}`, // Poster as last resort
-      ];
-
-      for (const backdropUrl of backdropSources) {
-        if (!failedUrlsRef.current.has(backdropUrl)) {
-          return backdropUrl;
-        }
-      }
-    }
-
-    return null;
-  };
-
-  const getPosterUrl = () => {
-    const apiUrl = getApiUrl();
-
-    // Priority 1: Use backend-provided poster_url directly (backend handles TMDB URLs)
-    if (enhancedNotification.poster_url && !failedUrlsRef.current.has(enhancedNotification.poster_url)) {
-      return enhancedNotification.poster_url;
-    }
-
-    // Priority 2: Check media_details for backend-provided URLs
-    if (enhancedNotification.media_details && enhancedNotification.media_details.length > 0) {
-      const firstMedia = enhancedNotification.media_details[0];
-
-      // Use backend-provided poster URL
-      if (firstMedia.poster_url && !failedUrlsRef.current.has(firstMedia.poster_url)) {
-        return firstMedia.poster_url;
-      }
-
-      // Try local media ID
-      if (firstMedia.source_type === 'local' && firstMedia.id) {
-        const posterUrl = `${apiUrl}/api/posters/${firstMedia.id}`;
-        if (!failedUrlsRef.current.has(posterUrl)) {
-          return posterUrl;
-        }
-      }
-    }
-
-    // Priority 3: Check if this is a local movie/series with movie_ids
-    if (notification.movie_ids && notification.movie_ids.length > 0) {
-      const movieId = notification.movie_ids[0];
-      const posterUrl = `${apiUrl}/api/posters/${movieId}`;
-      if (!failedUrlsRef.current.has(posterUrl)) {
-        return posterUrl;
-      }
-    }
-
-    return null;
-  };
-
-  // Helper function to determine if this is a TV series notification
-  const isTVSeries = () => {
-    return notification.type === 'tmdb_upcoming_tv' || 
-           notification.type === 'tmdb_now_airing_tv' ||
-           notification.type === 'new_episodes' ||
-           (enhancedNotification.media_details && 
-            enhancedNotification.media_details.some(media => media.source_type === 'tmdb' && 
-            (notification.type.includes('tv') || media.title?.toLowerCase().includes('season'))));
-  };
-
-  const getLogoUrl = () => {
-    const apiUrl = getApiUrl();
-
-    // Priority 1: Use backend-provided logo_url directly (backend handles TMDB URLs)
-    if (enhancedNotification.logo_url && enhancedNotification.logo_url.trim() && !failedUrlsRef.current.has(enhancedNotification.logo_url)) {
-      console.log('🎬 Using backend logo URL:', enhancedNotification.logo_url.substring(0, 60) + '...');
-      return enhancedNotification.logo_url;
-    }
-
-    // Priority 2: Check media_details for backend-provided URLs
-    if (enhancedNotification.media_details && enhancedNotification.media_details.length > 0) {
-      const firstMedia = enhancedNotification.media_details[0];
-
-      // For local content, try local logo paths
-      if (firstMedia.source_type === 'local' && firstMedia.id) {
-        const logoFormats = [
-          `${apiUrl}/api/admin/assets/logo_${firstMedia.id}.png`,
-          `${apiUrl}/api/admin/assets/logo_${firstMedia.id}.jpg`,
-          `${apiUrl}/api/admin/assets/logo_${firstMedia.id}.svg`,
-          `${apiUrl}/api/logo_path/${firstMedia.id}`,
-        ];
-
-        for (const logoUrl of logoFormats) {
-          if (!failedUrlsRef.current.has(logoUrl)) {
-            return logoUrl;
-          }
-        }
-      }
-    }
-
-    // Priority 3: Check if this is a local movie/series with movie_ids
-    if (notification.movie_ids && notification.movie_ids.length > 0) {
-      const movieId = notification.movie_ids[0];
-
-      // Try different logo formats like HomeflixHero
-      const logoFormats = [
-        `${apiUrl}/api/admin/assets/logo_${movieId}.png`,
-        `${apiUrl}/api/admin/assets/logo_${movieId}.jpg`,
-        `${apiUrl}/api/admin/assets/logo_${movieId}.svg`,
-        `${apiUrl}/api/logo_path/${movieId}`, // Direct logo path endpoint
-      ];
-
-      for (const logoUrl of logoFormats) {
-        if (!failedUrlsRef.current.has(logoUrl)) {
-          return logoUrl;
-        }
-      }
-    }
-
-    // No logo found - return null so text title will be used
-    return null;
-  };
-
-  const getPreviewVideoUrl = () => {
-    const apiUrl = getApiUrl();
-
-    // Only for local content with movie_ids
-    if (notification.movie_ids && notification.movie_ids.length > 0) {
-      const movieId = notification.movie_ids[0];
-      return `${apiUrl}/api/preview-clips/${movieId}?quality=medium&format=mp4`;
-    }
-
-    // Check media_details for local content
-    if (enhancedNotification.media_details && enhancedNotification.media_details.length > 0) {
-      const firstMedia = enhancedNotification.media_details[0];
-      if (firstMedia.id) {
-        return `${apiUrl}/api/preview-clips/${firstMedia.id}?quality=medium&format=mp4`;
-      }
-    }
-
-    return null;
-  };
-
-  const handleImageError = useCallback((url: string) => {
-    console.warn('❌ Image failed:', url);
-    failedUrlsRef.current.add(url);
-    setImageError(true);
-    setImageLoaded(true);
+  // Free the player when the tile leaves the wall.
+  useEffect(() => () => {
+    if (endCheckRef.current) clearInterval(endCheckRef.current);
+    try { playerRef.current?.destroy?.(); } catch { /* already gone */ }
+    playerRef.current = null;
   }, []);
 
-  const formatTimestamp = (timestamp: number) => {
-    const now = Date.now() / 1000;
-    const diff = now - timestamp;
+  const showingVideo = videoReady || previewVideoLoaded;
+  const hasVideo = !!(trailerKey || previewVideoUrl);
 
-    if (diff < 60) return "Just now";
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
-  };
+  // A 16:9 frame that covers the tile, slightly oversized to hide YouTube chrome.
+  const coverW = Math.max(box.w, (box.h * 16) / 9) * 1.2;
+  const coverH = (coverW * 9) / 16;
 
-  const themeColors = getThemeColors();
-  const backdropUrl = getBackdropUrl();
-  const posterUrl = getPosterUrl();
-  const logoUrl = getLogoUrl();
-  const previewVideoUrl = getPreviewVideoUrl();
+  // --- Text sizes follow the tile's real size --------------------------------
+  const pad = clamp(10, Math.min(box.w, box.h) * 0.07, 26);
+  const titlePx =
+    layout === 'full' ? clamp(22, box.w / 20, 38)
+      : layout === 'regular' ? clamp(16, box.w / 22, 24)
+        : clamp(13, box.w / 15, 17);
+  const logoMaxH =
+    layout === 'full' ? clamp(48, box.h * 0.2, 96)
+      : layout === 'regular' ? clamp(32, box.h * 0.2, 56)
+        : 30;
+  const showLogo = !!logoUrl && layout !== 'art' && !(layout === 'compact' && box.h < 150);
+  const accent = ACCENT[notification.category || ''] || '#ffffff';
+  const label = TYPE_LABEL[notification.type] || 'Update';
 
-  // Debug logging for tile size and video restrictions
-  useEffect(() => {
-    console.log(`🏷️ Tile ${notification.id}: Title="${notification.title}", Size="${size}", HasTrailer="${!!enhancedNotification.trailer_key}", CanPlayVideo="${size === 'hero' || size === 'large'}"`);
-  }, [notification.id, notification.title, size, enhancedNotification.trailer_key]);
+  const year = notification.year && notification.year > 1900
+    ? notification.year
+    : notification.release_date ? new Date(notification.release_date).getFullYear() || null : null;
+  const details = [
+    isTVSeries(notification) ? 'TV' : null,
+    year ? String(year) : null,
+    notification.genres?.length ? notification.genres.slice(0, layout === 'full' ? 2 : 1).join(', ') : null,
+    layout === 'full' && notification.runtime && notification.runtime > 0
+      ? `${Math.floor(notification.runtime / 60)}h ${notification.runtime % 60}m` : null,
+  ].filter(Boolean) as string[];
+  const rating = notification.rating && notification.rating > 0 ? notification.rating : null;
 
-  // Size-specific styling - ENHANCED for better content display at all sizes
-  const getSizeClasses = () => {
-    switch (size) {
-      case 'hero':
-        return {
-          container: 'p-4 md:p-6',
-          title: 'text-xl sm:text-2xl md:text-3xl font-bold',
-          message: 'text-xs sm:text-sm md:text-base', // Reduced from text-sm sm:text-base md:text-lg
-          showDetails: true,
-          showTrailer: true, // Hero tiles show trailers
-          showPoster: true,
-          useWhiteText: false, // Use red title
-        };
-      case 'banner':
-        return {
-          container: 'p-2 md:p-3', // Reduced padding for better space utilization
-          title: 'text-base sm:text-lg md:text-xl font-bold', // Slightly smaller title
-          message: 'text-xs', // Reduced from text-xs sm:text-sm
-          showDetails: true,
-          showTrailer: false, // Banner tiles don't show trailers
-          showPoster: false, // Hide poster to save space
-          useWhiteText: false, // Use red title
-        };
-      case 'large':
-        return {
-          container: 'p-3 md:p-4',
-          title: 'text-base sm:text-lg md:text-xl font-bold',
-          message: 'text-xs sm:text-sm', // Reduced from text-sm
-          showDetails: true,
-          showTrailer: true, // Large tiles show trailers
-          showPoster: true,
-          useWhiteText: false, // Use red title
-        };
-      case 'medium':
-        return {
-          container: 'p-2 md:p-3',
-          title: 'text-sm sm:text-base md:text-lg font-bold',
-          message: 'text-xs', // Reduced from text-xs sm:text-sm
-          showDetails: true,
-          showTrailer: false, // Medium tiles NO TRAILERS
-          showPoster: true,
-          useWhiteText: false, // Use red title
-        };
-      case 'small':
-        return {
-          container: 'p-2 md:p-3',
-          title: 'text-sm font-bold text-white leading-tight',
-          message: 'text-xs text-white/90 leading-tight',
-          showDetails: true, // Show content for small tiles
-          showTrailer: false, // Small tiles NEVER show trailers
-          showPoster: false, // Don't show poster for small tiles to save space
-          useWhiteText: true, // Use white text for better readability
-        };
-      default:
-        return {
-          container: 'p-3',
-          title: 'text-base font-bold',
-          message: 'text-sm',
-          showDetails: true,
-          showTrailer: false, // Default: no trailers
-          showPoster: true,
-          useWhiteText: false, // Use red title
-        };
-    }
-  };
+  const blurb = notification.overview || notification.message;
+  const blurbLines = layout === 'full' ? (box.h >= 420 ? 3 : 2) : 1;
+  const showBlurb = !!blurb && (layout === 'full' || (layout === 'regular' && !portrait && box.h >= 230));
+  const showDetails = (layout === 'full' || layout === 'regular') && (details.length > 0 || !!rating);
+  const showStrip = layout === 'full' && box.h >= 400 && (notification.media_details?.length || 0) > 1;
+  const progress = notification.type === 'continue_watching' && notification.progress ? notification.progress : null;
 
-  const sizeConfig = getSizeClasses();
+  const textShadow = '0 1px 2px rgba(0,0,0,0.55), 0 2px 14px rgba(0,0,0,0.45)';
 
   return (
-    <motion.div
-      className={`group/tile relative overflow-hidden rounded-[18px] ${className} cursor-pointer`}
-      style={{ background: 'linear-gradient(160deg, #2c2c2e 0%, #1c1c1e 60%, #111 100%)' }}
+    <div
+      ref={rootRef}
+      className={`group/tile relative overflow-hidden rounded-[18px] bg-[#1c1c1e] ${className} cursor-pointer select-none`}
+      title={layout === 'art' ? notification.title : undefined}
       onClick={(e) => {
-        // Only trigger if not clicking on buttons
         if ((e.target as HTMLElement).closest('button')) return;
         onTileClickRef.current?.();
       }}
-      whileHover={{ scale: 1.015 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
     >
-      <div className="pointer-events-none absolute inset-0 z-30 rounded-[18px] ring-1 ring-inset ring-white/[0.08] transition-[box-shadow] duration-300 group-hover/tile:ring-white/25" />
-      {/* Background Image - Show backdrop, hide when trailer plays */}
-      {backdropUrl && !imageError ? (
-        <motion.div
-          initial={{ scale: 1.05, opacity: 0 }}
-          animate={{ 
-            scale: imageLoaded ? 1 : 1.05,
-            opacity: (videoReady || previewVideoLoaded) ? 0 : (imageLoaded ? 1 : 0)
-          }}
-          transition={{ 
-            scale: { duration: 1.2, ease: "easeOut" },
-            opacity: { duration: 0.5, ease: "easeInOut" }
-          }}
-          className="absolute inset-0 z-0"
-        >
-          <img
-            src={currentImageUrl || backdropUrl}
-            alt="Backdrop"
-            className="w-full h-full object-cover"
-            loading="eager"
-            onLoad={() => {
-              setImageLoaded(true);
-              setImageError(false);
-              console.log('✅ Backdrop loaded:', notification.title);
-            }}
-            onError={() => {
-              console.warn('❌ Backdrop failed:', currentImageUrl || backdropUrl);
-              handleImageError(currentImageUrl || backdropUrl);
-              // Try poster as backdrop fallback
-              if (posterUrl && currentImageUrl !== posterUrl && !failedUrlsRef.current.has(posterUrl)) {
-                console.log('🔄 Trying poster as backdrop fallback');
-                setCurrentImageUrl(posterUrl);
-                setImageError(false);
-                setImageLoaded(false);
-              } else {
-                setImageError(true);
-                setImageLoaded(true);
-              }
-            }}
-          />
-        </motion.div>
-      ) : null}
-
-      {/* YouTube Player - ONLY for Hero and Large tiles - Hidden until ready */}
-      {(size === 'hero' || size === 'large') && enhancedNotification.trailer_key && !usePreviewVideo && (
+      {/* Artwork */}
+      {artUrl ? (
         <div
-          className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
-          style={{
-            opacity: videoReady ? 1 : 0,
-            pointerEvents: videoReady ? 'auto' : 'none',
-            transition: 'opacity 0.6s ease-out'
-          }}
+          className="absolute inset-0 z-0 transition-opacity duration-700"
+          style={{ opacity: showingVideo ? 0 : artLoaded ? 1 : 0 }}
         >
-          <div className="relative w-full h-full overflow-hidden">
-            <div
-              id={containerIdRef.current}
-              className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"
-              style={{
-                width: '120vw',
-                height: '120vh',
-                minWidth: '200vh',
-                minHeight: '70vw',
+          <div className="hfx-tile-drift h-full w-full">
+            <img
+              key={artUrl}
+              src={artUrl}
+              alt=""
+              draggable={false}
+              className={`h-full w-full object-cover transition-transform duration-[1.2s] ease-out group-hover/tile:scale-[1.04] ${portrait ? 'object-top' : 'object-center'}`}
+              onLoad={() => setArtLoaded(true)}
+              onError={() => {
+                setArtLoaded(false);
+                setArtIndex(i => i + 1);
               }}
             />
           </div>
         </div>
+      ) : measured ? (
+        // No artwork at all: a calm gradient keeps the title readable.
+        <div
+          className="absolute inset-0 z-0"
+          style={{ background: `radial-gradient(120% 90% at 0% 100%, ${accent}33 0%, transparent 60%), linear-gradient(160deg, #2c2c2e 0%, #1c1c1e 55%, #111 100%)` }}
+        />
+      ) : null}
+
+      {/* Trailer (YouTube) */}
+      {trailerKey && !usePreviewVideo && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 overflow-hidden transition-opacity duration-700"
+          style={{ opacity: videoReady ? 1 : 0 }}
+        >
+          <div
+            className="hfx-yt-cover absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+            style={{ width: coverW || '100%', height: coverH || '100%' }}
+          >
+            <div id={containerIdRef.current} />
+          </div>
+        </div>
       )}
 
-      {/* Preview Video Player - ONLY for Hero and Large tiles - Hidden until ready */}
-      {(size === 'hero' || size === 'large') && previewVideoUrl && (usePreviewVideo || !enhancedNotification.trailer_key) && (
+      {/* Local preview clip */}
+      {previewVideoUrl && (usePreviewVideo || !trailerKey) && (
         <div
-          className="absolute inset-0 z-10"
-          style={{
-            opacity: previewVideoLoaded ? 1 : 0,
-            pointerEvents: previewVideoLoaded ? 'auto' : 'none',
-            transition: 'opacity 0.6s ease-out'
-          }}
+          className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-700"
+          style={{ opacity: previewVideoLoaded ? 1 : 0 }}
         >
           <video
             ref={videoRef}
-            className="w-full h-full object-cover"
+            className="h-full w-full object-cover"
             autoPlay
             muted={isMuted}
             playsInline
             onLoadedData={() => {
               setPreviewVideoLoaded(true);
-              console.log('✅ Preview video loaded:', notification.title);
               onTrailerStartRef.current?.();
             }}
             onEnded={() => {
-              console.log('🎬 Preview video ended:', notification.title);
               setPreviewVideoLoaded(false);
-              onTrailerEndRef.current?.(); // Notify parent that video ended
+              onTrailerEndRef.current?.();
             }}
-            onError={(e) => {
-              console.error('❌ Preview video error:', notification.title);
-              setPreviewVideoLoaded(false);
-            }}
+            onError={() => setPreviewVideoLoaded(false)}
           >
             <source src={previewVideoUrl} type="video/mp4" />
           </video>
         </div>
       )}
 
-      {/* Gradient Overlays - Always present for text readability */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.5, delay: 0.2 }}
-        className="absolute inset-0 z-15 pointer-events-none"
-      >
-        <div className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
-        <div className="absolute inset-x-0 top-0 h-1/4 bg-gradient-to-b from-black/30 to-transparent" />
-      </motion.div>
+      {/* Shade for legible text; stronger on small and tall tiles where text covers more of the art */}
+      {layout !== 'art' ? (
+        <div
+          className="pointer-events-none absolute inset-0 z-[15]"
+          style={{
+            background: portrait || layout === 'compact'
+              ? 'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.55) 42%, rgba(0,0,0,0) 72%)'
+              : 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.45) 38%, rgba(0,0,0,0) 65%), linear-gradient(to right, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 55%)',
+          }}
+        />
+      ) : (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[15] h-2/3 bg-gradient-to-t from-black/85 to-transparent opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100" />
+      )}
 
+      {/* Content, sized to the tile */}
+      {measured && (
+        <div
+          className="absolute inset-0 z-20 flex min-h-0 flex-col justify-end overflow-hidden"
+          style={{ padding: pad, paddingRight: hasVideo && layout !== 'art' ? pad + 30 : pad }}
+        >
+          {layout === 'art' ? (
+            // Artwork-only tile: the title shows on hover.
+            <p
+              className="truncate text-[12px] font-semibold text-white opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100"
+              style={{ textShadow }}
+            >
+              {notification.title}
+            </p>
+          ) : (
+            <>
+              {/* Caption: what this is, and when */}
+              <div className="mb-1.5 flex min-w-0 flex-none items-center gap-1.5" style={{ textShadow }}>
+                <span className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: accent, boxShadow: `0 0 8px ${accent}` }} />
+                <span className={`truncate font-semibold uppercase tracking-[0.08em] text-white/80 ${layout === 'compact' ? 'text-[10px]' : 'text-[11px]'}`}>
+                  {label}
+                  <span className="font-medium text-white/50"> · {formatTimestamp(notification.timestamp)}</span>
+                </span>
+              </div>
 
-      {/* Content */}
-      <div className={`absolute inset-0 flex flex-col justify-end z-20 ${sizeConfig.container} ${size === 'banner' ? 'pb-2' : 'pb-4'}`}>
-        {/* Caption: what this is, and when */}
-        <div className={`flex items-center gap-1.5 ${size === 'banner' ? 'mb-1' : 'mb-1.5'}`}>
-          <span
-            className={`truncate font-semibold uppercase tracking-[0.08em] text-white/75 ${size === 'small' ? 'text-[9.5px]' : 'text-[10.5px] md:text-[11px]'}`}
-            style={{ textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}
-          >
-            {TYPE_LABEL[notification.type] || 'Update'}
-            {isTVSeries() && size === 'small' ? ' · TV' : ''}
-            <span className="text-white/45"> · {formatTimestamp(notification.timestamp)}</span>
-          </span>
-        </div>
+              {/* Logo, or the title as text */}
+              {showLogo && (
+                <img
+                  key={logoUrl}
+                  src={logoUrl!}
+                  alt={notification.title}
+                  draggable={false}
+                  className="mb-1.5 w-auto max-w-[78%] flex-none object-contain object-left drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]"
+                  style={{ maxHeight: logoMaxH, display: logoLoaded ? 'block' : 'none' }}
+                  onLoad={() => setLogoLoaded(true)}
+                  onError={() => {
+                    setLogoLoaded(false);
+                    setLogoIndex(i => i + 1);
+                  }}
+                />
+              )}
+              {!(showLogo && logoLoaded) && (
+                <h3
+                  className="flex-none font-bold tracking-[-0.02em] text-white"
+                  style={{
+                    fontSize: titlePx,
+                    lineHeight: 1.15,
+                    textShadow,
+                    display: '-webkit-box',
+                    WebkitLineClamp: layout === 'compact' && box.h < 140 ? 1 : 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                    marginBottom: 6,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {notification.title}
+                </h3>
+              )}
 
-        {/* Title Section - Logo with text fallback */}
-        <div className={size === 'banner' ? 'mb-1' : 'mb-2'}>
-          {/* Logo - only for larger tiles and when available */}
-          {logoUrl && size !== 'small' && (
-            <img
-              src={logoUrl}
-              alt={notification.title}
-              className={`w-auto mb-2 ${size === 'hero' ? 'max-h-16 md:max-h-20' :
-                size === 'large' ? 'max-h-12 md:max-h-16' :
-                  size === 'banner' ? 'max-h-10 md:max-h-12' :
-                    size === 'medium' ? 'max-h-8 md:max-h-10' :
-                      'max-h-6 md:max-h-8'
-                }`}
-              onLoad={() => {
-                console.log('✅ Logo loaded successfully:', logoUrl);
-                // Hide text title when logo loads successfully
-                const textTitle = document.getElementById(`text-title-${notification.id}`);
-                if (textTitle) {
-                  textTitle.style.display = 'none';
-                }
-              }}
-              onError={(e) => {
-                console.log('❌ Logo failed, showing text title:', notification.title);
-                e.currentTarget.style.display = 'none';
-                // Ensure text title is visible
-                const textTitle = document.getElementById(`text-title-${notification.id}`);
-                if (textTitle) {
-                  textTitle.style.display = 'block';
-                }
-                handleImageError(logoUrl);
-              }}
-            />
+              {/* Details: one quiet line */}
+              {showDetails && (
+                <div className="mb-1.5 flex min-w-0 flex-none items-center gap-2 text-[12px] font-medium text-white/75" style={{ textShadow }}>
+                  {rating && (
+                    <span className="inline-flex flex-none items-center gap-1 text-white/90">
+                      <Star className="h-3 w-3 fill-current text-[#ffd60a]" /> {rating.toFixed(1)}
+                    </span>
+                  )}
+                  {rating && details.length > 0 && <span className="text-white/35">·</span>}
+                  <span className="truncate">{details.join(' · ')}</span>
+                </div>
+              )}
+
+              {showBlurb && (
+                <p
+                  className="flex-none text-white/85"
+                  style={{
+                    fontSize: layout === 'full' ? clamp(13, box.w / 48, 15) : 12.5,
+                    lineHeight: 1.4,
+                    textShadow,
+                    display: '-webkit-box',
+                    WebkitLineClamp: blurbLines,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                    maxWidth: layout === 'full' ? Math.max(320, box.w * 0.62) : undefined,
+                    marginBottom: 2,
+                  }}
+                >
+                  {blurb}
+                </p>
+              )}
+
+              {/* Posters for multi-title updates */}
+              {showStrip && (
+                <div className="mt-2 flex flex-none gap-2 overflow-hidden">
+                  {notification.media_details!.slice(0, size === 'hero' ? 6 : 4).map((media) => {
+                    const src = media.poster_url || (media.id ? `${apiUrl}/api/posters/${media.id}` : null);
+                    if (!src) return null;
+                    return (
+                      <div key={`${media.source_type}_${media.source_id}`} className="h-16 w-11 flex-none overflow-hidden rounded-md bg-white/5 ring-1 ring-white/15">
+                        <img
+                          src={src}
+                          alt={media.title}
+                          draggable={false}
+                          className="h-full w-full object-cover"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
 
-          {/* Text Title - ALWAYS present as fallback */}
-          <h1
-            id={`text-title-${notification.id}`}
-            className={`${sizeConfig.title}`}
-            style={{
-              display: 'block', // Always visible initially
-              color: '#ffffff',
-              letterSpacing: '-0.02em',
-              fontWeight: 'bold',
-              zIndex: 100,
-              position: 'relative',
-              lineHeight: size === 'small' ? '1.2' : '1.3',
-              textShadow: '0 2px 12px rgba(0,0,0,0.7), 0 1px 3px rgba(0,0,0,0.9)',
-            }}
-          >
-            {notification.title}
-          </h1>
-        </div>
-
-        {/* Enhanced Description with strong text shadow */}
-        {(size === 'hero' || size === 'large' || size === 'banner') && enhancedNotification.overview ? (
-          <p
-            className={`leading-snug ${size === 'banner' ? 'mb-1' : 'mb-3'} ${sizeConfig.message}`}
-            style={{
-              color: '#ffffff',
-              textShadow: '0 1px 3px rgba(0,0,0,1), 0 2px 6px rgba(0,0,0,0.9), 1px 1px 0px rgba(0,0,0,0.8)',
-              display: '-webkit-box',
-              WebkitLineClamp: size === 'hero' ? 2 : size === 'large' ? 2 : 1, // Reduced from 3:2
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {enhancedNotification.overview}
-          </p>
-        ) : (
-          <p
-            className={`leading-snug mb-2 ${sizeConfig.message}`}
-            style={{
-              color: sizeConfig.useWhiteText ? '#ffffff' : '#ffffff',
-              textShadow: sizeConfig.useWhiteText
-                ? '0 2px 4px rgba(0,0,0,1), 0 4px 8px rgba(0,0,0,0.9), 1px 1px 0px rgba(0,0,0,1)' // Strong dark shadow for white text on small tiles
-                : '0 1px 3px rgba(0,0,0,1), 0 2px 6px rgba(0,0,0,0.9), 1px 1px 0px rgba(0,0,0,0.8)',
-              display: '-webkit-box',
-              WebkitLineClamp: 1, // Always 1 line for small/medium
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {notification.message}
-          </p>
-        )}
-
-        {/* Details: one quiet line, Apple TV style */}
-        {(size === 'hero' || size === 'large' || size === 'banner') && (() => {
-          const year = enhancedNotification.year && enhancedNotification.year > 1900
-            ? enhancedNotification.year
-            : enhancedNotification.release_date ? new Date(enhancedNotification.release_date).getFullYear() : null;
-          const bits = [
-            isTVSeries() ? 'TV' : null,
-            year ? String(year) : null,
-            enhancedNotification.genres?.length ? enhancedNotification.genres.slice(0, 2).join(', ') : null,
-            enhancedNotification.runtime && enhancedNotification.runtime > 0 ? `${Math.floor(enhancedNotification.runtime / 60)}h ${enhancedNotification.runtime % 60}m` : null,
-          ].filter(Boolean);
-          const rating = enhancedNotification.rating && enhancedNotification.rating > 0 ? enhancedNotification.rating : null;
-          if (!bits.length && !rating) return null;
-          return (
-            <div className={`flex items-center gap-2 text-[12px] font-medium text-white/70 ${size === 'banner' ? 'mb-1' : 'mb-2.5'}`} style={{ textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
-              {rating && (
-                <span className="inline-flex items-center gap-1 text-white/90">
-                  <Star className="h-3 w-3 fill-current" /> {rating.toFixed(1)}
-                </span>
-              )}
-              {rating && bits.length > 0 && <span className="text-white/35">·</span>}
-              <span className="truncate">{bits.join(' · ')}</span>
-            </div>
-          );
-        })()}
-
-        {/* Continue Watching Progress */}
-        {notification.type === 'continue_watching' && enhancedNotification.progress && (
-          <div className="mb-3">
-            <div className="flex items-center justify-between text-xs text-white/70 mb-1">
-              <span>{Math.round(enhancedNotification.progress)}% watched</span>
-              {enhancedNotification.remaining_min && (
-                <span>{enhancedNotification.remaining_min}m left</span>
-              )}
-            </div>
-            <div className="w-full h-1 bg-white/20 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full rounded-full bg-white"
-                initial={{ width: 0 }}
-                animate={{ width: `${enhancedNotification.progress}%` }}
-                transition={{ duration: 1, delay: 0.5 }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Movie Grid for Multi-item Notifications - TMDB and Local URLs */}
-        {sizeConfig.showDetails && enhancedNotification.media_details && enhancedNotification.media_details.length > 1 && (
-          <div className="flex gap-2 mb-3 overflow-x-auto scrollbar-hide">
-            {enhancedNotification.media_details.slice(0, size === 'hero' ? 6 : 4).map((media) => {
-              // Get poster URL - try TMDB first, then local
-              let mediaPosterUrl = null;
-              if (media.poster_url?.startsWith('https://image.tmdb.org/t/p/')) {
-                mediaPosterUrl = media.poster_url;
-              } else if (media.id) {
-                mediaPosterUrl = `${apiUrl}/api/posters/${media.id}`;
-              }
-
-              if (!mediaPosterUrl) return null;
-
-              return (
-                <div key={`${media.source_type}_${media.source_id}`} className="flex-shrink-0">
-                  <div className="w-11 h-16 rounded-md overflow-hidden ring-1 ring-white/15 bg-white/5">
-                    <img
-                      src={mediaPosterUrl}
-                      alt={media.title}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        // Just hide on error, no retries
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  </div>
+          {/* Continue watching: progress always fits, even on small tiles */}
+          {progress !== null && (
+            <div className="mt-1.5 flex-none">
+              {(layout === 'regular' || layout === 'full') && (
+                <div className="mb-1 flex items-center justify-between text-[11px] text-white/70">
+                  <span>{Math.round(progress)}% watched</span>
+                  {notification.remaining_min ? <span>{notification.remaining_min}m left</span> : null}
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
+                <div className="h-full rounded-full bg-white" style={{ width: `${clamp(0, progress, 100)}%` }} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
-        {/* Sound Control Icon - ONLY for Hero and Large tiles with video */}
-        {(size === 'hero' || size === 'large') && (enhancedNotification.trailer_key || previewVideoUrl) && (
-          <div className={`absolute right-3 top-3 z-30 transition-opacity duration-300 ${isMuted ? 'opacity-0 group-hover/tile:opacity-100' : 'opacity-100'}`}>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                const newMutedState = !isMuted;
-                setIsMuted(newMutedState);
-
-                // Control YouTube player audio
-                if (playerRef.current && !usePreviewVideo) {
-                  try {
-                    if (newMutedState) {
-                      playerRef.current.mute();
-                      console.log('🔇 Muted trailer');
-                    } else {
-                      playerRef.current.unMute();
-                      console.log('🔊 Unmuted trailer');
-                    }
-                  } catch (error) {
-                    console.error('Failed to control audio:', error);
-                  }
-                }
-
-                // Control preview video audio
-                if (videoRef.current && (usePreviewVideo || !enhancedNotification.trailer_key)) {
-                  videoRef.current.muted = newMutedState;
-                  console.log(newMutedState ? '🔇 Muted preview' : '🔊 Unmuted preview');
-                }
-              }}
-              className="rounded-full bg-black/40 p-2 ring-1 ring-white/15 backdrop-blur-xl transition-all hover:scale-110 hover:bg-black/60"
-              title={isMuted ? "Unmute" : "Mute"}
-            >
-              {isMuted ?
-                <VolumeX className="w-4 h-4 text-white" /> :
-                <Volume2 className="w-4 h-4 text-white" />
+      {/* Sound toggle for tiles that play video */}
+      {hasVideo && layout !== 'art' && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const muted = !isMuted;
+            setIsMuted(muted);
+            try {
+              if (playerRef.current && !usePreviewVideo) {
+                if (muted) playerRef.current.mute();
+                else playerRef.current.unMute();
               }
-            </button>
-          </div>
-        )}
+            } catch { /* player gone */ }
+            if (videoRef.current) videoRef.current.muted = muted;
+          }}
+          className={`absolute right-3 top-3 z-30 rounded-full bg-black/45 p-2 ring-1 ring-white/15 backdrop-blur-xl transition-all hover:scale-110 hover:bg-black/65 ${isMuted ? 'opacity-0 group-hover/tile:opacity-100' : 'opacity-100'}`}
+          title={isMuted ? 'Unmute' : 'Mute'}
+          aria-label={isMuted ? 'Unmute' : 'Mute'}
+        >
+          {isMuted ? <VolumeX className="h-4 w-4 text-white" /> : <Volume2 className="h-4 w-4 text-white" />}
+        </button>
+      )}
 
-        {/* No Action Buttons - Removed for cleaner tile appearance */}
-      </div>
-    </motion.div>
+      {/* Edge highlight */}
+      <div className="pointer-events-none absolute inset-0 z-30 rounded-[18px] ring-1 ring-inset ring-white/[0.08] transition-[box-shadow] duration-300 group-hover/tile:ring-white/30" />
+    </div>
   );
 };
 
-// Custom comparison function to prevent re-renders when notification content is the same
-const MemoizedNotificationTile = React.memo(NotificationTile, (prevProps, nextProps) => {
-  // CRITICAL: Only compare notification ID and size - ignore callbacks completely
-  // Callbacks are stored in refs inside the component, so they don't need to trigger re-renders
-  const isSame = prevProps.notification.id === nextProps.notification.id &&
-                 prevProps.size === nextProps.size &&
-                 prevProps.canPlayVideo === nextProps.canPlayVideo &&
-                 prevProps.className === nextProps.className;
-  
-  if (!isSame) {
-    console.log(`🔄 NotificationTile re-rendering: ${nextProps.notification.title}`);
-  } else {
-    console.log(`✅ NotificationTile skipping re-render: ${nextProps.notification.title}`);
-  }
-  
-  return isSame; // Return true to skip re-render
-});
+// Re-render only when what the tile shows changes; callbacks live in refs.
+const MemoizedNotificationTile = React.memo(NotificationTile, (prev, next) =>
+  prev.notification.id === next.notification.id &&
+  prev.size === next.size &&
+  prev.canPlayVideo === next.canPlayVideo &&
+  prev.className === next.className,
+);
 
 MemoizedNotificationTile.displayName = 'MemoizedNotificationTile';
 
