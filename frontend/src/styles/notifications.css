@@ -92,3 +92,40 @@
     padding: 0.75rem;
   }
 }
+/* ---- Live tile wall ---------------------------------------------------- */
+
+/* The YouTube API swaps the target div for an iframe; make it fill the
+   oversized 16:9 frame that covers the tile. */
+.hfx-yt-cover > iframe,
+.hfx-yt-cover > div {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0;
+}
+
+/* Slow drift on tile artwork so the wall feels alive between changes. */
+@keyframes hfxTileDrift {
+  from { transform: scale(1) translate3d(0, 0, 0); }
+  to { transform: scale(1.07) translate3d(-1.5%, -1%, 0); }
+}
+
+.hfx-tile-drift {
+  animation: hfxTileDrift 26s ease-in-out infinite alternate;
+}
+
+/* Placeholder wall while the feed loads */
+@keyframes hfxSkeleton {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.hfx-tile-skeleton {
+  animation: hfxSkeleton 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hfx-tile-drift,
+  .hfx-tile-skeleton {
+    animation: none;
+  }
+}
