@@ -1,0 +1,31 @@
+# External media servers (experimental)
+
+This first server release adds a separate administrator catalog below Cloud Storage in Settings → Storage. No routes, tables, scans or network probes are started for this feature without a token. It never edits system routes. The existing scanner, preview generator, downloads, artwork cleanup, web library and TV feeds do not consume these rows.
+
+## SQLite isolation
+
+Source settings and entries live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. The only library access is a SELECT for movie TMDB matches when IDs are supplied. The external service receives a lookup function, not a HomeFlix database handle. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
+
+## Enable privately
+
+1. Generate a private secret with `openssl rand -hex 32`. Set it as `HOMEFLIX_EXTERNAL_ADMIN_TOKEN` in the backend service environment (production Compose reads `config/backend.env`). Keep it out of Git, logs and frontend environment variables. Set `HOMEFLIX_EXTERNAL_DIR` to a dedicated absolute directory outside media and cleanup paths, writable by the backend process. For example, use `/var/lib/homeflix-external` and, in Docker, mount a separate persistent volume there. Do not set it to a database file or reuse a library directory. Restart the backend with both settings. Use a separate secret per installation.
+2. For plain HTTP servers, forward both ports from your computer with `ssh -N -L 3008:127.0.0.1:3008 -L 8252:127.0.0.1:8252 user@server`. Open http://localhost:3008/settings?tab=storage and select **Manage**. The direct API must be reachable on localhost:8252. Keep the admin path out of public proxies and tunnels. Requests from non-private peers or with common proxy headers are rejected. This is defense in depth, not a substitute for firewall rules. If a proxy strips all forwarding headers, the application may see only its local address.
+3. Enter the token to unlock the panel. Close and lock it when finished. Enter a trusted HTTPS origin and the exact IPv4 destination you approve for that name. Port 443 only. The backend pins connections to this IP, checks the TLS certificate for the supplied name, and never follows redirects. Test sends HEAD to the root and requires a 2xx response. A successful test confirms reachability only. If the route overlaps Docker, check connectivity from the backend's own network namespace.
+4. Select **Test & add server**, then **Catalog**. Paste a JSON array or enter a same-server path such as `/catalog.json` for a provider offering this format. Only use feeds and videos you are allowed to access. A homepage URL alone does not supply a compatible feed.
+
+```json
+[
+  {"title":"Example film","year":2024,"quality":"1080p","path":"/movies/example.mp4"},
+  {"title":"Example series","season":1,"episode":2,"path":"/series/Season%2001/02.mp4"}
+]
+```
+
+Use root-relative paths without query strings, credentials or fragments. Optional numeric `tmdb_id` identifies potential local movie matches for review only. Each batch accepts 1–500 entries, up to 1 MiB. Review before adding. Remote feeds are fetched again at approval. A changed review requires fresh approval. Repeated paths within one source are skipped. Different versions remain separate. This is append-only, without automatic updates or removals. The panel shows the latest 500 entries.
+
+**Test stream** requests the first 1,024 bytes through the authenticated server relay. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback. There is no automated site scraping, background synchronization, client player integration, remote metadata enrichment, subtitle processing or external preview generation in this phase.
+
+Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Unset the token and restart to disable the feature without deleting external data.
+
+## Verification
+
+Run `go test ./internal/external ./internal/api/...` from backend. The tests use an temporary on-disk SQLite databases and a fake provider. From frontend run `npx tsc --noEmit` and `npx eslint src/components/settings/sections/ExternalStorage.tsx`.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"homeflix-backend/internal/api/handlers"
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/scanner"
 	"homeflix-backend/internal/services"
@@ -348,6 +349,13 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		startEventWatchers(context.Background(), db, notificationService, tvAppSource, tvUpdates)
 		api.GET("/notifications/settings", handlers.GetNotificationPrefs())
 		api.PUT("/notifications/settings", handlers.UpdateNotificationPrefs())
+
+		// The external catalog never receives the library's writable DB handle.
+		external.Register(api, func(ids []int) ([]int, error) {
+			var matches []int
+			err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
+			return matches, err
+		})
 
 		// Cloud drives via rclone (mounted as library folders, offload target)
 		cloudSvc := cloud.NewService(db)

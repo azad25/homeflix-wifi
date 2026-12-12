@@ -1,0 +1,219 @@
+package external
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func TestOriginAndPath(t *testing.T) {
+	o := Origin{"https://media.example.org", "172.17.50.240"}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1", "224.0.0.1"} {
+		if (Origin{o.Address, ip}).validate() == nil {
+			t.Error(ip)
+		}
+	}
+	for _, address := range []string{"http://example.org", "https://a@example.org", "https://example.org/path", "https://example.org:8443", "https://example.org?name=a"} {
+		if (Origin{address, o.IP}).validate() == nil {
+			t.Error(address)
+		}
+	}
+	for _, p := range []string{"https://other.org/video", "//other.org", "/a/%2e%2e/b", "/%2fother.org", "/file?token=secret", "/file#fragment", "/bad%00"} {
+		if validPath(p) {
+			t.Error(p)
+		}
+	}
+	if !validPath("/Movies/Season%2001/1.mp4") {
+		t.Fatal("encoded space rejected")
+	}
+}
+
+func TestExternalLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "homeflix.db")
+	remote := filepath.Join(dir, "external")
+	t.Setenv("HOMEFLIX_EXTERNAL_DIR", remote)
+	db, err := gorm.Open(sqlite.Open(main), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, _ := db.DB()
+	sql.SetMaxOpenConns(1)
+	defer sql.Close()
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", "")
+	Register(router.Group("/api"), nil)
+	if _, err := os.Stat(remote); !os.IsNotExist(err) || len(router.Routes()) != 0 {
+		t.Fatal("disabled feature created tables or routes")
+	}
+	for _, q := range []string{"CREATE TABLE media (id INTEGER PRIMARY KEY, type TEXT, tmdb_id INTEGER, deleted_at datetime, title TEXT, file_path TEXT)", "INSERT INTO media VALUES (1,'movie',123,NULL,'Custom title','/keep.mp4')"} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(ids []int) ([]int, error) {
+		var matches []int
+		err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
+		return matches, err
+	}
+	token := strings.Repeat("x", 40)
+	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", token)
+	calls := 0
+	feed := `[{"title":"Film","tmdb_id":123,"path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
+	register(router.Group("/api"), lookup, func(ctx context.Context, o Origin, method, path, r string) (*http.Response, error) {
+		calls++
+		res := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(feed))}
+		switch path {
+		case "/":
+			if method != "HEAD" {
+				t.Error("expected HEAD")
+			}
+		case "/catalog.json":
+		case "/film.mp4":
+			if r != "bytes=1-2" {
+				t.Fatal(r)
+			}
+			res.StatusCode = 206
+			res.Header.Set("Content-Type", "video/mp4")
+			res.Header.Set("Content-Range", "bytes 1-2/10")
+			res.Header.Set("Set-Cookie", "private")
+			res.Body = io.NopCloser(strings.NewReader("ab"))
+		default:
+			t.Fatal(path)
+		}
+		return res, nil
+	})
+	call := func(method, path, data string, status int, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/admin/external"+path, strings.NewReader(data))
+		req.RemoteAddr = "192.168.0.12:1000"
+		req.Header.Set("Authorization", "Bearer "+token)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s: expected %d got %d %s", method, path, status, w.Code, w.Body)
+		}
+		return w
+	}
+	source := `{"name":"Test","address":"https://media.example.org","ip":"172.17.50.240"}`
+	call("POST", "/test", source, 401, "Authorization", "")
+	call("POST", "/test", source, 403, "X-Forwarded-For", "127.0.0.1")
+	if calls != 0 {
+		t.Fatal("unauthorized network request")
+	}
+	call("POST", "/test", source, 200)
+	if call("GET", "", "", 200).Body.String() != "[]" {
+		t.Fatal("test saved a source")
+	}
+	call("POST", "", source, 200)
+	batch := `{"manifest":"/catalog.json"}`
+	var r Review
+	if err := json.Unmarshal(call("POST", "/1/review", batch, 200).Body.Bytes(), &r); err != nil || len(r.New) != 1 || r.LocalMovies != 1 || r.Skipped != 1 {
+		t.Fatal(r, err)
+	}
+	if call("GET", "/1/items", "", 200).Body.String() != "[]" {
+		t.Fatal("review mutated catalog")
+	}
+	approved := `{"manifest":"/catalog.json","approval":"` + r.Digest + `"}`
+	orig := feed
+	feed = `[{"title":"Other","path":"/other.mp4"}]`
+	call("POST", "/1/import", approved, 409)
+	feed = orig
+	call("POST", "/1/import", approved, 200)
+	call("POST", "/1/import", approved, 409)
+	feed = "[]"
+	call("POST", "/1/review", batch, 400)
+	stream := "/1/items/1/stream"
+	call("GET", stream, "", 416, "Range", "bytes=1-2,5-6")
+	w := call("GET", stream, "", 206, "Range", "bytes=1-2")
+	if w.Body.String() != "ab" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Content-Range") != "bytes 1-2/10" {
+		t.Fatal("invalid stream relay")
+	}
+	call("PATCH", "/1", `{"enabled":false}`, 204)
+	call("GET", stream, "", 409)
+	call("DELETE", "/1", "", 204)
+	var n int64
+	other, err := openCatalog(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := other.DB()
+	defer pool.Close()
+	after, err := os.ReadFile(main)
+	if err != nil || !bytes.Equal(before, after) || db.Migrator().HasTable(&Source{}) || db.Migrator().HasTable(&Item{}) {
+		t.Fatal("library file changed")
+	}
+	if other.Model(&Item{}).Count(&n).Error != nil || n != 0 {
+		t.Fatal("orphaned items")
+	}
+	if db.Table("media").Where("title = 'Custom title' AND file_path = '/keep.mp4' AND deleted_at IS NULL").Count(&n).Error != nil || n != 1 {
+		t.Fatal("local library changed")
+	}
+}
+
+func TestRangeLength(t *testing.T) {
+	for _, test := range []struct {
+		req, resp string
+		want      int64
+	}{
+		{"bytes=0-1023", "bytes 0-1023/123456", 1024},
+		{"bytes=0-1023", "bytes 0-2047/123456", -1},
+		{"bytes=2-", "bytes 2-9/10", 8},
+		{"bytes=-5", "bytes 5-9/10", 5},
+		{"bytes=0-5", "bytes 0-3/4", 4},
+		{"bytes=2-3", "bytes 0-1/10", -1},
+		{"bytes=1-4", "bytes 1-4/4", -1},
+		{"bytes=1-4", "bogus", -1},
+	} {
+		if got := rangeLength(test.req, test.resp); got != test.want {
+			t.Errorf("%s %s: got %d", test.req, test.resp, got)
+		}
+	}
+}
+
+func TestRejectUnknownDatabase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, catalogName)
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE media (id INTEGER PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	pool.Close()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openCatalog(dir); err == nil {
+		t.Fatal("adopted foreign database")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("foreign database changed")
+	}
+}
