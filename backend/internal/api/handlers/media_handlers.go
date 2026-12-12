@@ -867,10 +867,19 @@ func GetMediaByGenre(mediaService *services.MediaService) gin.HandlerFunc {
 			}
 		}
 
+		// The TV app pages with offset; turn it into a page when no page is given.
+		if c.Query("page") == "" {
+			if o, err := strconv.Atoi(c.Query("offset")); err == nil && o > 0 && limit > 0 {
+				page = o/limit + 1
+			}
+		}
+
 		media, err := mediaService.GetMediaByGenre(genre, page, limit)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+			// Don't fail the whole genre page on a query error: the fallbacks
+			// below still find the genre's movies.
+			log.Printf("genre %q: query failed, using fallback: %v", genre, err)
+			media = nil
 		}
 		if len(media) == 0 && len(genreTerms) > 1 {
 			collected := make([]models.Media, 0, limit)

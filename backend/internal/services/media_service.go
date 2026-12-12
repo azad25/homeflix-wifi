@@ -1119,7 +1119,10 @@ func (s *MediaService) GetMediaByGenre(genreName string, page int, limit int) ([
 			Joins("JOIN genres ON media_genres.genre_id = genres.id").
 			Where("LOWER(genres.name) = LOWER(?)", genreName).
 			Where("media.type = ?", "movie"). // Only return movies, not episodes
-			Order("created_at DESC, id DESC, view_count DESC, rating DESC").
+			// Columns must be qualified: genres also has id/created_at, and with a
+			// JOIN GORM selects media.* by name, so a bare "created_at" is
+			// ambiguous and SQLite fails the whole query.
+			Order("media.created_at DESC, media.id DESC, media.view_count DESC, media.rating DESC").
 			Offset(offset).Limit(limit).
 			Find(&media).Error
 	})
@@ -1144,7 +1147,10 @@ func (s *MediaService) GetMediaByGenreSimple(genreName string) ([]models.Media, 
 			Joins("JOIN genres ON media_genres.genre_id = genres.id").
 			Where("LOWER(genres.name) = LOWER(?)", genreName).
 			Where("media.type = ?", "movie"). // Only return movies, not episodes
-			Order("created_at DESC, id DESC, view_count DESC, rating DESC").
+			// Columns must be qualified: genres also has id/created_at, and with a
+			// JOIN GORM selects media.* by name, so a bare "created_at" is
+			// ambiguous and SQLite fails the whole query.
+			Order("media.created_at DESC, media.id DESC, media.view_count DESC, media.rating DESC").
 			Find(&media).Error
 	})
 
@@ -1716,7 +1722,7 @@ func (s *MediaService) GetMediaByGenreName(genreName string, limit int) ([]model
 		Joins("JOIN genres ON media_genres.genre_id = genres.id").
 		Where("LOWER(genres.name) = LOWER(?)", genreName).
 		Where("media.type = ?", "movie"). // Only return movies, not episodes
-		Order("created_at DESC, media.id DESC, rating DESC, view_count DESC").
+		Order("media.created_at DESC, media.id DESC, media.rating DESC, media.view_count DESC").
 		Limit(limit).
 		Find(&media).Error
 
