@@ -88,6 +88,14 @@ func TestExternalLifecycle(t *testing.T) {
 			if method != "HEAD" {
 				t.Error("expected HEAD")
 			}
+		case "/shows/Example-S05E06-1080P.mp4":
+			if method != "HEAD" {
+				t.Fatal("direct video discovery requested the body")
+			}
+			res.Header.Set("Content-Type", "video/mp4")
+		case "/movies":
+			res.Header.Set("Content-Type", "text/html; charset=utf-8")
+			res.Body = io.NopCloser(strings.NewReader(`<a href="/film.mp4">Example</a>`))
 		case "/catalog.json":
 		case "/cover.jpg":
 			res.Body = io.NopCloser(strings.NewReader("\xff\xd8\xffsample"))
@@ -145,6 +153,20 @@ func TestExternalLifecycle(t *testing.T) {
 		t.Fatal("test saved a source")
 	}
 	call("POST", "", source, 200)
+	beforeScan := calls
+	call("POST", "/1/discover", `{"page":"https://different.example/movies"}`, 400)
+	call("POST", "/1/discover", `{"page":"/movies?token=secret"}`, 400)
+	var found discovery
+	if err := json.Unmarshal(call("POST", "/1/discover", `{"page":"https://media.example.org/movies"}`, 200).Body.Bytes(), &found); err != nil || len(found.Entries) != 1 || calls != beforeScan+1 {
+		t.Fatal("expected one request and one candidate", err, found)
+	}
+	if err := json.Unmarshal(call("POST", "/1/discover", `{"page":"https://media.example.org/shows/Example-S05E06-1080P.mp4"}`, 200).Body.Bytes(), &found); err != nil || len(found.Entries) != 1 || found.Entries[0].Title != "Example" || found.Entries[0].Episode == nil || *found.Entries[0].Episode != 6 {
+		t.Fatal("bad video discovery", found)
+	}
+	call("POST", "/1/discover", `{"page":"/video.mp4?season=1"}`, 400)
+	if call("GET", "/1/items", "", 200).Body.String() != "[]" {
+		t.Fatal("discovery wrote rows")
+	}
 	batch := `{"manifest":"/catalog.json"}`
 	var r Review
 	if err := json.Unmarshal(call("POST", "/1/review", batch, 200).Body.Bytes(), &r); err != nil || len(r.New) != 1 || r.LocalMovies != 1 || r.Skipped != 1 {
@@ -237,6 +259,7 @@ func TestExternalLifecycle(t *testing.T) {
 	}
 	call("PUT", "/1", `{"enabled":false}`, 204)
 	call("GET", stream, "", 409)
+	call("POST", "/1/discover", `{"page":"/movies"}`, 409)
 	call("POST", "/1/items/1/metadata", "", 409)
 	call("DELETE", "/1", "", 204)
 	var n int64

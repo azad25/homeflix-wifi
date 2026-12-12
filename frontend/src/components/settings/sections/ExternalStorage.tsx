@@ -5,6 +5,7 @@ import { Server } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { Button, Field, Group, inputClass } from "../ui";
 
+import ExternalDiscovery from "./ExternalDiscovery";
 import ExternalCatalog, {
   ManualEntry,
   initialFilter,
@@ -120,6 +121,13 @@ export default function ExternalStorage() {
     }
     await inspect(selected);
     setNotice("Added " + result.new.length + " external entries. Local library unchanged.");
+  }
+
+  function prepare(entries: Entry[]) {
+    const json = JSON.stringify(entries);
+    setInput(json);
+    setReview(null);
+    run(() => submit(false, json));
   }
 
   return (
@@ -283,14 +291,20 @@ export default function ExternalStorage() {
                       {selected.enabled && (
                         <>
                           <h4 className="pt-3 font-medium">Scan and import</h4>
-                          <ManualEntry
-                            review={(e) => {
-                              const json = JSON.stringify([e]);
-                              setInput(json);
+                          <ExternalDiscovery
+                            scan={async (path) => {
+                              setBusy(true);
                               setReview(null);
-                              run(() => submit(false, json));
+                              setNotice("");
+                              try {
+                                return await request("/" + selected.id + "/discover", "POST", { page: path });
+                              } finally {
+                                setBusy(false);
+                              }
                             }}
+                            review={prepare}
                           />
+                          <ManualEntry review={(entry) => prepare([entry])} />
                           <Field
                             label="Catalog JSON or same-server manifest path"
                             hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
@@ -330,7 +344,7 @@ export default function ExternalStorage() {
                                 disabled={!review.new.length}
                                 onClick={() => run(() => submit(true))}
                               >
-                                Add to external catalog
+                                Add reviewed entries to external catalog
                               </Button>
                             </div>
                           )}

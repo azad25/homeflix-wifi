@@ -51,7 +51,7 @@ func fetch(ctx context.Context, o Origin, method, path, byteRange string) (*http
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
-	if !validPath(path) {
+	if !validPath(path) && !(method == http.MethodGet && byteRange == "" && validPage(path)) {
 		return nil, errors.New("expected a path on the approved server")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, o.Address+path, nil)

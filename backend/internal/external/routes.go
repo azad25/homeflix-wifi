@@ -56,6 +56,7 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.PATCH("/:id", s.change)
 	g.PUT("/:id", s.change)
 	g.GET("/:id/browse", s.browse)
+	g.POST("/:id/discover", s.discover)
 	g.POST("/:id/items/:item/probe", s.probe)
 	g.GET("/:id/items/:item/art/:asset", s.art)
 	g.POST("/:id/items/:item/metadata", s.refresh)

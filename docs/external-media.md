@@ -11,7 +11,7 @@ Source settings, entries and TMDB details live in a separate `external.sqlite` i
 1. Generate a private secret with `openssl rand -hex 32`. Set it as `HOMEFLIX_EXTERNAL_ADMIN_TOKEN` in the backend service environment (production Compose reads `config/backend.env`). Keep it out of Git, logs and frontend environment variables. Set `HOMEFLIX_EXTERNAL_DIR` to a dedicated absolute directory outside media and cleanup paths, writable by the backend process. For example, use `/var/lib/homeflix-external` and, in Docker, mount a separate persistent volume there. Do not set it to a database file or reuse a library directory. Restart the backend with both settings. Use a separate secret per installation.
 2. For plain HTTP servers, forward both ports from your computer with `ssh -N -L 3008:127.0.0.1:3008 -L 8252:127.0.0.1:8252 user@server`. Open http://localhost:3008/settings?tab=storage and select **Manage**. The direct API must be reachable on localhost:8252. Keep the admin path out of public proxies and tunnels. Requests from non-private peers or with common proxy headers are rejected. This is defense in depth, not a substitute for firewall rules. If a proxy strips all forwarding headers, the application may see only its local address.
 3. Enter the token to unlock the panel. Close and lock it when finished. Enter a trusted HTTPS origin and the exact IPv4 destination you approve for that name. Port 443 only. The backend pins connections to this IP, checks the TLS certificate for the supplied name, and never follows redirects. Test sends HEAD to the root and requires a 2xx response. A successful test confirms reachability only. If the route overlaps Docker, check connectivity from the backend's own network namespace.
-4. Select **Test & add server**, then **ISP overview**. Choose **Add one movie or episode** for a form, paste a JSON array or enter a same-server path such as `/catalog.json` for a provider offering this format. Only use feeds and videos you are allowed to access. A homepage URL alone does not supply a compatible feed.
+4. Select **Test & add server**, then **ISP overview**. Try **Discover videos on this server**, choose **Add one movie or episode** for a form, paste a JSON array or enter a same-server path such as `/catalog.json` for a provider offering this format. Only use feeds and videos you are allowed to access. A homepage URL alone does not supply a compatible feed.
 
 ```json
 [
@@ -23,6 +23,15 @@ Source settings, entries and TMDB details live in a separate `external.sqlite` i
 ```
 
 Use root-relative paths without query strings, credentials or fragments. Optional numeric `tmdb_id` identifies a movie or the parent TV series. Episodes require both `season` (0 for specials) and `episode` (1 or higher). Each batch accepts 1–500 entries, up to 1 MiB. Review before adding. Remote feeds are fetched again at approval. A changed review requires fresh approval. Repeated paths within one source are skipped. Each video path remains independently available. Imports are append-only.
+
+## Discover videos
+
+Under **ISP overview → Scan and import**, enter a catalog, detail or player page on the approved origin. You can also paste a direct video URL. The movies and TV series shortcuts simply select common paths. Scans run from the backend, and only when you request one.
+
+- An HTML scan inspects a single response (up to 2 MiB). It looks for video sources, direct video links, Open Graph video tags and top-level VideoObject JSON-LD. The panel lists up to 100 candidate paths and 100 links under /movies or /tv-series. Choose a linked page to inspect it. Nothing is crawled in the background.
+- Direct MP4, WebM, MKV, M4V and MOV addresses get a HEAD check for a video response. No video body is requested for these checks. Filename quality and episode labels such as S05E06 are suggestions. Check the title, season, episode and quality before approval.
+- HTML navigation accepts numeric page, season and episode parameters. Saved media and artwork use query-free same-server paths. The scanner does not execute JavaScript, follow redirects or use browser cookies. A page with no direct links may need a provider manifest or manual entry.
+- Select the candidates to review. The editable JSON field receives a snapshot of those candidates. Correct it if necessary, then scan and review again. Only **Add reviewed entries to external catalog** writes the approved batch. This is distinct from importing a JSON manifest path, which is re-fetched on approval.
 
 ## ISP overview
 
@@ -42,7 +51,7 @@ Search the full source by imported title or loaded TMDB name. The panel returns 
 
 Expand **Details** and choose **Load TMDB details** to fetch metadata for a title using the configured server integration. This sends the ID (and episode numbers where relevant) to TMDB. The separate catalog keeps the synopsis, language, genre, rating, runtime, release date and artwork references. The browser loads selected TMDB artwork directly from image.tmdb.org. Failed refreshes preserve the last successful response. Importing a catalog makes no TMDB requests.
 
-**Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback. There is no automated site scraping, background synchronization, client player integration, subtitle processing or external preview generation in this phase.
+**Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback. There is no unattended site crawl, background synchronization, client player integration, subtitle processing or external preview generation in this phase.
 
 Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Unset the token and restart to disable the feature without deleting external data.
 
