@@ -20,14 +20,18 @@ type MovieLookup func([]int) ([]int, error)
 
 type service struct {
 	lookup MovieLookup
+	enrich Enrich
+	slots  chan struct{}
 	db     *gorm.DB
 	get    fetchFunc
 	mu     sync.Mutex
 }
 
-func Register(api *gin.RouterGroup, lookup MovieLookup) { register(api, lookup, fetch) }
+func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich) {
+	register(api, lookup, fetch, enrich)
+}
 
-func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc) {
+func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich) {
 	token := strings.TrimSpace(os.Getenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN"))
 	if len(token) < 32 {
 		return
@@ -37,7 +41,7 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc) {
 		log.Printf("External catalog disabled: %v", err)
 		return
 	}
-	s := &service{db: db, get: get, lookup: lookup}
+	s := &service{db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
 	g := api.Group("/admin/external", guard(token))
 	g.POST("/test", s.connect(false))
 	g.POST("", s.connect(true))
@@ -50,6 +54,9 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc) {
 		c.JSON(200, sources)
 	})
 	g.PATCH("/:id", s.change)
+	g.PUT("/:id", s.change)
+	g.GET("/:id/browse", s.browse)
+	g.POST("/:id/items/:item/metadata", s.refresh)
 	g.DELETE("/:id", s.change)
 	g.POST("/:id/review", s.batch)
 	g.POST("/:id/import", s.batch)
@@ -141,6 +148,9 @@ func (s *service) change(c *gin.Context) {
 	var err error
 	if c.Request.Method == "DELETE" {
 		err = s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("source_id = ?", src.ID).Delete(&Metadata{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("source_id = ?", src.ID).Delete(&Item{}).Error; err != nil {
 				return err
 			}

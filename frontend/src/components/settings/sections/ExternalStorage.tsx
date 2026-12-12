@@ -5,9 +5,15 @@ import { Server } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { Button, Field, Group, inputClass } from "../ui";
 
+import ExternalCatalog, {
+  ManualEntry,
+  initialFilter,
+  type Entry,
+  type Page,
+  type Filter,
+} from "./ExternalCatalog";
+
 type Source = { id: number; name: string; address: string; ip: string; enabled: boolean };
-type Entry = { title: string; path: string; quality?: string; season?: number; episode?: number };
-type Item = Entry & { id: number };
 type Review = { new: Entry[]; skipped: number; local_movies: number; digest: string };
 const blank = { name: "", address: "", ip: "" };
 
@@ -17,7 +23,8 @@ export default function ExternalStorage() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [form, setForm] = useState(blank);
   const [selected, setSelected] = useState<Source | null>(null);
-  const [items, setItems] = useState<Item[]>([]);
+  const [page, setPage] = useState<Page | null>(null);
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [input, setInput] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +35,8 @@ export default function ExternalStorage() {
 
   function clearSelection() {
     setSelected(null);
-    setItems([]);
+    setPage(null);
+    setFilter(initialFilter);
     setInput("");
     setReview(null);
   }
@@ -67,8 +75,12 @@ export default function ExternalStorage() {
     }
     if (probe) {
       const range = response.headers.get("content-range");
-      await response.body?.cancel();
-      if (response.status !== 206 || (range && !range.startsWith("bytes 0-1023/"))) {
+      if (response.status !== 206 || response.headers.get("content-length") !== "1024") {
+        await response.body?.cancel();
+        throw new Error("The server did not confirm the 1 KiB probe.");
+      }
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== 1024 || !range?.startsWith("bytes 0-1023/")) {
         throw new Error("The server did not confirm the requested range.");
       }
       return;
@@ -93,16 +105,22 @@ export default function ExternalStorage() {
     setSources(await request());
   }
 
-  async function inspect(source: Source) {
-    clearSelection();
-    const rows = await request("/" + source.id + "/items");
-    setSelected(source);
-    setItems(rows);
+  async function browse(source: Source, filters: Filter, n: number) {
+    const params = new URLSearchParams({ ...filters, page: String(n) });
+    const data = await request("/" + source.id + "/browse?" + params);
+    setPage(data);
+    setFilter(filters);
   }
 
-  async function submit(approve: boolean) {
+  async function inspect(source: Source) {
+    clearSelection();
+    await browse(source, initialFilter, 1);
+    setSelected(source);
+  }
+
+  async function submit(approve: boolean, raw = input) {
     if (!selected) return;
-    const value = input.trim();
+    const value = raw.trim();
     const batch = value.startsWith("/") ? { manifest: value } : { entries: JSON.parse(value) };
     const result: Review = await request("/" + selected.id + (approve ? "/import" : "/review"), "POST", {
       ...batch,
@@ -159,8 +177,8 @@ export default function ExternalStorage() {
             <>
               <p className="text-white/60">
                 Off by default. Set HOMEFLIX_EXTERNAL_ADMIN_TOKEN on the server to a random value of at least
-                32 characters and HOMEFLIX_EXTERNAL_DIR to a dedicated absolute directory. Restart the backend.
-                Use localhost over SSH. External entries are saved in a separate SQLite file.
+                32 characters and HOMEFLIX_EXTERNAL_DIR to a dedicated absolute directory. Restart the
+                backend. Use localhost over SSH. External entries are saved in a separate SQLite file.
               </p>
               <Field label="Administrator token">
                 <input
@@ -195,7 +213,7 @@ export default function ExternalStorage() {
                     size="sm"
                     onClick={() =>
                       run(async () => {
-                        await request("/" + source.id, "PATCH", { enabled: !source.enabled });
+                        await request("/" + source.id, "PUT", { enabled: !source.enabled });
                         await load();
                       })
                     }
@@ -223,39 +241,44 @@ export default function ExternalStorage() {
               ))}
               {selected && (
                 <div className="space-y-3 rounded-xl bg-white/5 p-3">
-                  <strong>
-                    {selected.name} · Latest {items.length} entries
-                  </strong>
-                  <div className="max-h-56 overflow-auto">
-                    {items.map((item) => (
-                      <div key={item.id} className="flex items-center justify-between gap-2 py-1">
-                        <span>
-                          {item.title} {item.episode ? "S" + item.season + " E" + item.episode : ""}{" "}
-                          {item.quality}
-                        </span>
-                        {selected.enabled && (
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              run(async () => {
-                                await request(
-                                  "/" + selected.id + "/items/" + item.id + "/stream",
-                                  "GET",
-                                  undefined,
-                                  true,
-                                );
-                                setNotice(item.title + " returned a partial video response (HTTP 206).");
-                              })
-                            }
-                          >
-                            Test stream
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  <strong>{selected.name}</strong>
+                  {page && (
+                    <ExternalCatalog
+                      key={selected.id}
+                      page={page}
+                      filter={filter}
+                      enabled={selected.enabled}
+                      browse={(f, n) => run(() => browse(selected, f, n))}
+                      refresh={(id) =>
+                        run(async () => {
+                          await request("/" + selected.id + "/items/" + id + "/metadata", "POST");
+                          await browse(selected, filter, page.page);
+                          setNotice("TMDB details saved in the external catalog.");
+                        })
+                      }
+                      probe={(id, title) =>
+                        run(async () => {
+                          await request(
+                            "/" + selected.id + "/items/" + id + "/stream",
+                            "GET",
+                            undefined,
+                            true,
+                          );
+                          setNotice(title + " returned all 1,024 requested bytes (HTTP 206).");
+                        })
+                      }
+                    />
+                  )}
                   {selected.enabled && (
                     <>
+                      <ManualEntry
+                        review={(e) => {
+                          const json = JSON.stringify([e]);
+                          setInput(json);
+                          setReview(null);
+                          run(() => submit(false, json));
+                        }}
+                      />
                       <Field
                         label="Catalog JSON or same-server manifest path"
                         hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
@@ -283,7 +306,8 @@ export default function ExternalStorage() {
                           <ul className="max-h-44 overflow-auto break-all text-xs text-white/65">
                             {review.new.map((e) => (
                               <li key={e.path}>
-                                {e.title} · {e.path}
+                                {e.title} {e.episode ? "S" + e.season + " E" + e.episode : ""} {e.quality}{" "}
+                                {e.tmdb_id ? " · TMDB " + e.tmdb_id : ""} · {e.path}
                               </li>
                             ))}
                           </ul>

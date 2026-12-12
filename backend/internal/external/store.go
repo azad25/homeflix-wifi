@@ -70,7 +70,7 @@ func openCatalog(dir string) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
-	if err := catalog.AutoMigrate(&Source{}, &Item{}); err != nil {
+	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}); err != nil {
 		conn.Close()
 		return nil, err
 	}

@@ -355,7 +355,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 			var matches []int
 			err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
 			return matches, err
-		})
+		}, externalMetadata(tmdbService))
 
 		// Cloud drives via rclone (mounted as library folders, offload target)
 		cloudSvc := cloud.NewService(db)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,7 +58,7 @@ func TestExternalLifecycle(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", "")
-	Register(router.Group("/api"), nil)
+	Register(router.Group("/api"), nil, nil)
 	if _, err := os.Stat(remote); !os.IsNotExist(err) || len(router.Routes()) != 0 {
 		t.Fatal("disabled feature created tables or routes")
 	}
@@ -101,6 +102,8 @@ func TestExternalLifecycle(t *testing.T) {
 			t.Fatal(path)
 		}
 		return res, nil
+	}, func(e Entry) (Metadata, error) {
+		return Metadata{Name: "Matched film", Poster: "/poster.jpg", Backdrop: "https://invalid.example/cover.jpg"}, nil
 	})
 	call := func(method, path, data string, status int, headers ...string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -145,14 +148,60 @@ func TestExternalLifecycle(t *testing.T) {
 	call("POST", "/1/import", approved, 409)
 	feed = "[]"
 	call("POST", "/1/review", batch, 400)
+	call("POST", "/1/items/1/metadata", "", 200)
+	var page Page
+	if err := json.Unmarshal(call("GET", "/1/browse?q=matched&kind=movie", "", 200).Body.Bytes(), &page); err != nil || page.Total != 1 || len(page.Cards) != 1 || !page.Cards[0].Local || page.Cards[0].Metadata == nil || page.Cards[0].Metadata.Poster != "/poster.jpg" || page.Cards[0].Metadata.Backdrop != "" {
+		t.Fatal("bad enriched results", page, err)
+	}
+	// Same TMDB numeric ID, two editions, a TV special and two episodes.
+	entries := []Entry{
+		{Title: "Another edition", Path: "/4K.mp4", TMDB: 123, Quality: "4K"},
+		{Title: "Special", Path: "/special.mp4", TMDB: 123, Season: ptr(0), Episode: ptr(1)},
+		{Title: "Show", Path: "/e1.mp4", TMDB: 123, Season: ptr(1), Episode: ptr(1)},
+		{Title: "Show", Path: "/e2.mp4", TMDB: 123, Season: ptr(1), Episode: ptr(2)},
+	}
+	for i := 0; i < 25; i++ {
+		entries = append(entries, Entry{Title: "Untitled", Path: fmt.Sprintf("/%d.mp4", i)})
+	}
+	add := Batch{Entries: entries}
+	body, _ := json.Marshal(add)
+	var plan Review
+	if err := json.Unmarshal(call("POST", "/1/review", string(body), 200).Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	add.Approval = plan.Digest
+	body, _ = json.Marshal(add)
+	call("POST", "/1/import", string(body), 200)
+	read := func(query string) Page {
+		var result Page
+		if err := json.Unmarshal(call("GET", "/1/browse"+query, "", 200).Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if p := read("?q=another"); len(p.Cards) != 1 || len(p.Cards[0].Versions) != 2 || !p.Cards[0].Local || p.Cards[0].Metadata == nil {
+		t.Fatal("version grouping lost", p)
+	}
+	if p := read("?kind=episode"); len(p.Cards) != 3 || p.Cards[0].Local || p.Cards[0].Metadata != nil {
+		t.Fatal("episode collision", p)
+	}
+	if p := read("?page=2"); p.Total != 29 || len(p.Cards) != 5 || p.Pages != 2 {
+		t.Fatal("bad paging", p)
+	}
+	if p := read("?q=%25"); p.Total != 0 {
+		t.Fatal("wildcard search", p)
+	}
+	call("GET", "/1/browse?page=-1", "", 400)
+	call("POST", "/1/items/6/metadata", "", 400)
 	stream := "/1/items/1/stream"
 	call("GET", stream, "", 416, "Range", "bytes=1-2,5-6")
 	w := call("GET", stream, "", 206, "Range", "bytes=1-2")
 	if w.Body.String() != "ab" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Content-Range") != "bytes 1-2/10" {
 		t.Fatal("invalid stream relay")
 	}
-	call("PATCH", "/1", `{"enabled":false}`, 204)
+	call("PUT", "/1", `{"enabled":false}`, 204)
 	call("GET", stream, "", 409)
+	call("POST", "/1/items/1/metadata", "", 409)
 	call("DELETE", "/1", "", 204)
 	var n int64
 	other, err := openCatalog(remote)
@@ -164,6 +213,9 @@ func TestExternalLifecycle(t *testing.T) {
 	after, err := os.ReadFile(main)
 	if err != nil || !bytes.Equal(before, after) || db.Migrator().HasTable(&Source{}) || db.Migrator().HasTable(&Item{}) {
 		t.Fatal("library file changed")
+	}
+	if other.Model(&Metadata{}).Count(&n).Error != nil || n != 0 {
+		t.Fatal("orphaned metadata")
 	}
 	if other.Model(&Item{}).Count(&n).Error != nil || n != 0 {
 		t.Fatal("orphaned items")
@@ -217,3 +269,5 @@ func TestRejectUnknownDatabase(t *testing.T) {
 		t.Fatal("foreign database changed")
 	}
 }
+
+func ptr(n int) *int { return &n }
