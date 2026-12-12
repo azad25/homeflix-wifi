@@ -59,11 +59,20 @@ func (h *WidgetHandler) GetWidgetsByPage(c *gin.Context) {
 		return
 	}
 
-	widgets, err := h.service.GetWidgetsByPage(page)
+	// ?all=1 also lists hidden widgets: the Settings page editor needs them,
+	// otherwise a hidden widget disappears and can't be shown again.
+	var widgets []models.Widget
+	var err error
+	if all := c.Query("all"); all == "1" || all == "true" {
+		widgets, err = h.service.GetAllWidgetsByPage(page)
+	} else {
+		widgets, err = h.service.GetWidgetsByPage(page)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, widgets)
 }
 
@@ -85,10 +94,10 @@ func (h *WidgetHandler) GetWidgetsWithDataByPage(c *gin.Context) {
 			h.cacheMutex.RUnlock()
 			fmt.Printf("⚡ Handler cache hit for page %s (%.2fms)\n", page, float64(time.Since(startTime).Microseconds())/1000)
 
-			// Set aggressive cache headers for instant loading
-			// max-age=600 (10 min) allows browser to cache longer
-			// stale-while-revalidate=86400 (24h) allows serving stale data while revalidating
-			c.Header("Cache-Control", "public, max-age=600, stale-while-revalidate=86400") // 10min browser cache, 24h stale
+			// The browser must check back every time: a widget edited or removed in
+			// Settings has to show on the page straight away (the backend caches
+			// above keep this fast).
+			c.Header("Cache-Control", "no-cache")
 			c.Header("ETag", fmt.Sprintf("\"%s-%d\"", page, cached.Timestamp.Unix()))
 
 			c.JSON(http.StatusOK, cached.Data)
@@ -143,10 +152,8 @@ func (h *WidgetHandler) GetWidgetsWithDataByPage(c *gin.Context) {
 	totalTime := time.Since(startTime)
 	fmt.Printf("✅ Served %d widgets for page %s in %.2fms\n", len(widgetsWithData), page, float64(totalTime.Milliseconds()))
 
-	// Set aggressive cache headers for client-side caching
-	// max-age=600 (10 min) for browser cache
-	// stale-while-revalidate=86400 (24h) allows serving stale data while revalidating in background
-	c.Header("Cache-Control", "public, max-age=600, stale-while-revalidate=86400")
+	// No browser caching: edits made in Settings must show on the next load.
+	c.Header("Cache-Control", "no-cache")
 	c.Header("ETag", fmt.Sprintf("\"%s-%d\"", page, time.Now().Unix()))
 
 	c.JSON(http.StatusOK, widgetsWithData)
@@ -310,21 +317,10 @@ func (h *WidgetHandler) UpdateWidget(c *gin.Context) {
 		return
 	}
 
-	// Convert camelCase to snake_case for database fields
-	convertedUpdates := make(map[string]interface{})
-	fieldMapping := map[string]string{
-		"contentType": "content_type",
-		"dataSource":  "data_source",
-		"maxItems":    "max_items",
-		"colorScheme": "color_scheme",
-	}
-
-	for key, value := range updates {
-		if snakeKey, exists := fieldMapping[key]; exists {
-			convertedUpdates[snakeKey] = value
-		} else {
-			convertedUpdates[key] = value
-		}
+	convertedUpdates := widgetColumnUpdates(updates)
+	if len(convertedUpdates) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update"})
+		return
 	}
 
 	if err := h.service.UpdateWidget(uint(id), convertedUpdates); err != nil {
@@ -343,6 +339,49 @@ func (h *WidgetHandler) UpdateWidget(c *gin.Context) {
 	h.InvalidateWidgetCache(widget.Page)
 
 	c.JSON(http.StatusOK, widget)
+}
+
+// widgetColumns are the widget fields a client may change, by JSON key.
+// The Settings editor sends the whole widget: the snake_case fields it loaded
+// plus the camelCase fields its form edits (contentType, maxItems...). The
+// edited camelCase value wins; ids, timestamps and anything else are ignored
+// (unknown keys used to reach the SQL UPDATE as columns).
+var widgetColumns = map[string]string{
+	"name":         "name",
+	"type":         "type",
+	"page":         "page",
+	"position":     "position",
+	"enabled":      "enabled",
+	"config":       "config",
+	"layout":       "layout",
+	"content_type": "content_type",
+	"data_source":  "data_source",
+	"max_items":    "max_items",
+	"color_scheme": "color_scheme",
+	"contentType":  "content_type",
+	"dataSource":   "data_source",
+	"maxItems":     "max_items",
+	"colorScheme":  "color_scheme",
+}
+
+func widgetColumnUpdates(in map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{})
+	camel := make(map[string]bool)
+	for key, value := range in {
+		col, ok := widgetColumns[key]
+		if !ok || value == nil {
+			continue
+		}
+		isCamel := key != col
+		if !isCamel && camel[col] {
+			continue // the edited camelCase value is already set
+		}
+		out[col] = value
+		if isCamel {
+			camel[col] = true
+		}
+	}
+	return out
 }
 
 // DeleteWidget deletes a widget

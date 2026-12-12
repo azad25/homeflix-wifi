@@ -385,6 +385,7 @@ export default function TVHero({
               {(trailerKey || clip) && (
                 <button
                   type="button"
+                  data-hfx-sound=""
                   className="tv-btn tv-btn-secondary tv-btn-icon"
                   aria-label={muted ? "Unmute preview" : "Mute preview"}
                   onClick={() => setMuted((m) => !m)}

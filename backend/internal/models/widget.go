@@ -197,9 +197,10 @@ func MigrateWidgetTables(db *gorm.DB) error {
 
 // SeedDefaultWidgets creates default widget configurations
 func SeedDefaultWidgets(db *gorm.DB) error {
-	// Check if widgets already exist
+	// Check if widgets already exist. Deleted widgets count too, so the
+	// defaults don't come back after the user removed them all.
 	var count int64
-	db.Model(&Widget{}).Count(&count)
+	db.Unscoped().Model(&Widget{}).Count(&count)
 	if count > 0 {
 		return nil
 	}

@@ -27,8 +27,8 @@ let ytPromise: Promise<any> | null = null;
 // Trailer zones: a page can mark its secondary trailers with
 // [data-hfx-trailer] and its hero with [data-hfx-hero] (Home does). Inside a
 // trailer zone, outside the hero:
-// - a trailer always plays muted; it only gets sound when the user unmutes it
-//   themselves (a click on its own sound button), never by itself;
+// - a trailer always plays muted, even when it (or its sound button) tries
+//   to unmute it: on Home only the hero is ever audible;
 // - it never gets its sound back on scroll (only the hero does);
 // - it plays only while it is on screen: it is paused when scrolled away and
 //   starts again (muted) when scrolled back to.
@@ -44,17 +44,14 @@ const autoPaused = new WeakSet<object>();
 const ratioOf = new WeakMap<Element, number>();
 const watchedMedia = new Set<HTMLMediaElement>();
 
+function inHero(el?: Element | null): boolean {
+  return !!el && typeof el.closest === "function" && !!el.closest("[data-hfx-hero]");
+}
+
 function inTrailerZone(el?: Element | null): boolean {
   if (!el || typeof el.closest !== "function") return false;
   return !!el.closest("[data-hfx-trailer]") && !el.closest("[data-hfx-hero]");
 }
-
-// True right after a click/tap/key press. Browsers without the
-// UserActivation API keep the old behaviour (sound allowed).
-const userGesture = () => {
-  const ua = typeof navigator !== "undefined" ? (navigator as any).userActivation : undefined;
-  return ua ? !!ua.isActive : true;
-};
 
 function safe<T>(fn: () => T): T | undefined {
   try {
@@ -107,6 +104,7 @@ function watchMedia(m: HTMLMediaElement) {
 function mediaTookFocus(e: Event) {
   const m = e.target as HTMLMediaElement;
   if (!(m instanceof HTMLMediaElement)) return;
+  if (!isMain(m) && inHero(m)) watchMedia(m); // muted while scrolled away
   if (!isMain(m) && inTrailerZone(m)) {
     watchMedia(m);
     // Started while scrolled away: wait until it's on screen.
@@ -117,8 +115,8 @@ function mediaTookFocus(e: Event) {
       autoPaused.add(m);
       return;
     }
-    // A secondary trailer that unmuted itself goes quiet again.
-    if (audible(m) && !userGesture()) {
+    // A secondary trailer never plays with sound.
+    if (audible(m)) {
       m.muted = true;
       return;
     }
@@ -142,9 +140,23 @@ if (typeof document !== "undefined") {
   document.addEventListener("volumechange", mediaTookFocus, true);
 }
 
+// Hero <video>: muted while scrolled mostly away, sound back when it returns.
 // Trailer-zone <video>/<audio>: play on screen (muted), pause when away.
 function mediaVisibility(m: HTMLMediaElement, ratio: number) {
-  if (!m.isConnected || isMain(m) || !inTrailerZone(m)) return;
+  if (!m.isConnected || isMain(m)) return;
+  if (inHero(m)) {
+    if (ratio < TRAILER_VISIBLE) {
+      if (audible(m)) {
+        m.muted = true;
+        autoMuted.add(m);
+      }
+    } else if (ratio >= 0.6 && autoMuted.has(m)) {
+      autoMuted.delete(m);
+      if (!m.paused && !mainPlaying()) m.muted = false; // volumechange hands it the focus
+    }
+    return;
+  }
+  if (!inTrailerZone(m)) return;
   if (ratio < TRAILER_VISIBLE) {
     m.muted = true;
     if (!m.paused) {
@@ -219,8 +231,8 @@ function installAudioFocus(YT: any) {
       if (unMute && !p.__hfxWrapped) {
         p.__hfxWrapped = true;
         p.unMute = () => {
-          // A secondary trailer gets sound only from the user's own click.
-          if (inTrailerZone(safe(() => p.getIframe?.())) && !userGesture()) {
+          // A secondary trailer never gets sound.
+          if (inTrailerZone(safe(() => p.getIframe?.()))) {
             safe(() => p.mute());
             return;
           }
@@ -246,10 +258,8 @@ function installAudioFocus(YT: any) {
         let quiet = false;
         const frame = safe(() => p.getIframe?.());
         if (inTrailerZone(frame)) {
-          if (!userGesture()) {
-            safe(() => p.mute());
-            quiet = true;
-          }
+          safe(() => p.mute());
+          quiet = true;
           // Started while scrolled away: wait until it's on screen.
           const ratio = frame ? ratioOf.get(frame) : undefined;
           if (ratio !== undefined && ratio < TRAILER_VISIBLE) {

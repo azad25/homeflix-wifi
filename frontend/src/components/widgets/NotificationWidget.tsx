@@ -1602,6 +1602,8 @@ const NotificationWidget: React.FC<NotificationWidgetProps> = ({ widget, classNa
                     {trailerKey && (
                       <button
                         onClick={() => setIsMuted(!isMuted)}
+                        data-hfx-sound=""
+                        aria-label={isMuted ? "Unmute trailer" : "Mute trailer"}
                         className={`backdrop-blur-md rounded-full border transition-all hover:scale-110 ${layoutVariant === 'third' ? 'p-1' : 'p-1.5'
                           }`}
                         style={{

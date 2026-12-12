@@ -151,21 +151,22 @@ export default function BackendWidgetRenderer({
         const fetchWidgets = async () => {
             const apiUrl = getApiUrl();
 
-            // Check smart cache first for instant loading
+            // Show cached widgets straight away, then always check the server:
+            // a widget edited, hidden or removed in Settings (maybe on another
+            // device) shows on the next visit instead of after the cache expires.
             const cachedData = widgetCache.get(page);
             if (cachedData) {
                 console.log('BackendWidgetRenderer: Using cached widgets from widgetCache');
                 setWidgets(cachedData as WidgetWithData[]);
                 setLoading(false);
                 if (onRefresh) onRefresh();
-                return;
             }
 
             const url = `${apiUrl}/api/widgets/page/${page}/with-data`;
 
             try {
                 // Only show loading on true first load (no cache at all)
-                if (!fetchedRef.current && widgets.length === 0) setLoading(true);
+                if (!cachedData && !fetchedRef.current && widgets.length === 0) setLoading(true);
                 setError(null);
 
                 const startTime = performance.now();
@@ -174,6 +175,7 @@ export default function BackendWidgetRenderer({
                         'Content-Type': 'application/json',
                         'X-User-ID': '1',
                     },
+                    cache: 'no-store',
                     signal: controller.signal,
                 });
 
@@ -185,6 +187,10 @@ export default function BackendWidgetRenderer({
                 const loadTime = performance.now() - startTime;
 
                 if (Array.isArray(data) && !controller.signal.aborted) {
+                    if (cachedData && JSON.stringify(cachedData) === JSON.stringify(data)) {
+                        widgetCache.set(page, data);
+                        return; // nothing changed: don't re-render the widgets
+                    }
                     setWidgets(data);
                     // Cache the data using smart cache for instant subsequent loads
                     widgetCache.set(page, data);
@@ -197,7 +203,7 @@ export default function BackendWidgetRenderer({
             } catch (err) {
                 if (controller.signal.aborted) return;
                 console.error('BackendWidgetRenderer: Error fetching widgets:', err);
-                setError(err instanceof Error ? err.message : 'Unknown error');
+                if (!cachedData) setError(err instanceof Error ? err.message : 'Unknown error');
             } finally {
                 if (!controller.signal.aborted) {
                     setLoading(false);

@@ -523,3 +523,9 @@ body {
   .tv-card:hover, .tv-card:focus-visible,
   .tv-card-group:hover .tv-card, .tv-card-group:focus-within .tv-card { transform: none; }
 }
+
+/* Home: only the hero trailer has sound. Trailers below it always play muted
+   (see lib/youtube.ts), so their sound buttons are hidden there. */
+[data-hfx-trailer] [data-hfx-sound] {
+  display: none !important;
+}
