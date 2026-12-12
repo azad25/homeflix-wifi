@@ -56,6 +56,8 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.PATCH("/:id", s.change)
 	g.PUT("/:id", s.change)
 	g.GET("/:id/browse", s.browse)
+	g.POST("/:id/items/:item/probe", s.probe)
+	g.GET("/:id/items/:item/art/:asset", s.art)
 	g.POST("/:id/items/:item/metadata", s.refresh)
 	g.DELETE("/:id", s.change)
 	g.POST("/:id/review", s.batch)
@@ -99,6 +101,10 @@ func (s *service) connect(save bool) gin.HandlerFunc {
 			return
 		}
 		src.ID = 0
+		src.LastImport = nil
+		src.LastAdded = 0
+		src.LastSkipped = 0
+		src.Preference = "tmdb"
 		src.Enabled = true
 		src.Name = strings.TrimSpace(src.Name)
 		src.Address = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(src.Address)), "/")
@@ -118,6 +124,8 @@ func (s *service) connect(save bool) gin.HandlerFunc {
 			return
 		}
 		res.Body.Close()
+		now := time.Now().UTC()
+		src.Connected = &now
 		if save && s.db.Create(&src).Error != nil {
 			c.JSON(409, gin.H{"error": "could not save server. Check for an existing address"})
 			return
@@ -158,13 +166,21 @@ func (s *service) change(c *gin.Context) {
 		})
 	} else {
 		var body struct {
-			Enabled *bool `json:"enabled"`
+			Enabled    *bool  `json:"enabled"`
+			Preference string `json:"preference"`
 		}
-		if c.ShouldBindJSON(&body) != nil || body.Enabled == nil {
-			bad(c, "expected enabled flag")
+		if c.ShouldBindJSON(&body) != nil {
+			bad(c, "invalid settings")
 			return
 		}
-		err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
+		if body.Preference == "isp" || body.Preference == "tmdb" || body.Preference == "isp_only" {
+			err = s.db.Model(&src).Update("preference", body.Preference).Error
+		} else if body.Enabled == nil {
+			bad(c, "expected enabled flag")
+			return
+		} else {
+			err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
+		}
 	}
 	if err != nil {
 		failed(c)
@@ -219,7 +235,14 @@ func (s *service) batch(c *gin.Context) {
 		for _, e := range r.New {
 			items = append(items, Item{SourceID: src.ID, Entry: e})
 		}
-		if len(items) > 0 && s.db.Transaction(func(tx *gorm.DB) error { return tx.CreateInBatches(items, 50).Error }) != nil {
+		if s.db.Transaction(func(tx *gorm.DB) error {
+			if len(items) > 0 {
+				if err := tx.CreateInBatches(items, 50).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&src).Updates(map[string]any{"last_import": time.Now().UTC(), "last_added": len(items), "last_skipped": r.Skipped}).Error
+		}) != nil {
 			failed(c)
 			return
 		}

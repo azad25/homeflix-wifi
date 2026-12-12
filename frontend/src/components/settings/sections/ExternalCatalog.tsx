@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button, Field, inputClass } from "../ui";
 
 export type Entry = {
@@ -11,8 +11,15 @@ export type Entry = {
   episode?: number;
   tmdb_id?: number;
   year?: number;
+  description?: string;
+  genres?: string;
+  language?: string;
+  runtime?: number;
+  rating?: number;
+  poster_path?: string;
+  banner_path?: string;
 };
-type Item = Entry & { id: number };
+type Item = Entry & { id: number; checked_at?: string; range_ok: boolean };
 type Metadata = {
   name: string;
   overview: string;
@@ -26,7 +33,29 @@ type Metadata = {
   date: string;
 };
 type Card = { key: string; versions: Item[]; local: boolean; metadata?: Metadata };
-export type Page = { cards: Card[]; page: number; pages: number; total: number };
+export type Page = {
+  source: {
+    preference: string;
+    last_import?: string;
+    last_added: number;
+    last_skipped: number;
+    connected?: string;
+  };
+  summary: {
+    movies: number;
+    episodes: number;
+    versions: number;
+    passed: number;
+    failed: number;
+    posters: number;
+    banners: number;
+    descriptions: number;
+  };
+  cards: Card[];
+  page: number;
+  pages: number;
+  total: number;
+};
 export type Filter = { q: string; kind: string };
 export const initialFilter = { q: "", kind: "" };
 
@@ -36,6 +65,138 @@ function image(path: string | undefined, size: "w185" | "w780") {
     : undefined;
 }
 
+type ArtLoader = (id: number, asset: string) => Promise<Blob>;
+function Art({
+  remote,
+  tmdb,
+  ispFirst,
+  asset,
+  load,
+  initial,
+}: {
+  remote?: number;
+  tmdb?: string;
+  ispFirst: boolean;
+  asset: "poster" | "banner";
+  load: ArtLoader;
+  initial: string;
+}) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [picture, setPicture] = useState<{ url: string; source: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const loader = useRef(load);
+  useEffect(() => {
+    loader.current = load;
+  }, [load]);
+  useEffect(() => {
+    let stopped = false,
+      objectURL = "";
+    const primary = ispFirst ? "ISP" : "TMDB";
+    async function attempt(source: string) {
+      if (stopped) return false;
+      try {
+        let url = tmdb;
+        if (source === "ISP") {
+          if (!remote) return false;
+          const blob = await loader.current(remote, asset);
+          if (stopped) return false;
+          objectURL = URL.createObjectURL(blob);
+          url = objectURL;
+        }
+        if (!url) return false;
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        if (!stopped) setPicture({ url, source });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    async function start() {
+      if (!(await attempt(primary)) && !(await attempt(ispFirst ? "TMDB" : "ISP")) && !stopped)
+        setFailed(true);
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        observer.disconnect();
+        void start();
+      }
+    });
+    if (box.current) observer.observe(box.current);
+    return () => {
+      stopped = true;
+      observer.disconnect();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [remote, tmdb, ispFirst, asset]);
+  const poster = asset === "poster";
+  if (failed && !poster) return null;
+  return (
+    <span
+      ref={box}
+      role="img"
+      aria-label={(picture?.source || "No") + " " + asset}
+      className={
+        "relative grid place-items-center rounded-lg bg-cover bg-center bg-white/10 " +
+        (poster ? "w-14 h-20 shrink-0" : "aspect-video max-w-lg")
+      }
+      style={picture ? { backgroundImage: "url(" + picture.url + ")" } : {}}
+    >
+      {picture ? (
+        <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px] text-white">
+          {picture.source}
+        </span>
+      ) : (
+        initial
+      )}
+    </span>
+  );
+}
+function Status({ page }: { page: Page }) {
+  const { summary: s, source } = page;
+  const known = s.movies + s.episodes;
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-3 gap-2">
+        {[
+          ["Movies", s.movies],
+          ["Episodes", s.episodes],
+          ["Versions", s.versions],
+        ].map(([label, count]) => (
+          <div className="rounded-xl bg-black/20 p-3" key={label}>
+            <div className="text-lg font-semibold tabular-nums">{count.toLocaleString()}</div>
+            <span className="text-xs text-white/60">{label}</span>
+          </div>
+        ))}
+      </div>
+      <div className="text-xs text-white/65">
+        {source.connected && "HTTPS verified at setup · " + new Date(source.connected).toLocaleString()}
+      </div>
+      <div className="text-xs text-white/65">
+        {source.last_import
+          ? "Last approved scan · " +
+            new Date(source.last_import).toLocaleString() +
+            " · " +
+            source.last_added +
+            " added · " +
+            source.last_skipped +
+            " skipped"
+          : "No recorded approved scan"}
+      </div>
+      <h4 className="pt-2 font-medium">Content status</h4>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <span className="text-emerald-300">{s.passed} range checks passed</span>
+        <span className="text-amber-200">{s.failed} failed</span>
+        <span>{s.versions - s.passed - s.failed} untested versions</span>
+      </p>
+      <p className="text-xs text-white/65">
+        Available references across {known} titles · {s.posters} posters · {s.banners} banners ·{" "}
+        {s.descriptions} descriptions
+      </p>
+    </div>
+  );
+}
 export default function ExternalCatalog({
   page,
   enabled,
@@ -43,18 +204,37 @@ export default function ExternalCatalog({
   browse,
   refresh,
   probe,
+  artwork,
+  preference,
 }: {
   page: Page;
   enabled: boolean;
   filter: Filter;
   browse: (filter: Filter, page: number) => void;
   refresh: (id: number) => void;
+  artwork: ArtLoader;
+  preference: (v: string) => void;
   probe: (id: number, title: string) => void;
 }) {
+  const mode = page.source.preference || "tmdb";
   const [draft, setDraft] = useState(filter);
   const [expanded, setExpanded] = useState("");
   return (
     <div className="space-y-3">
+      <Status page={page} />
+      <label className="flex items-center justify-between flex-wrap gap-2 text-sm">
+        Artwork and metadata
+        <select
+          className="rounded-xl bg-neutral-800 px-3 py-2"
+          value={mode}
+          onChange={(e) => preference(e.target.value)}
+        >
+          <option value="tmdb">TMDB first</option>
+          <option value="isp">ISP first</option>
+          <option value="isp_only">ISP only</option>
+        </select>
+      </label>
+      <h4 className="font-medium pt-2">Scanned library</h4>
       <div className="flex gap-2 flex-wrap">
         <input
           aria-label="Search external titles"
@@ -111,6 +291,23 @@ export default function ExternalCatalog({
             m = card.metadata;
           const poster = image(m?.poster, "w185"),
             backdrop = image(m?.still || m?.backdrop, "w780");
+          const ispPoster = enabled ? card.versions.find((v) => v.poster_path)?.id : undefined;
+          const ispBanner = enabled ? card.versions.find((v) => v.banner_path)?.id : undefined;
+          const desc = card.versions.find((v) => v.description)?.description;
+          const useISP = !!desc && (mode !== "tmdb" || !m?.overview);
+          const overview = useISP ? desc : m?.overview;
+          const prefer = (isp?: string | number, tmdb?: string | number) => {
+            const useRemote = isp && (mode !== "tmdb" || !tmdb);
+            const value = useRemote ? isp : tmdb;
+            return value ? { value, origin: useRemote ? "ISP" : "TMDB" } : null;
+          };
+          const title = prefer(item.title, !item.episode ? m?.name : undefined);
+          const facts = [
+            [prefer(item.genres, m?.genres), ""],
+            [prefer(item.language, m?.language), ""],
+            [prefer(item.runtime, m?.runtime), " min"],
+            [prefer(item.rating, m?.rating), "/10"],
+          ] as const;
           const active = expanded === card.key;
           return (
             <div key={card.key} className="rounded-xl bg-black/20 p-3">
@@ -120,20 +317,23 @@ export default function ExternalCatalog({
                 aria-expanded={active}
                 onClick={() => setExpanded(active ? "" : card.key)}
               >
-                <span
-                  className="shrink-0 rounded-md w-12 h-[72px] bg-white/10 bg-cover bg-center grid place-items-center text-lg"
-                  style={poster ? { backgroundImage: "url(" + poster + ")" } : {}}
-                >
-                  {!poster && item.title.slice(0, 1)}
-                </span>
+                <Art
+                  key={"poster-" + ispPoster + poster}
+                  remote={ispPoster}
+                  load={artwork}
+                  tmdb={poster}
+                  asset="poster"
+                  ispFirst={mode !== "tmdb"}
+                  initial={item.title.slice(0, 1)}
+                />
                 <span className="min-w-0 flex-1">
                   <strong className="block break-words">
-                    {item.title} {item.episode ? "S" + item.season + " E" + item.episode : ""}{" "}
+                    {title?.value} {item.episode ? "S" + item.season + " E" + item.episode : ""}{" "}
                     {item.year ? "(" + item.year + ")" : ""}
                   </strong>
                   {m && (
                     <span className="block text-white/70">
-                      {m.name} · {m.date} {m.runtime > 0 && " · " + m.runtime + " min"}
+                      {item.episode ? m.name : title?.origin === "TMDB" ? item.title : m.name} · {m.date}
                     </span>
                   )}
                   <span className="text-xs text-white/60">
@@ -146,25 +346,37 @@ export default function ExternalCatalog({
               </button>
               {active && (
                 <div className="mt-3 space-y-3">
-                  {backdrop && (
-                    <div
-                      className="rounded-lg aspect-video max-w-lg bg-cover bg-center"
-                      role="img"
-                      aria-label={item.title + " artwork"}
-                      style={{ backgroundImage: "url(" + backdrop + ")" }}
+                  {(ispBanner || backdrop) && (
+                    <Art
+                      key={"banner-" + ispBanner + backdrop}
+                      remote={ispBanner}
+                      load={artwork}
+                      tmdb={backdrop}
+                      asset="banner"
+                      ispFirst={mode !== "tmdb"}
+                      initial=""
                     />
                   )}
-                  {m && (
-                    <>
-                      <p className="text-xs text-white/65">
-                        {[m.genres, m.language, m.rating > 0 ? m.rating.toFixed(1) + "/10" : ""]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                      <p>{m.overview}</p>
-                    </>
+                  {overview && (
+                    <p>
+                      <span className="mr-2 rounded bg-white/10 px-1.5 py-0.5 text-xs">
+                        {useISP ? "ISP" : "TMDB"}
+                      </span>
+                      {overview}
+                    </p>
                   )}
-                  {enabled && !!item.tmdb_id && (
+                  <div className="flex flex-wrap gap-2 text-xs text-white/75">
+                    {facts.map(
+                      ([fact, suffix], i) =>
+                        fact && (
+                          <span key={i} className="rounded bg-white/5 px-2 py-1">
+                            {fact.value}
+                            {suffix} · {fact.origin}
+                          </span>
+                        ),
+                    )}
+                  </div>
+                  {enabled && mode !== "isp_only" && !!item.tmdb_id && (
                     <Button size="sm" onClick={() => refresh(item.id)}>
                       {m ? "Refresh" : "Load"} TMDB details
                     </Button>
@@ -173,6 +385,13 @@ export default function ExternalCatalog({
                     <div className="flex gap-2 items-center" key={v.id}>
                       <div className="mr-auto min-w-0">
                         <strong>{v.quality || "Original"}</strong>
+                        <p className="text-xs text-white/70">
+                          {v.checked_at
+                            ? (v.range_ok ? "Range check passed" : "Range check failed") +
+                              " · " +
+                              new Date(v.checked_at).toLocaleString()
+                            : "Untested"}
+                        </p>
                         <p className="break-all text-xs text-white/60">{v.path}</p>
                       </div>
                       {enabled && (
@@ -195,6 +414,7 @@ export default function ExternalCatalog({
 export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
   const [title, setTitle] = useState("");
   const [path, setPath] = useState("");
+  const [details, setDetails] = useState({ poster_path: "", banner_path: "", description: "" });
   const [tmdb, setTmdb] = useState("");
   const [quality, setQuality] = useState("");
   const [episode, setEpisode] = useState(false);
@@ -237,6 +457,20 @@ export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
             onChange={(e) => setQuality(e.target.value)}
           />
         </Field>
+        {(["poster_path", "banner_path", "description"] as const).map((key, i) => (
+          <Field
+            key={key}
+            label={
+              ["ISP poster path (optional)", "ISP banner path (optional)", "ISP description (optional)"][i]
+            }
+          >
+            <input
+              className={inputClass}
+              value={details[key]}
+              onChange={(e) => setDetails({ ...details, [key]: e.target.value })}
+            />
+          </Field>
+        ))}
         {episode && (
           <>
             <Field label="Season">
@@ -265,6 +499,7 @@ export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
           disabled={!valid}
           onClick={() =>
             review({
+              ...details,
               title: title.trim(),
               path,
               quality,

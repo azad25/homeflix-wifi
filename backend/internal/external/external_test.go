@@ -79,7 +79,7 @@ func TestExternalLifecycle(t *testing.T) {
 	token := strings.Repeat("x", 40)
 	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", token)
 	calls := 0
-	feed := `[{"title":"Film","tmdb_id":123,"path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
+	feed := `[{"title":"Film","tmdb_id":123,"description":"Sample overview","banner_path":"/cover.jpg","poster_path":"/bad.svg","path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
 	register(router.Group("/api"), lookup, func(ctx context.Context, o Origin, method, path, r string) (*http.Response, error) {
 		calls++
 		res := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(feed))}
@@ -89,7 +89,21 @@ func TestExternalLifecycle(t *testing.T) {
 				t.Error("expected HEAD")
 			}
 		case "/catalog.json":
+		case "/cover.jpg":
+			res.Body = io.NopCloser(strings.NewReader("\xff\xd8\xffsample"))
+		case "/bad.svg":
+			res.Body = io.NopCloser(strings.NewReader("<svg></svg>"))
+		case "/4K.mp4":
+			res.StatusCode = 200
 		case "/film.mp4":
+			if r == "bytes=0-1023" {
+				res.StatusCode = 206
+				res.Header.Set("Content-Type", "video/mp4")
+				res.Header.Set("Content-Range", "bytes 0-1023/4096")
+				res.Body = io.NopCloser(strings.NewReader(strings.Repeat("v", 1024)))
+				break
+			}
+
 			if r != "bytes=1-2" {
 				t.Fatal(r)
 			}
@@ -193,6 +207,28 @@ func TestExternalLifecycle(t *testing.T) {
 	}
 	call("GET", "/1/browse?page=-1", "", 400)
 	call("POST", "/1/items/6/metadata", "", 400)
+	call("POST", "/1/items/1/probe", "", 200)
+	call("POST", "/1/items/2/probe", "", 200)
+	if p := read("?kind=episode"); p.Summary.Movies != 26 || p.Summary.Episodes != 3 || p.Summary.Versions != 30 || p.Summary.Passed != 1 || p.Summary.Failed != 1 || p.Summary.Banners != 1 || p.Summary.Descriptions != 1 || p.Source.LastAdded != 29 || p.Source.LastImport == nil {
+		t.Fatalf("wrong overview: %+v, source: %+v", p.Summary, p.Source)
+	}
+	call("GET", "/1/items/1/art/poster", "", 502)
+	if got := call("GET", "/1/items/1/art/banner", "", 200).Header().Get("Content-Type"); got != "image/jpeg" {
+		t.Fatal(got)
+	}
+	call("POST", "/1/review", `{"entries":[{"title":"bad","path":"/file.mp4","poster_path":"https://other.org/a.jpg"}]}`, 400)
+	call("PUT", "/1", `{"preference":"isp_only"}`, 204)
+	call("POST", "/1/items/1/metadata", "", 400)
+	if p := read("?q=matched"); p.Total != 0 {
+		t.Fatal("TMDB search leaked into ISP only mode")
+	}
+	if p := read("?q=another"); p.Cards[0].Metadata != nil || p.Source.Preference != "isp_only" {
+		t.Fatal("TMDB artwork leaked into ISP only mode")
+	}
+	call("PUT", "/1", `{"preference":"isp"}`, 204)
+	if p := read("?q=matched"); p.Cards[0].Metadata == nil || p.Source.Preference != "isp" {
+		t.Fatal("previous TMDB details lost")
+	}
 	stream := "/1/items/1/stream"
 	call("GET", stream, "", 416, "Range", "bytes=1-2,5-6")
 	w := call("GET", stream, "", 206, "Range", "bytes=1-2")

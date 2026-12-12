@@ -49,10 +49,12 @@ type Card struct {
 	Local    bool      `json:"local"`
 }
 type Page struct {
-	Cards []Card `json:"cards"`
-	Total int    `json:"total"`
-	Page  int    `json:"page"`
-	Pages int    `json:"pages"`
+	Summary Overview `json:"summary"`
+	Source  Source   `json:"source"`
+	Cards   []Card   `json:"cards"`
+	Total   int      `json:"total"`
+	Page    int      `json:"page"`
+	Pages   int      `json:"pages"`
 }
 
 const pageSize = 24
@@ -81,10 +83,13 @@ func (s *service) browse(c *gin.Context) {
 		bad(c, "invalid page or filter")
 		return
 	}
-	result := Page{Page: page, Cards: []Card{}}
+	result := Page{Source: src, Page: page, Cards: []Card{}}
 	err = s.db.WithContext(c.Request.Context()).Transaction(func(db *gorm.DB) error {
 		key, err := groupSQL(db)
 		if err != nil {
+			return err
+		}
+		if err := db.Raw(overview(key), src.Preference, src.ID).Scan(&result.Summary).Error; err != nil {
 			return err
 		}
 		matches := db.Table("external_titles AS t").Where("t.source_id = ?", src.ID)
@@ -93,7 +98,9 @@ func (s *service) browse(c *gin.Context) {
 		} else if kind == "episode" {
 			matches = matches.Where("t.season IS NOT NULL")
 		}
-		if q != "" {
+		if q != "" && src.Preference == "isp_only" {
+			matches = matches.Where("instr(lower(t.title),lower(?))>0", q)
+		} else if q != "" {
 			matches = matches.Joins("LEFT JOIN external_metadata AS m ON m.source_id=t.source_id AND m.identity=("+key+")").
 				Where("(instr(lower(t.title),lower(?))>0 OR instr(lower(m.name),lower(?))>0)", q, q)
 		}
@@ -126,6 +133,9 @@ func (s *service) browse(c *gin.Context) {
 				return fmt.Errorf("invalid catalog identity")
 			}
 			result.Cards[n].Versions = append(result.Cards[n].Versions, v)
+		}
+		if src.Preference == "isp_only" {
+			return nil
 		}
 		var art []Metadata
 		if err := db.Where("source_id = ? AND identity IN ?", src.ID, keys).Find(&art).Error; err != nil {
@@ -175,14 +185,12 @@ func artwork(path string) string {
 }
 
 func (s *service) refresh(c *gin.Context) {
-	src, ok := s.source(c, true)
+	src, item, ok := s.item(c)
 	if !ok {
 		return
 	}
-	var item Item
-	id, err := strconv.ParseUint(c.Param("item"), 10, 64)
-	if err != nil || id == 0 || s.db.Where("source_id=? AND id=?", src.ID, id).First(&item).Error != nil {
-		c.Status(404)
+	if src.Preference == "isp_only" {
+		bad(c, "TMDB is disabled for this source")
 		return
 	}
 	if item.TMDB <= 0 || s.enrich == nil {
@@ -206,7 +214,10 @@ func (s *service) refresh(c *gin.Context) {
 	meta.Poster, meta.Backdrop, meta.Still = artwork(meta.Poster), artwork(meta.Backdrop), artwork(meta.Still)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.source(c, true); !ok {
+	if current, ok := s.source(c, true); !ok {
+		return
+	} else if current.Preference == "isp_only" {
+		c.Status(409)
 		return
 	}
 	if s.db.Save(&meta).Error != nil {

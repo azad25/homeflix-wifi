@@ -13,27 +13,41 @@ import (
 )
 
 type Source struct {
-	ID      uint   `json:"id" gorm:"primaryKey"`
-	Name    string `json:"name"`
-	Origin  `gorm:"embedded"`
-	Enabled bool `json:"enabled"`
+	Preference  string     `json:"preference"`
+	LastImport  *time.Time `json:"last_import"`
+	LastAdded   int        `json:"last_added"`
+	LastSkipped int        `json:"last_skipped"`
+	Connected   *time.Time `json:"connected"`
+	ID          uint       `json:"id" gorm:"primaryKey"`
+	Name        string     `json:"name"`
+	Origin      `gorm:"embedded"`
+	Enabled     bool `json:"enabled"`
 }
 
 func (Source) TableName() string { return "external_sources" }
 
 type Entry struct {
-	Title   string `json:"title"`
-	Path    string `json:"path" gorm:"uniqueIndex:idx_external_path"`
-	Year    int    `json:"year,omitempty"`
-	TMDB    int    `json:"tmdb_id,omitempty"`
-	Season  *int   `json:"season,omitempty"`
-	Episode *int   `json:"episode,omitempty"`
-	Quality string `json:"quality,omitempty"`
+	Runtime     int     `json:"runtime,omitempty"`
+	Rating      float64 `json:"rating,omitempty"`
+	Genres      string  `json:"genres,omitempty"`
+	Language    string  `json:"language,omitempty"`
+	Description string  `json:"description,omitempty"`
+	PosterPath  string  `json:"poster_path,omitempty"`
+	BannerPath  string  `json:"banner_path,omitempty"`
+	Title       string  `json:"title"`
+	Path        string  `json:"path" gorm:"uniqueIndex:idx_external_path"`
+	Year        int     `json:"year,omitempty"`
+	TMDB        int     `json:"tmdb_id,omitempty"`
+	Season      *int    `json:"season,omitempty"`
+	Episode     *int    `json:"episode,omitempty"`
+	Quality     string  `json:"quality,omitempty"`
 }
 type Item struct {
-	ID       uint `json:"id" gorm:"primaryKey"`
-	SourceID uint `json:"source_id" gorm:"uniqueIndex:idx_external_path"`
-	Entry    `gorm:"embedded"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	RangeOK   bool       `json:"range_ok"`
+	ID        uint       `json:"id" gorm:"primaryKey"`
+	SourceID  uint       `json:"source_id" gorm:"uniqueIndex:idx_external_path"`
+	Entry     `gorm:"embedded"`
 }
 
 func (Item) TableName() string { return "external_titles" }
@@ -82,7 +96,13 @@ func (s *service) review(src Source, entries []Entry) (Review, error) {
 	for i := range entries {
 		e := &entries[i]
 		e.Title = strings.TrimSpace(e.Title)
-		if e.Title == "" || len(e.Title) > 512 || len(e.Quality) > 64 || e.Year < 0 || e.Year > 9999 || e.TMDB < 0 || !validPath(e.Path) || len(e.Path) > 2048 || e.Path == "/" ||
+		e.Description = strings.TrimSpace(e.Description)
+		for _, asset := range []string{e.PosterPath, e.BannerPath} {
+			if asset != "" && (!validPath(asset) || len(asset) > 2048 || asset == "/") {
+				return r, fmt.Errorf("invalid artwork path in entry %d", i+1)
+			}
+		}
+		if e.Rating < 0 || e.Rating > 10 || e.Runtime < 0 || e.Runtime > 10080 || len(e.Genres) > 512 || len(e.Language) > 80 || len(e.Description) > 8192 || e.Title == "" || len(e.Title) > 512 || len(e.Quality) > 64 || e.Year < 0 || e.Year > 9999 || e.TMDB < 0 || !validPath(e.Path) || len(e.Path) > 2048 || e.Path == "/" ||
 			(e.Season == nil) != (e.Episode == nil) || e.Season != nil && (*e.Season < 0 || *e.Episode < 1) {
 			return r, fmt.Errorf("invalid entry %d", i+1)
 		}

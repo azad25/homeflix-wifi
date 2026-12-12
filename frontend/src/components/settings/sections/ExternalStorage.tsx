@@ -41,7 +41,7 @@ export default function ExternalStorage() {
     setReview(null);
   }
 
-  async function request(path = "", method = "GET", body?: unknown, probe = false) {
+  async function request(path = "", method = "GET", body?: unknown, art = false) {
     const base = new URL(getApiUrl(), window.location.href);
     if (!["localhost", "127.0.0.1"].includes(base.hostname) && base.protocol !== "https:") {
       throw new Error("Use an SSH tunnel to localhost for private administration.");
@@ -54,7 +54,6 @@ export default function ExternalStorage() {
       headers: {
         Authorization: "Bearer " + token.trim(),
         ...(body ? { "Content-Type": "application/json" } : {}),
-        ...(probe ? { Range: "bytes=0-1023" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20000),
@@ -73,18 +72,7 @@ export default function ExternalStorage() {
           "Request failed (" + response.status + ")",
       );
     }
-    if (probe) {
-      const range = response.headers.get("content-range");
-      if (response.status !== 206 || response.headers.get("content-length") !== "1024") {
-        await response.body?.cancel();
-        throw new Error("The server did not confirm the 1 KiB probe.");
-      }
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength !== 1024 || !range?.startsWith("bytes 0-1023/")) {
-        throw new Error("The server did not confirm the requested range.");
-      }
-      return;
-    }
+    if (art) return response.blob();
     if (response.status !== 204) return response.json();
   }
 
@@ -206,8 +194,14 @@ export default function ExternalStorage() {
                       {source.address} · {source.ip} · {source.enabled ? "Enabled" : "Disabled"}
                     </p>
                   </div>
-                  <Button size="sm" onClick={() => run(() => inspect(source))}>
-                    Catalog
+                  <Button
+                    size="sm"
+                    aria-expanded={selected?.id === source.id}
+                    onClick={() =>
+                      selected?.id === source.id ? clearSelection() : run(() => inspect(source))
+                    }
+                  >
+                    {selected?.id === source.id ? "Close overview" : "ISP overview"}
                   </Button>
                   <Button
                     size="sm"
@@ -237,93 +231,115 @@ export default function ExternalStorage() {
                   >
                     Remove
                   </Button>
+                  {selected?.id === source.id && (
+                    <div className="w-full min-w-0 space-y-3 rounded-xl bg-white/5 p-3">
+                      <strong>ISP overview · {selected.name}</strong>
+                      {page && (
+                        <ExternalCatalog
+                          key={selected.id + "-" + page.source.preference}
+                          page={page}
+                          filter={filter}
+                          enabled={selected.enabled}
+                          browse={(f, n) => run(() => browse(selected, f, n))}
+                          refresh={(id) =>
+                            run(async () => {
+                              await request("/" + selected.id + "/items/" + id + "/metadata", "POST");
+                              await browse(selected, filter, page.page);
+                              setNotice("TMDB details saved in the external catalog.");
+                            })
+                          }
+                          preference={(value) =>
+                            run(async () => {
+                              await request("/" + selected.id, "PUT", { preference: value });
+                              setReview(null);
+                              await browse(selected, initialFilter, 1);
+                            })
+                          }
+                          artwork={(id, asset) =>
+                            request(
+                              "/" + selected.id + "/items/" + id + "/art/" + asset,
+                              "GET",
+                              undefined,
+                              true,
+                            )
+                          }
+                          probe={(id, title) =>
+                            run(async () => {
+                              const result = await request(
+                                "/" + selected.id + "/items/" + id + "/probe",
+                                "POST",
+                              );
+                              await browse(selected, filter, page.page);
+                              setNotice(
+                                title +
+                                  (result.passed
+                                    ? " returned all 1,024 requested bytes."
+                                    : " failed the byte-range test."),
+                              );
+                            })
+                          }
+                        />
+                      )}
+                      {selected.enabled && (
+                        <>
+                          <h4 className="pt-3 font-medium">Scan and import</h4>
+                          <ManualEntry
+                            review={(e) => {
+                              const json = JSON.stringify([e]);
+                              setInput(json);
+                              setReview(null);
+                              run(() => submit(false, json));
+                            }}
+                          />
+                          <Field
+                            label="Catalog JSON or same-server manifest path"
+                            hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
+                          >
+                            <textarea
+                              className={inputClass}
+                              rows={3}
+                              value={input}
+                              placeholder={'[{"title":"Sample","path":"/media/sample.mp4"}]'}
+                              onChange={(e) => {
+                                setInput(e.target.value);
+                                setReview(null);
+                              }}
+                            />
+                          </Field>
+                          <Button disabled={!input.trim()} onClick={() => run(() => submit(false))}>
+                            Scan & review entries
+                          </Button>
+                          {review && (
+                            <div className="space-y-2">
+                              <p>
+                                {review.new.length} new · {review.skipped} repeated paths ·{" "}
+                                {review.local_movies} local movie matches
+                              </p>
+                              <ul className="max-h-44 overflow-auto break-all text-xs text-white/65">
+                                {review.new.map((e) => (
+                                  <li key={e.path}>
+                                    {e.title} {e.episode ? "S" + e.season + " E" + e.episode : ""} {e.quality}{" "}
+                                    {e.tmdb_id ? " · TMDB " + e.tmdb_id : ""} · {e.path}
+                                    {e.poster_path && <div>Poster · {e.poster_path}</div>}
+                                    {e.banner_path && <div>Banner · {e.banner_path}</div>}
+                                  </li>
+                                ))}
+                              </ul>
+                              <Button
+                                variant="primary"
+                                disabled={!review.new.length}
+                                onClick={() => run(() => submit(true))}
+                              >
+                                Add to external catalog
+                              </Button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
-              {selected && (
-                <div className="space-y-3 rounded-xl bg-white/5 p-3">
-                  <strong>{selected.name}</strong>
-                  {page && (
-                    <ExternalCatalog
-                      key={selected.id}
-                      page={page}
-                      filter={filter}
-                      enabled={selected.enabled}
-                      browse={(f, n) => run(() => browse(selected, f, n))}
-                      refresh={(id) =>
-                        run(async () => {
-                          await request("/" + selected.id + "/items/" + id + "/metadata", "POST");
-                          await browse(selected, filter, page.page);
-                          setNotice("TMDB details saved in the external catalog.");
-                        })
-                      }
-                      probe={(id, title) =>
-                        run(async () => {
-                          await request(
-                            "/" + selected.id + "/items/" + id + "/stream",
-                            "GET",
-                            undefined,
-                            true,
-                          );
-                          setNotice(title + " returned all 1,024 requested bytes (HTTP 206).");
-                        })
-                      }
-                    />
-                  )}
-                  {selected.enabled && (
-                    <>
-                      <ManualEntry
-                        review={(e) => {
-                          const json = JSON.stringify([e]);
-                          setInput(json);
-                          setReview(null);
-                          run(() => submit(false, json));
-                        }}
-                      />
-                      <Field
-                        label="Catalog JSON or same-server manifest path"
-                        hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
-                      >
-                        <textarea
-                          className={inputClass}
-                          rows={3}
-                          value={input}
-                          placeholder={'[{"title":"Sample","path":"/media/sample.mp4"}]'}
-                          onChange={(e) => {
-                            setInput(e.target.value);
-                            setReview(null);
-                          }}
-                        />
-                      </Field>
-                      <Button disabled={!input.trim()} onClick={() => run(() => submit(false))}>
-                        Review entries
-                      </Button>
-                      {review && (
-                        <div className="space-y-2">
-                          <p>
-                            {review.new.length} new · {review.skipped} repeated paths · {review.local_movies}{" "}
-                            local movie matches
-                          </p>
-                          <ul className="max-h-44 overflow-auto break-all text-xs text-white/65">
-                            {review.new.map((e) => (
-                              <li key={e.path}>
-                                {e.title} {e.episode ? "S" + e.season + " E" + e.episode : ""} {e.quality}{" "}
-                                {e.tmdb_id ? " · TMDB " + e.tmdb_id : ""} · {e.path}
-                              </li>
-                            ))}
-                          </ul>
-                          <Button
-                            variant="primary"
-                            disabled={!review.new.length}
-                            onClick={() => run(() => submit(true))}
-                          >
-                            Add to external catalog
-                          </Button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
               <p className="font-semibold">Add a server</p>
               <div className="grid gap-3 md:grid-cols-3">
                 {(["name", "address", "ip"] as const).map((key, i) => (
