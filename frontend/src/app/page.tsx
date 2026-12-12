@@ -7,8 +7,6 @@ import Navbar from "@/components/Navbar";
 import VideoPlayer from '@/components/VideoPlayer';
 import { Media } from '@/types/media';
 import HomeflixHero from '@/components/LocalMoviesHeroSlider';
-import { WidgetManagementButton } from '@/components/widgets';
-import BackendWidgetRenderer from '@/components/widgets/BackendWidgetRenderer';
 import ErrorBoundary from "@/components/ErrorBoundary";
 import ForYouShelves from "@/components/tv/ForYouShelves";
 import TMDBShelf from "@/components/tv/TMDBShelf";
@@ -120,8 +118,8 @@ export default function Home() {
       </div>
 
       {/* Everything below the hero is a trailer zone (see lib/youtube.ts):
-          its trailers play muted, only while on screen, and start when you
-          scroll to them. Sound only comes from their own unmute button. */}
+          its trailers always play muted, only while on screen, and start when
+          you scroll to them. Only the hero has sound. */}
       <div data-hfx-trailer="" className="pb-20">
         {/* Personalised rows learned from watch history */}
         <ErrorBoundary>
@@ -138,11 +136,6 @@ export default function Home() {
           <TMDBShelf name="trending" subtitle="Movies and shows everyone's watching" />
           <TMDBShelf name="now-playing" />
         </div>
-
-        {/* Widgets for the home page: edit them in Settings > Pages > Home. */}
-        <ErrorBoundary>
-          <BackendWidgetRenderer page="home" className="relative z-10 space-y-10 pt-6 md:space-y-12" />
-        </ErrorBoundary>
       </div>
 
       {/* Video Player Modal */}
@@ -155,9 +148,6 @@ export default function Home() {
           onPlayNext={handlePlayNext}
         />
       )}
-
-      {/* Widget Management Button (Development Only) */}
-      <WidgetManagementButton page="home" showPerformance={true} />
     </div>
   );
 }

@@ -133,6 +133,16 @@ func (s *WidgetService) GetWidgetsByPage(page string) ([]models.Widget, error) {
 	return widgets, err
 }
 
+// GetAllWidgetsByPage returns every widget of a page, hidden ones included,
+// for the Settings page editor.
+func (s *WidgetService) GetAllWidgetsByPage(page string) ([]models.Widget, error) {
+	var widgets []models.Widget
+	err := s.db.Where("page = ?", page).
+		Order("position").
+		Find(&widgets).Error
+	return widgets, err
+}
+
 // GetWidgetsWithDataByPage returns widgets with their populated data for a specific page
 // Ultra-optimized for sub-2s loading while preserving trailer functionality
 func (s *WidgetService) GetWidgetsWithDataByPage(page string) ([]models.WidgetWithData, error) {

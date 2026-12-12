@@ -1038,6 +1038,8 @@ export default function TrailerWidget({
 
                             <button
                                 onClick={toggleMute}
+                                data-hfx-sound=""
+                                aria-label={isMuted ? "Unmute trailer" : "Mute trailer"}
                                 className="bg-white/20 text-white p-2 rounded-full hover:bg-white/30 transition-all duration-300"
                             >
                                 {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}

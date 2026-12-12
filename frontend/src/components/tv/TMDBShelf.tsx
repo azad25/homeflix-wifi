@@ -196,6 +196,7 @@ function TrailerCard({ item }: { item: ShelfItem }) {
         {playing && (
           <button
             type="button"
+            data-hfx-sound=""
             onClick={toggleSound}
             aria-label={muted ? "Unmute trailer" : "Mute trailer"}
             className="absolute right-3 top-3 rounded-full bg-black/45 p-2 text-white ring-1 ring-white/20 backdrop-blur-xl transition hover:bg-black/70"

@@ -112,10 +112,21 @@ export default function PageManager() {
   const fetchBlueprint = async (slug: string) => {
     try {
       setBlueprintLoading(true);
-      const res = await fetch(`${apiUrl}/api/widgets/page/${encodeURIComponent(slug)}`);
+      // all=1: hidden widgets too, so they can be shown again
+      const res = await fetch(`${apiUrl}/api/widgets/page/${encodeURIComponent(slug)}?all=1`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        const sorted = Array.isArray(data) ? [...data].sort((a, b) => a.position - b.position) : [];
+        // The API sends snake_case; the editor reads camelCase.
+        const normalized = Array.isArray(data)
+          ? data.map((w: any) => ({
+              ...w,
+              contentType: w.contentType ?? w.content_type,
+              dataSource: w.dataSource ?? w.data_source,
+              maxItems: w.maxItems ?? w.max_items,
+              colorScheme: w.colorScheme ?? w.color_scheme,
+            }))
+          : [];
+        const sorted = [...normalized].sort((a, b) => a.position - b.position);
         setBlueprintWidgets(sorted);
       } else {
         setBlueprintWidgets([]);
@@ -200,6 +211,8 @@ export default function PageManager() {
         }
         widgetCache.invalidate(activePageSlug || 'home');
         setEditingWidget(null);
+      } else {
+        setError(`Couldn't save the widget (${response.status})`);
       }
     } catch (error) {
       console.error('Error saving widget:', error);
@@ -226,6 +239,8 @@ export default function PageManager() {
           await fetchBlueprint(activePageSlug);
         }
         widgetCache.invalidate(activePageSlug || 'home');
+      } else {
+        setError(`Couldn't delete the widget (${response.status})`);
       }
     } catch (error) {
       console.error('Error deleting widget:', error);
@@ -246,6 +261,8 @@ export default function PageManager() {
           await fetchBlueprint(activePageSlug);
         }
         widgetCache.invalidate(activePageSlug || 'home');
+      } else {
+        setError(`Couldn't change the widget (${response.status})`);
       }
     } catch (error) {
       console.error('Error toggling widget visibility:', error);
@@ -304,6 +321,12 @@ export default function PageManager() {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="text-red-200/80 hover:text-white">Dismiss</button>
+        </div>
+      )}
       {/* Create form */}
       <div className="bg-white/5 border border-white/10 rounded-xl p-4">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">

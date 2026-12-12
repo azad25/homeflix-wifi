@@ -78,6 +78,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
     // (that restarted the trailer and briefly ran two players).
     const mutedRef = useRef(false);
     const pausedRef = useRef(paused);
+    const soundUnlockedAtRef = useRef(0);
     const endCheckRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const destroyPlayer = useCallback(() => {
         if (endCheckRef.current) clearInterval(endCheckRef.current);
@@ -315,6 +316,34 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         }
     }, [paused]);
 
+    // Browsers start a trailer muted until the page gets its first click or
+    // key press, so the hero often came up silent. The first click or key
+    // press on the page turns its sound on (unless the user muted the hero,
+    // the full-screen player is open or the hero is scrolled away).
+    useEffect(() => {
+        const unlock = () => {
+            const p = playerRef.current;
+            if (!p || mutedRef.current || pausedRef.current) return;
+            try {
+                if (!p.isMuted?.()) return;
+                const rect = p.getIframe?.()?.getBoundingClientRect?.();
+                if (!rect || rect.bottom < window.innerHeight * 0.5) return;
+                soundUnlockedAtRef.current = Date.now();
+                p.unMute();
+                if (p.getPlayerState?.() !== 1) p.playVideo?.();
+            } catch {
+                /* player not ready or gone */
+            }
+        };
+        const opts: AddEventListenerOptions = { capture: true, passive: true };
+        window.addEventListener('pointerdown', unlock, opts);
+        window.addEventListener('keydown', unlock, opts);
+        return () => {
+            window.removeEventListener('pointerdown', unlock, opts);
+            window.removeEventListener('keydown', unlock, opts);
+        };
+    }, []);
+
     // Handle mute toggle
     useEffect(() => {
         mutedRef.current = isMuted;
@@ -339,6 +368,9 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
 
     const toggleMute = (e: React.MouseEvent) => {
         e.stopPropagation();
+        // This click just turned on the sound the browser had held back (the
+        // button already showed sound on): keep it on.
+        if (!isMuted && Date.now() - soundUnlockedAtRef.current < 1000) return;
         setIsMuted(!isMuted);
     };
 

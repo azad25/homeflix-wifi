@@ -1389,7 +1389,7 @@ export default function HeroVideoWidget({
 
       {/* Volume */}
       <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.5, duration: 0.4 }} className="absolute top-6 right-6 z-30">
-        <button onClick={() => setIsMuted((prevMuted) => !prevMuted)} className="group p-2 rounded-full bg-black/40 backdrop-blur-md border border-white/20 hover:bg-black/60 hover:border-white/40 transition-all duration-200 hover:scale-110" title={isMuted ? "Unmute" : "Mute"}>
+        <button data-hfx-sound="" onClick={() => setIsMuted((prevMuted) => !prevMuted)} className="group p-2 rounded-full bg-black/40 backdrop-blur-md border border-white/20 hover:bg-black/60 hover:border-white/40 transition-all duration-200 hover:scale-110" title={isMuted ? "Unmute" : "Mute"}>
           {isMuted ? <VolumeX className="w-4 h-4 text-white/80 group-hover:text-white transition-colors" /> : <Volume2 className="w-4 h-4 text-white/80 group-hover:text-white transition-colors" />}
         </button>
       </motion.div>

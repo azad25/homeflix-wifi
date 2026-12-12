@@ -223,7 +223,7 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
               <Info className="h-5 w-5" />
             </button>
             {local && (
-              <button type="button" onClick={toggleSound} aria-label={muted ? "Unmute trailer" : "Mute trailer"} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xl hover:bg-white/25">
+              <button type="button" data-hfx-sound="" onClick={toggleSound} aria-label={muted ? "Unmute trailer" : "Mute trailer"} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xl hover:bg-white/25">
                 {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
               </button>
             )}
