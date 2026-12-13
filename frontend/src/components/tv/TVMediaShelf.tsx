@@ -66,7 +66,8 @@ export default function TVMediaShelf({
         const href = resolveMediaRoute(m);
         return (
           <StreamHover key={`${m.type}-${m.id}`} href={href} title={m.title} image={mediaBackdropUrl(m) || mediaPosterUrl(m)}
-            series={m.type === "series" || m.type === "tv"} mediaId={m.id}>
+            series={m.type === "series" || m.type === "tv"} mediaId={m.id}
+            trailer={m.tmdb_trailer_url} match={m.trailer_match}>
           <TVArtworkCard
             title={m.title}
             variant={variant}

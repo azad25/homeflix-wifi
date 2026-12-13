@@ -1,20 +1,23 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import StreamPreview, { streamSample } from "./ISPTrailer";
+import { extractYouTubeKey } from "@/lib/youtube";
+import StreamPreview, { streamSample, useTrailer } from "./ISPTrailer";
 import { getApiUrl } from "@/lib/api";
 
 type Info = {
   title: string; href: string; image?: string | null;
+  trailer?: string; match?: number;
   stream?: string; mediaId?: number; series?: boolean;
 };
 function Preview({ info }: { info: Info }) {
+  const trailer = useTrailer(extractYouTubeKey(info.trailer), info.match, !!info.series);
   const sample = info.stream || streamSample(info.mediaId);
   const local = !info.series && info.mediaId && info.mediaId < 1600000000
     ? getApiUrl() + "/api/preview-clips/" + info.mediaId : undefined;
   return <a href={info.href} className="block">
     <div className="relative aspect-video overflow-hidden bg-cover bg-center" style={info.image ? {backgroundImage: 'url("' + info.image + '")'} : undefined}>
-      <StreamPreview src={sample || local} clip={!sample}/>
+      <StreamPreview trailer={local ? null : trailer} src={sample || local} clip={!sample}/>
     </div>
     <span className="block truncate px-5 py-4 font-semibold">{info.title}</span>
   </a>;

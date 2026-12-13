@@ -20,6 +20,8 @@ interface TasteItem {
   tmdb_backdrop_url?: string;
   logo_path?: string;
   tmdb_id?: number;
+  tmdb_trailer_url?: string;
+  trailer_match?: number;
   reason?: string;
   external_href?: string;
   poster_path?: string;
@@ -101,7 +103,8 @@ export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
               onSelect={() => router.push(hrefFor(it))}
             />
             );
-            return <StreamHover key={it.external_href || it.type+"-"+it.id} href={hrefFor(it)} title={it.title} series={it.type==="series"} image={artFor(it)} mediaId={it.id}>{card}</StreamHover>;
+            return <StreamHover key={it.external_href || it.type+"-"+it.id} href={hrefFor(it)} title={it.title} series={it.type==="series"} image={artFor(it)} mediaId={it.id}
+              trailer={it.tmdb_trailer_url} match={it.trailer_match}>{card}</StreamHover>;
           })}
         </TVShelf>
       ))}

@@ -2278,7 +2278,7 @@ export default function MoviePage() {
 
         {ispTitle && !isPlayerOpen && !isShowingTrailer && (
           <div aria-hidden className="pointer-events-none absolute inset-0 z-[5]">
-            <StreamPreview src={streamSample(media.id)} {...previewSound.props}/>
+            <StreamPreview trailer={ispTrailer} src={streamSample(media.id)} {...previewSound.props}/>
           </div>
         )}
         {!ispTitle && <>

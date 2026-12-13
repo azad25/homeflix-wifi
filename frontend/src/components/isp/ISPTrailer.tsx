@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { loadYouTubeAPI, YT_STATE } from "@/lib/youtube";
 import { getApiUrl } from "@/lib/api";
 
 
@@ -9,7 +10,7 @@ export function trailerID(key?: string | null) {
   return key && /^[\w-]{11}$/.test(key) ? key : null;
 }
 
-// Only resolve verified matches, on the detail page.
+// Only resolve verified matches, on detail pages or after hover intent.
 const lookups = new Map<string, { until: number; value: Promise<string | null> }>();
 export function useTrailer(key: string | null | undefined, match: number | undefined, tv: boolean) {
   const direct = trailerID(key);
@@ -32,10 +33,10 @@ export function useTrailer(key: string | null | undefined, match: number | undef
     cached.value.then(id => { if (active) setFallback({path,id}); });
     return () => { active = false; };
   }, [path]);
-  return direct || (path && fallback?.path === path ? fallback.id : null);
+  return direct || (!path ? null : fallback?.path === path ? fallback.id : undefined);
 }
 
-export function TrailerLink({id}: {id: string | null}) {
+export function TrailerLink({id}: {id: string | null | undefined}) {
   return id ? <a target="_blank" rel="noopener noreferrer" href={"https://www.youtube.com/watch?v=" + id}
     className="rounded bg-gray-500/40 px-3 py-2 text-xs font-bold text-white backdrop-blur-md hover:bg-gray-500/60 md:px-4 md:text-sm">Trailer</a> : null;
 }
@@ -49,11 +50,13 @@ export function streamSample(id?: number) {
 
 export function usePreviewSound() {
   const video = useRef<HTMLVideoElement>(null);
+  const soundRef = useRef<(() => void) | null>(null);
   const [active, setActive] = useState(false);
   const [muted, setMuted] = useState(true);
   return {
-    props: { videoRef: video, onActive: setActive, onMute: setMuted },
+    props: { soundRef, videoRef: video, onActive: setActive, onMute: setMuted },
     button: active && <button type="button" onClick={() => {
+      if (soundRef.current) return soundRef.current();
       const el = video.current;
       if (el) el.muted = !el.muted;
     }} className="rounded bg-gray-500/40 px-3 py-2 text-xs font-bold text-white hover:bg-gray-500/60 md:text-sm">
@@ -65,13 +68,14 @@ export function usePreviewSound() {
 type PreviewProps = {
   src?: string;
   clip?: boolean;
+  soundRef?: React.RefObject<(() => void) | null>;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onActive?: (active: boolean) => void;
   onMute?: (muted: boolean) => void;
 };
 
 // The banner stays mounted underneath. No player chrome or watch-history events.
-export default function StreamPreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
+function NativePreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
   const own = useRef<HTMLVideoElement>(null);
   const ref = videoRef || own;
   const [visible, setVisible] = useState(false);
@@ -163,4 +167,119 @@ export default function StreamPreview({src, clip, videoRef, onActive, onMute}: P
   return src ? <video ref={ref} aria-hidden="true" muted playsInline preload="metadata"
     disablePictureInPicture disableRemotePlayback
     className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ease-in-out ${visible ? "opacity-100" : "opacity-0"}`} /> : null;
+}
+
+// undefined means the verified TMDB lookup is pending. Don't open a second
+// connection to a full movie while its trailer is still being resolved.
+export default function StreamPreview({trailer, ...native}: PreviewProps & {trailer: string | null | undefined}) {
+  const [failed, setFailed] = useState<string>();
+  if (trailer === undefined) return null;
+  if (!trailer || failed === trailer) return <NativePreview {...native}/>;
+  return <TrailerBackground key={trailer} id={trailer} onFailure={setFailed}
+    soundRef={native.soundRef} onMute={native.onMute} onActive={native.onActive}/>;
+}
+
+function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewProps & {
+  id: string; onFailure: (id: string) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = host.current;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    if (!el || motion.matches || (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData) return;
+    let player: any;
+    let started = false, stopped = false, playing = false, inView = false;
+    let timer = 0, release = 0;
+    const destroy = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(release);
+      try { player?.destroy(); } catch { /* player may still be initializing */ }
+      player = null;
+      el.replaceChildren();
+    };
+    const stop = (failed = false) => {
+      if (stopped) return;
+      stopped = true;
+      window.clearTimeout(timer);
+      if (soundRef) soundRef.current = null;
+      onActive?.(false);
+      setVisible(false);
+      try { player?.mute?.(); player?.pauseVideo?.(); } catch { /* API unavailable */ }
+      if (failed) {
+        destroy();
+        onFailure(id);
+      } else release = window.setTimeout(destroy, 1000);
+    };
+    const fail = () => stop(true);
+    const update = () => {
+      if (stopped) return;
+      if (!inView || document.hidden || motion.matches || document.querySelector("[data-hfx-main]")) {
+        if (started) stop();
+        return;
+      }
+      if (started) return;
+      started = true;
+      timer = window.setTimeout(fail, 8500);
+      loadYouTubeAPI().then(YT => {
+        if (stopped) return;
+        const target = document.createElement("div");
+        el.appendChild(target);
+        player = new YT.Player(target, {
+          videoId: id, width: "100%", height: "100%",
+          playerVars: {
+            autoplay: 0, mute: 1, controls: 0, disablekb: 1, fs: 0, playsinline: 1,
+            rel: 0, start: 10, origin: window.location.origin,
+          },
+          events: {
+            onReady: ({target}: any) => {
+              if (stopped) return;
+              target.mute();
+              onMute?.(true);
+              target.playVideo();
+            },
+            onStateChange: ({data, target}: any) => {
+              if (stopped) return;
+              if (data === YT_STATE.PLAYING) {
+                window.clearTimeout(timer);
+                playing = true;
+                if (soundRef) soundRef.current = () => {
+                  const muted = target.isMuted();
+                  if (muted) target.unMute();
+                  else target.mute();
+                  onMute?.(!muted);
+                };
+                setVisible(true);
+                onActive?.(true);
+              } else if (data === YT_STATE.ENDED) stop(!playing);
+              else if (playing && data === YT_STATE.BUFFERING) {
+                window.clearTimeout(timer);
+                timer = window.setTimeout(fail, 6000);
+              } else if (playing && data === YT_STATE.PAUSED) stop();
+            },
+            onError: fail, onAutoplayBlocked: fail,
+          },
+        });
+      }).catch(fail);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.intersectionRatio >= 0.35;
+      update();
+    }, {threshold: [0, 0.35]});
+    observer.observe(el);
+    document.addEventListener("visibilitychange", update);
+    motion.addEventListener("change", update);
+    return () => {
+      stopped = true;
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+      motion.removeEventListener("change", update);
+      if (soundRef) soundRef.current = null;
+      onActive?.(false);
+      destroy();
+    };
+  }, [id, onFailure, soundRef, onMute, onActive]);
+
+  return <div aria-hidden="true" ref={host}
+    className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-1000 ease-in-out [&>iframe]:h-full [&>iframe]:w-full ${visible ? "opacity-100" : "opacity-0"}`} />;
 }

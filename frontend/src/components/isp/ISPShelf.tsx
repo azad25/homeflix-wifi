@@ -28,7 +28,8 @@ export function ISPTile({ item, resume = false, grid = false }: { item: ISPTitle
     resume && tv ? "S" + item.season + " E" + item.episode : tv ? "TV Series" : "Movie",
     item.year || "", !tv && item.quality, item.rating ? "★ " + item.rating.toFixed(1) : "",
   ].filter(Boolean).join(" · ");
-  return <StreamHover title={item.title} href={ispHref(item)} image={item.banner || item.poster} stream={ispItem(item) + "/stream"}>
+  return <StreamHover title={item.title} href={ispHref(item)} image={item.banner || item.poster} series={tv} trailer={item.trailer} match={item.trailer_match}
+    stream={ispItem(item) + "/stream"}>
     <TVArtworkCard
     title={item.title}
     href={ispHref(item)}

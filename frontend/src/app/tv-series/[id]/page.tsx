@@ -1913,7 +1913,7 @@ export default function TVSeriesPage() {
 
         {ispTitle && !isPlayerOpen && !isShowingTrailer && (
           <div aria-hidden className="pointer-events-none absolute inset-0 z-[5]">
-            <StreamPreview src={streamSample(latestEpisode?.id && latestEpisode.id >= 1600000000 ? latestEpisode.id : series.id)} {...previewSound.props}/>
+            <StreamPreview trailer={ispTrailer} src={streamSample(latestEpisode?.id && latestEpisode.id >= 1600000000 ? latestEpisode.id : series.id)} {...previewSound.props}/>
           </div>
         )}
         {!ispTitle && <>

@@ -87,7 +87,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   return <main className="relative min-h-screen overflow-hidden bg-black pb-20 text-white">
     {(item.banner||item.poster) && <div aria-hidden className="absolute inset-x-0 top-0 h-[80vh] bg-cover bg-center opacity-40" style={{backgroundImage:'url("'+(item.banner||item.poster)+'")'}} />}
     {!playing && !localMedia && <div className="pointer-events-none absolute inset-x-0 top-0 h-[80vh]">
-      <StreamPreview src={ispItem(item) + "/stream"} {...previewSound.props} />
+      <StreamPreview trailer={trailer} src={ispItem(item) + "/stream"} {...previewSound.props} />
     </div>}
     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/85 to-black/25" />
     <section className="tv-gutter relative mx-auto max-w-7xl pt-28">
