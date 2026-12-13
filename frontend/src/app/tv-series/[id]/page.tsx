@@ -28,6 +28,7 @@ import CastCircleRow from '@/components/CastCircleRow';
 import ImageWithFallback from '@/components/ImageWithFallback';
 import CastSection from '@/components/CastSection';
 import { useMyList } from '@/hooks/useMyList';
+import { SaveTitle } from "@/components/isp/SaveTitle";
 import MyListTooltip from '@/components/ui/MyListTooltip';
 import GenreStyledText from '@/components/GenreStyledText';
 import { isPlaceholderVideo, checkAndHandlePlaceholder, detectPlaceholderOnLoad } from '@/lib/videoUtils';
@@ -2572,7 +2573,7 @@ export default function TVSeriesPage() {
                             </button>
                           )}
 
-                          <MyListTooltip
+                          {ispTitle ? <SaveTitle key={series.id} id={series.id}/> : <MyListTooltip
                             media={series}
                             isInMyList={isInMyListHook(series.id)}
                             collections={collections}
@@ -2593,7 +2594,7 @@ export default function TVSeriesPage() {
                                 </>
                               )}
                             </button>
-                          </MyListTooltip>
+                          </MyListTooltip>}
 
                           <button
                             onClick={() => safeNavigate.push(`/settings?tab=media&media=${encodeURIComponent(JSON.stringify({ id: series.id, type: 'tv', title: series.title }))}`)}

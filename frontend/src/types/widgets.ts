@@ -1,6 +1,8 @@
 // Widget types and interfaces for Homeflix widget system
 
 export type WidgetType =
+    | 'library-mix'
+    | 'release-preview'
     | 'featured-banner'
     | 'half-banner'
     | 'backdrop-slideshow'

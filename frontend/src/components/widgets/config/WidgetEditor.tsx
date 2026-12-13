@@ -26,6 +26,8 @@ interface Genre {
 }
 
 const widgetTypes: { value: WidgetType; label: string; description: string; icon: string }[] = [
+  { value: 'library-mix', label: 'Library Mix', description: 'Combine local and published ISP titles with hover previews', icon: '◫' },
+  { value: 'release-preview', label: 'Coming Soon Cinema', description: 'Upcoming releases with video previews and reminders', icon: '▶' },
   { value: 'featured-banner', label: 'Featured Banner', description: 'Large hero banner with featured content', icon: '🎬' },
   { value: 'half-banner', label: 'Half Banner', description: 'Half-width banner for secondary content', icon: '📱' },
   { value: 'backdrop-slideshow', label: 'Backdrop Slideshow', description: 'Full-width slideshow with backdrop images', icon: '🖼️' },
@@ -53,6 +55,18 @@ const layouts: { value: LayoutType; label: string; description: string; icon: st
 ];
 
 
+
+const genreMap: { [key: number]: string } = {
+  28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy",
+  80: "Crime", 99: "Documentary", 18: "Drama", 10751: "Family",
+  14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
+  9648: "Mystery", 10749: "Romance", 878: "Science Fiction",
+  10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
+  // TV genres
+  10759: "Action & Adventure", 10762: "Kids", 10763: "News",
+  10764: "Reality", 10765: "Sci-Fi & Fantasy", 10766: "Soap",
+  10767: "Talk", 10768: "War & Politics"
+};
 
 const contentTypes: { value: ContentType; label: string; icon: string }[] = [
   { value: 'mixed', label: 'Mixed Content', icon: '🎭' },
@@ -174,18 +188,6 @@ export default function WidgetEditor({
 
     // Add genreFilter for backend compatibility
     if (selectedGenres.length > 0) {
-      const genreMap: { [key: number]: string } = {
-        28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy",
-        80: "Crime", 99: "Documentary", 18: "Drama", 10751: "Family",
-        14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
-        9648: "Mystery", 10749: "Romance", 878: "Science Fiction",
-        10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
-        // TV genres
-        10759: "Action & Adventure", 10762: "Kids", 10763: "News",
-        10764: "Reality", 10765: "Sci-Fi & Fantasy", 10766: "Soap",
-        10767: "Talk", 10768: "War & Politics"
-      };
-
       const genreNames = selectedGenres.map(id => genreMap[id] || '').filter(name => name);
       updatedConfig.genreFilter = genreNames;
     }
@@ -286,9 +288,10 @@ export default function WidgetEditor({
                 {widgetTypes.map((type) => (
                   <button
                     key={type.value}
-                    onClick={() => setFormData({ ...formData, type: type.value })}
+                    onClick={() => setFormData({ ...formData, type: type.value,
+                      ...(["library-mix","release-preview"].includes(type.value) ? {dataSource:"local" as const, layout:"full" as const} : {}) })}
                     className={`p-4 rounded-xl border transition-all duration-200 text-left hover:scale-105 ${formData.type === type.value
-                        ? 'bg-red-500/20 border-red-400/50 shadow-lg shadow-red-500/10'
+                        ? 'bg-white/15 border-white/60 shadow-lg shadow-black/20'
                         : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                       }`}
                   >
@@ -311,7 +314,7 @@ export default function WidgetEditor({
                     key={layout.value}
                     onClick={() => setFormData({ ...formData, layout: layout.value })}
                     className={`p-4 rounded-xl border transition-all duration-200 text-left hover:scale-105 ${formData.layout === layout.value
-                        ? 'bg-red-500/20 border-red-400/50 shadow-lg shadow-red-500/10'
+                        ? 'bg-white/15 border-white/60 shadow-lg shadow-black/20'
                         : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                       }`}
                   >
@@ -325,6 +328,30 @@ export default function WidgetEditor({
               </div>
             </div>
 
+            {formData.type === "library-mix" ? (
+              <fieldset className="space-y-3 rounded-2xl bg-white/5 p-5">
+                <legend className="font-semibold">Library presentation</legend>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {["landscape","poster","ranked","spotlight"].map(view => (
+                    <button type="button" key={view} aria-pressed={(config.libraryStyle || "landscape") === view}
+                      className="rounded-xl bg-black/30 p-3 text-left text-sm font-medium capitalize ring-1 ring-white/10 hover:bg-white/10 aria-pressed:ring-2 aria-pressed:ring-white"
+                      onClick={()=>setConfig({...config,libraryStyle:view})}>
+                      <span aria-hidden className="mb-3 flex h-16 items-center gap-1 overflow-hidden">
+                        {Array.from({length:view==="spotlight"?1:3},(_,i)=><span key={i} className={`flex flex-1 items-end rounded-md bg-gradient-to-br from-slate-400 to-slate-700 p-1 text-xl font-bold ${view==="landscape"?"h-9":"h-full"}`}>{view==="ranked"?i+1:""}</span>)}
+                      </span>{view}
+                    </button>
+                  ))}
+                </div>
+                <label className="block text-sm">Genre
+                  <select className="ml-3 rounded-lg bg-zinc-800 p-2" value={config.libraryGenre || ""}
+                    onChange={e=>setConfig({...config,libraryGenre:e.target.value})}>
+                    <option value="">All genres</option>
+                    {(genres.length ? genres.map(g=>g.name) : Object.values(genreMap)).map(name=><option key={name} value={name}>{name}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs text-white/65">Ranked sorts by rating. Other layouts show recent releases. Local copies take priority.</p>
+              </fieldset>
+            ) : formData.type !== "release-preview" && <>
             {/* Data Source */}
             <div className="space-y-4">
               <h4 className="text-lg font-semibold text-white">Data Source</h4>
@@ -352,6 +379,7 @@ export default function WidgetEditor({
               )}
             </div>
 
+            </>}
             {/* Content Type */}
             <div className="space-y-4">
               <h4 className="text-lg font-semibold text-white">Content Type</h4>
@@ -361,7 +389,7 @@ export default function WidgetEditor({
                     key={type.value}
                     onClick={() => setFormData({ ...formData, contentType: type.value })}
                     className={`p-4 rounded-xl border transition-all duration-200 text-left hover:scale-105 ${formData.contentType === type.value
-                        ? 'bg-red-500/20 border-red-400/50 shadow-lg shadow-red-500/10'
+                        ? 'bg-white/15 border-white/60 shadow-lg shadow-black/20'
                         : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                       }`}
                   >
@@ -374,6 +402,7 @@ export default function WidgetEditor({
               </div>
             </div>
 
+            {formData.type !== "release-preview" && formData.type !== "library-mix" && <>
             {/* Content Selection */}
             <div className="space-y-4">
               <div className="flex items-center gap-3 mb-4">
@@ -433,6 +462,7 @@ export default function WidgetEditor({
               </button>
             </div>
 
+            </>}
             {/* Widget Options */}
             <div className="space-y-4">
               <div className="flex items-center gap-3 mb-4">
@@ -801,7 +831,7 @@ export default function WidgetEditor({
                           key={style.value}
                           onClick={() => setConfig({ ...config, highlightStyle: style.value })}
                           className={`p-3 rounded-xl border transition-all duration-200 text-left hover:scale-105 ${config.highlightStyle === style.value
-                              ? 'bg-red-500/20 border-red-400/50 shadow-lg shadow-red-500/10'
+                              ? 'bg-white/15 border-white/60 shadow-lg shadow-black/20'
                               : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                             }`}
                         >
@@ -856,7 +886,7 @@ export default function WidgetEditor({
                             }
                           }}
                           className={`p-3 rounded-xl border transition-all duration-200 text-left hover:scale-105 ${(config.notificationTypes || []).includes(type.value)
-                              ? 'bg-red-500/20 border-red-400/50 shadow-lg shadow-red-500/10'
+                              ? 'bg-white/15 border-white/60 shadow-lg shadow-black/20'
                               : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                             }`}
                         >

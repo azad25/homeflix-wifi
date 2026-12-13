@@ -30,6 +30,7 @@ import { useChromecast, CastMedia } from '@/hooks/useChromecast';
 import ImageWithFallback from '@/components/ImageWithFallback';
 import CastSection from '@/components/CastSection';
 import { useMyList } from '@/hooks/useMyList';
+import { SaveTitle } from "@/components/isp/SaveTitle";
 import MyListTooltip from '@/components/ui/MyListTooltip';
 import GenreStyledText from '@/components/GenreStyledText';
 
@@ -2897,7 +2898,7 @@ export default function MoviePage() {
                   </button>
                 )}
 
-                <MyListTooltip
+                {ispTitle ? <SaveTitle key={media.id} id={media.id}/> : <MyListTooltip
                   media={media}
                   isInMyList={isInMyListHook(media.id)}
                   collections={collections}
@@ -2918,7 +2919,7 @@ export default function MoviePage() {
                       </>
                     )}
                   </button>
-                </MyListTooltip>
+                </MyListTooltip>}
 
                 <button
                   onClick={() => safeNavigate.push(`/settings?tab=media&media=${encodeURIComponent(JSON.stringify({ id: media.id, type: media.type || 'movie', title: media.title }))}`)}

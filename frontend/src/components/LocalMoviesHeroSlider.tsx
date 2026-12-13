@@ -8,7 +8,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Play, Volume2, VolumeX, Info, Plus, Check } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { heroMovies } from "@/lib/ispHero";
-import { activity, type ISPTitle } from "@/lib/ispLibrary";
+import { SaveTitle } from "@/components/isp/SaveTitle";
+import { type ISPTitle } from "@/lib/ispLibrary";
 import { Media } from "@/types/media";
 import { addToWishlist, removeFromWishlist, isInWishlist, getWishlist } from '@/lib/wishlist';
 import QualityTags from '@/components/QualityTags';
@@ -552,7 +553,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                             <Info className="w-5 h-5" />
                                             More Info
                                         </button> */}
-                                        {movie.isp ? <ISPListButton item={movie.isp}/> : <MyListTooltip
+                                        {movie.isp ? <SaveTitle id={movie.id} compact/> : <MyListTooltip
                                             media={{
                                                 ...movie,
                                                 id: movie.tmdb_id ? parseInt(`9${movie.tmdb_id}`) : movie.id
@@ -599,28 +600,3 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
 };
 
 export default LocalMoviesHeroSlider;
-
-// Keep external saves in the isolated ISP catalog.
-function ISPListButton({item}: {item: ISPTitle}) {
-    const [saved, setSaved] = useState(item.saved);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(false);
-    async function toggle() {
-        setBusy(true);
-        setError(false);
-        try {
-            await activity(item, {saved: !saved});
-            setSaved(!saved);
-        } catch {
-            setError(true);
-        } finally {
-            setBusy(false);
-        }
-    }
-    return <>
-        <button className="tv-btn tv-btn-secondary tv-btn-icon" aria-label="My List" aria-pressed={saved} disabled={busy} onClick={toggle}>
-            {saved ? <Check className="w-5 h-5"/> : <Plus className="w-5 h-5"/>}
-        </button>
-        {error && <span role="alert">Could not update My List.</span>}
-    </>;
-}

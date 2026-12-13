@@ -1,5 +1,8 @@
 "use client";
 
+import LibraryMix, {libraryCard, LibraryTile} from "@/components/widgets/LibraryMix";
+import { SaveTitle } from "@/components/isp/SaveTitle";
+import BackendWidgetRenderer from "@/components/widgets/BackendWidgetRenderer";
 import { TVPageHeader, TVPageShell, TVSegmented, TVGridSkeleton } from '@/components/tv/TVPage';
 import AutoDownloadPanel, { Wanted } from '@/components/autodl/AutoDownloadPanel';
 import React, { useState, useEffect } from "react";
@@ -128,6 +131,16 @@ export default function MyListPage() {
 
   // Use the My List hook for both collections and my list
   const { myList, collections, fetchCollections, isInMyList, toggleMyList, addToCollection, removeFromMyList: removeFromMyListHook, removeFromCollection } = useMyList();
+
+  useEffect(() => {
+    function changed(event: Event) {
+      const {id,saved} = (event as CustomEvent).detail;
+      if (!saved) setWatchlist(items=>items.filter(item=>item.id!==id));
+      void fetchWatchlist();
+    }
+    window.addEventListener("homeflix-list-change",changed);
+    return ()=>window.removeEventListener("homeflix-list-change",changed);
+  },[]);
 
   // Refresh function to be called after tooltip operations
   const refreshData = async () => {
@@ -614,7 +627,7 @@ export default function MyListPage() {
   const filterAndSortList = () => {
     let filtered = [...watchlist];
     if (filterType !== "all") {
-      filtered = filtered.filter(media => media.type === filterType);
+      filtered = filtered.filter(media => media.type === filterType || (filterType === "episode" && ["series","tv"].includes(media.type)));
     }
     switch (sortBy) {
       case "added":
@@ -664,6 +677,7 @@ export default function MyListPage() {
         return;
       }
       
+      if (mediaId >= 1600000000) return;
       // Fallback to cookie-based wishlist
       const success2 = removeFromWishlist(mediaId);
       if (success2) {
@@ -888,7 +902,12 @@ export default function MyListPage() {
                             <span className="text-sm text-gray-400">({localContent.length} items)</span>
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-5 gap-y-8">
-                            {localContent.map((media, index) => (
+                            {localContent.map((media, index) => media.id>=1600000000 ? (
+                              <div className="relative min-w-0" key={media.id}>
+                                <LibraryTile grid item={libraryCard(media)} style="poster"/>
+                                <div className="absolute top-2 right-2 z-10"><SaveTitle id={media.id} compact initial/></div>
+                              </div>
+                            ) : (
                               <div key={media.id} className="relative">
                                 <MyListTooltip
                                   media={media}
@@ -992,6 +1011,10 @@ export default function MyListPage() {
           </>
         )}
 
+        {activeTab==="watchlist" && <section className="discovery-page -mx-4 mt-12 space-y-10 md:-mx-12 xl:-mx-16">
+          <BackendWidgetRenderer page="my-list"/>
+          <LibraryMix title="More to explore" exclude={watchlist.map(m=>m.id)} style="landscape"/>
+        </section>}
         {activeTab === 'downloads' && (
           <>
             <AutoDownloadPanel wanted={wantedFromList} />

@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"homeflix-backend/internal/external"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"homeflix-backend/internal/services"
@@ -30,23 +32,41 @@ func (h *NotificationHandlers) GetNotifications(c *gin.Context) {
 		limit = 50
 	}
 
-	if h.notificationService == nil { // Redis not configured: nothing to show, not an error
-		c.JSON(http.StatusOK, gin.H{"notifications": []interface{}{}, "count": 0})
-		return
+	notifications := []services.Notification{}
+	if h.notificationService != nil {
+		var err error
+		notifications, err = h.notificationService.GetNotifications(limit)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "Failed to fetch notifications"})
+			return
+		}
 	}
-	notifications, err := h.notificationService.GetNotifications(limit)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to fetch notifications",
-		})
-		return
+	var arrivals []external.Arrival
+	if value, ok := c.Get("ispArrivals"); ok {
+		arrivals, _ = value.([]external.Arrival)
 	}
-
-	// Add aggressive caching headers for fast page loads
-	// Cache for 30 seconds on client, revalidate after
-	c.Header("Cache-Control", "public, max-age=30, stale-while-revalidate=60")
-	c.Header("ETag", strconv.FormatInt(int64(len(notifications)), 10))
-
+	for _, a := range arrivals {
+		n := services.Notification{ID: a.ID, Title: a.Title, Timestamp: a.Added, PosterURL: a.Poster, BackdropURL: a.Banner, LogoURL: a.Logo, TrailerKey: a.Trailer, Overview: a.Overview, Category: "new"}
+		if a.Series != 0 {
+			n.Type = "new_episodes"
+			n.SeriesID = a.Series
+			n.SeriesName = a.Title
+			n.EpisodeIDs = []uint{a.Episode}
+			n.Message = "New episodes available"
+		} else {
+			n.Type = "new_movies"
+			n.MovieIDs = []uint{a.Movie}
+			n.Message = "New to your library"
+		}
+		notifications = append(notifications, n)
+	}
+	if len(arrivals) > 0 {
+		sort.SliceStable(notifications, func(i, j int) bool { return notifications[i].Timestamp > notifications[j].Timestamp })
+		if len(notifications) > limit {
+			notifications = notifications[:limit]
+		}
+	}
+	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"notifications": notifications,
 		"count":         len(notifications),
@@ -55,8 +75,11 @@ func (h *NotificationHandlers) GetNotifications(c *gin.Context) {
 
 // GetNotificationCount returns the total count of notifications
 func (h *NotificationHandlers) GetNotificationCount(c *gin.Context) {
+	value, _ := c.Get("ispArrivals")
+	arrivals, _ := value.([]external.Arrival)
+	c.Header("Cache-Control", "private, no-store")
 	if h.notificationService == nil {
-		c.JSON(http.StatusOK, gin.H{"count": 0})
+		c.JSON(http.StatusOK, gin.H{"count": len(arrivals)})
 		return
 	}
 	count, err := h.notificationService.GetNotificationCount()
@@ -68,7 +91,7 @@ func (h *NotificationHandlers) GetNotificationCount(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"count": count,
+		"count": count + int64(len(arrivals)),
 	})
 }
 
@@ -76,6 +99,10 @@ func (h *NotificationHandlers) GetNotificationCount(c *gin.Context) {
 func (h *NotificationHandlers) MarkNotificationAsRead(c *gin.Context) {
 	notificationID := c.Param("id")
 
+	if h.notificationService == nil {
+		c.JSON(200, gin.H{"success": true})
+		return
+	}
 	if err := h.notificationService.MarkAsRead(notificationID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "Failed to mark notification as read",

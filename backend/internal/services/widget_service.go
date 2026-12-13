@@ -439,6 +439,8 @@ func (s *WidgetService) SetWidgetConfig(widget *models.Widget, config *models.Wi
 // GetWidgetTypes returns available widget types
 func (s *WidgetService) GetWidgetTypes() []map[string]string {
 	return []map[string]string{
+		{"type": models.WidgetTypeLibraryMix, "name": "Library Mix", "description": "Local and published ISP titles with hover previews"},
+		{"type": models.WidgetTypeReleasePreview, "name": "Coming Soon Cinema", "description": "Upcoming releases with trailer previews"},
 		{"type": models.WidgetTypeFeaturedBanner, "name": "Featured Banner", "description": "Full-width hero banner with movie backdrop and logo"},
 		{"type": models.WidgetTypeHalfBanner, "name": "Half Banner", "description": "Half-width banner for side-by-side layouts"},
 		{"type": models.WidgetTypeBackdropSlideshow, "name": "Backdrop Slideshow", "description": "Auto-rotating backdrop slideshow"},
@@ -879,6 +881,10 @@ func (s *WidgetService) prefetchWidgetData(widgets []models.Widget) *DataCache {
 
 // getWidgetDataFromCache gets widget data from the pre-fetched cache
 func (s *WidgetService) getWidgetDataFromCache(widget models.Widget, cache *DataCache) []models.MediaItem {
+	// These widgets use the viewer's live catalogs and reminders.
+	if widget.Type == models.WidgetTypeLibraryMix || widget.Type == models.WidgetTypeReleasePreview {
+		return []models.MediaItem{}
+	}
 	// Handle notification widgets specially
 	if widget.Type == "notifications" {
 		if len(cache.Notifications) > 0 {
@@ -1607,6 +1613,10 @@ func (s *WidgetService) analyzeWidgetRequirements(widgets []models.Widget) struc
 
 // getWidgetDataFromCacheOptimized - optimized version that preserves trailer functionality
 func (s *WidgetService) getWidgetDataFromCacheOptimized(widget models.Widget, cache *DataCache) []models.MediaItem {
+	// These widgets use the viewer's live catalogs and reminders.
+	if widget.Type == models.WidgetTypeLibraryMix || widget.Type == models.WidgetTypeReleasePreview {
+		return []models.MediaItem{}
+	}
 	// Handle notification widgets specially
 	if widget.Type == "notifications" {
 		if len(cache.Notifications) > 0 {
@@ -3476,6 +3486,10 @@ func (s *WidgetService) prefetchEssentialData(widgets []models.Widget) *DataCach
 
 // getFastWidgetDataFromCache gets widget data optimized for speed
 func (s *WidgetService) getFastWidgetDataFromCache(widget models.Widget, cache *DataCache) []models.MediaItem {
+	// These widgets use the viewer's live catalogs and reminders.
+	if widget.Type == models.WidgetTypeLibraryMix || widget.Type == models.WidgetTypeReleasePreview {
+		return []models.MediaItem{}
+	}
 	// Handle notification widgets
 	if widget.Type == "notifications" {
 		if len(cache.Notifications) > 0 {

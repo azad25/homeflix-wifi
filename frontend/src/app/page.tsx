@@ -1,7 +1,9 @@
 "use client";
 
 import type { ISPTitle } from "@/lib/ispLibrary";
-import { ISPHome } from "@/components/isp/ISPShelf";
+import LibraryMix from "@/components/widgets/LibraryMix";
+import BackendWidgetRenderer from "@/components/widgets/BackendWidgetRenderer";
+import ISPShelf from "@/components/isp/ISPShelf";
 import React, { useState, useCallback, useEffect } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { useNavigate } from '@/hooks/useNavigate';
@@ -12,7 +14,6 @@ import HomeflixHero from '@/components/LocalMoviesHeroSlider';
 import ErrorBoundary from "@/components/ErrorBoundary";
 import ForYouShelves from "@/components/tv/ForYouShelves";
 import TMDBShelf from "@/components/tv/TMDBShelf";
-import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
 
 // Memoized components for better performance
 const MemoizedHomeflixHero = React.memo(HomeflixHero);
@@ -106,7 +107,7 @@ export default function Home() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-black">
+    <div className="discovery-page min-h-screen bg-black">
       <Navbar />
 
       {/* HomeflixHero Section - Enhanced hero with preview clips and YouTube trailers.
@@ -126,12 +127,15 @@ export default function Home() {
           </div>
         </ErrorBoundary>
 
-        <ISPHome onLatest={setLatest} />
+        <div className="space-y-9 md:space-y-12">
+          <LibraryMix title="New releases" kind="movie" style="spotlight" onLatest={setLatest}/>
+          <LibraryMix title="Series to explore" kind="tv" style="landscape"/>
+          <ErrorBoundary><BackendWidgetRenderer cinema="mixed" page="home"/></ErrorBoundary>
+          <LibraryMix title="Top picks by rating" style="ranked" limit={10}/>
+          <ISPShelf title="New episodes" surface="episodes" kind="tv"/>
+        </div>
         {/* What everyone's watching (TMDB); hover plays the trailer */}
         <div className="relative z-10 space-y-10 pt-10 md:space-y-12">
-          <ErrorBoundary>
-            <ComingSoonShowcase />
-          </ErrorBoundary>
           <TMDBShelf name="trending" subtitle="Movies and shows everyone's watching" />
           <TMDBShelf name="now-playing" />
         </div>

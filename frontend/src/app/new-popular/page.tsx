@@ -9,6 +9,7 @@ import { NewContentSection } from '@/components/sections/NewContentSection';
 import { PopularContentSection } from '@/components/sections/PopularContentSection';
 import { TrendingSection } from '@/components/sections/TrendingSection';
 import { apiCall, getApiUrl, preloadAssets } from '@/lib/api';
+import LibraryMix from "@/components/widgets/LibraryMix";
 import Navbar from '@/components/Navbar';
 import RedLoader from '@/components/RedLoader';
 import UpcomingMovies from '@/components/UpcomingMovies';
@@ -142,6 +143,7 @@ const NewPopularPage: React.FC = () => {
         />
       )}
 
+      <LibraryMix title="Most highly rated" style="ranked" limit={10}/>
       {/* Widget System Integration - Backend Data */}
       <BackendWidgetRenderer 
         page="new-popular" 
@@ -149,7 +151,7 @@ const NewPopularPage: React.FC = () => {
       />
 
       {/* Content Sections */}
-      <div className="relative z-10 -mt-32 overflow-visible">
+      <div className="relative z-10 mt-6 overflow-visible">
         <motion.div
           initial={{ opacity: 0, y: 50 }}
           animate={{ opacity: 1, y: 0 }}

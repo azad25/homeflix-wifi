@@ -107,6 +107,12 @@ func sameSite(c *gin.Context) bool {
 func (b tvBridge) handle(c *gin.Context) {
 	path := strings.TrimPrefix(c.FullPath(), "/api/")
 	tv := tvClient(c)
+	if c.Request.Method == "GET" && (path == "notifications" || path == "notifications/count") {
+		if b.service != nil && b.available(c, 0) {
+			c.Set("ispArrivals", b.arrivals(c, tv))
+		}
+		return
+	}
 	if c.Request.Method == "GET" && (tv && tvFeed(path) || !tv && webFeed(path)) {
 		if b.service != nil && b.available(c, 0) {
 			b.feed(c, path, tv)
@@ -154,7 +160,7 @@ func (b tvBridge) handle(c *gin.Context) {
 		c.Status(403)
 		return
 	}
-	if c.Request.Method != "GET" && !tv && !sameSite(c) {
+	if c.Request.Method != "GET" && !tv && !homeOrigin(c) {
 		c.Status(403)
 		return
 	}

@@ -57,6 +57,8 @@ func TestWebBridge(t *testing.T) {
 		g.GET("/"+path, local)
 	}
 	g.POST("/mylist/:id", local)
+	g.DELETE("/mylist/:id", local)
+	g.GET("/mylist/check/:id", local)
 	g.POST("/playback/progress", func(c *gin.Context) { c.Status(201) })
 
 	site := "same-site"
@@ -66,7 +68,10 @@ func TestWebBridge(t *testing.T) {
 		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Range", "bytes=0-1")
-		if site != "" {
+		if site == "lan" {
+			req.Host = "192.168.0.109:8252"
+			req.Header.Set("Origin", "http://192.168.0.109:3008")
+		} else if site != "" {
 			req.Header.Set("Sec-Fetch-Site", site)
 		}
 		w := httptest.NewRecorder()
@@ -103,6 +108,19 @@ func TestWebBridge(t *testing.T) {
 	// Saved titles are keyed by their first version.
 	has(call("GET", "mylist", "", 200), `"media_id":1600000002`)
 	has(call("GET", "mylist", "", 200), `"Local"`)
+	has(call("GET", "mylist", "", 200), "/movie/1600000004")
+	site = "lan"
+	for _, id := range []string{"1600000004", "1600000007"} {
+		call("POST", "mylist/"+id, "{}", 204)
+		has(call("GET", "mylist/check/"+id, "", 200), `"in_list":true`)
+		if id == "1600000007" {
+			has(call("GET", "mylist", "", 200), `"media_id":1600000007`)
+		}
+		call("DELETE", "mylist/"+id, "{}", 204)
+		has(call("GET", "mylist/check/"+id, "", 200), `"in_list":false`)
+		has(call("GET", "mylist", "", 200), "Local")
+	}
+	site = "same-site"
 	// Continue Watching follows the Home screen switch.
 	if v := call("GET", "playback/recently-watched", "", 200); strings.Contains(v, "1600000004") {
 		t.Fatal(v)
@@ -149,4 +167,55 @@ func TestWebBridge(t *testing.T) {
 	db.Model(&src).Update("published", false)
 	call("GET", "media/1600000004", "", 404)
 	call("GET", "stream/1600000004", "", 404)
+}
+
+func TestLANOriginAndArrivals(t *testing.T) {
+	for origin, want := range map[string]bool{"http://192.168.0.109:3008": true, "http://192.168.0.109:8252": true, "null": false, "": false, "http://other.example:3008": false, "http://192.168.0.109:4444": false} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "http://192.168.0.109:8252/api/mylist/1600000002", nil)
+		c.Request.Header.Set("Origin", origin)
+		if homeOrigin(c) != want {
+			t.Fatal(origin)
+		}
+		c.Request.Header.Set("Sec-Fetch-Site", "cross-site")
+		if homeOrigin(c) {
+			t.Fatal("cross site accepted")
+		}
+	}
+	db, err := openCatalog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	src := Source{Enabled: true, Name: "Sample", Visibility: Visibility{Published: true, Home: true}}
+	if err = db.Create(&src).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		e := Entry{Title: "Movie", Year: 2026, Path: fmt.Sprintf("/%d.mp4", i)}
+		if i >= 2 {
+			season, ep := 1, i-1
+			e.Season = &season
+			e.Episode = &ep
+			e.Title = "Series"
+		}
+		if err = db.Create(&Item{SourceID: src.ID, Entry: e}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := tvBridge{service: &service{db: db}}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/api/notifications", nil)
+	list := b.arrivals(c, false)
+	if len(list) != 2 || list[0].Series != tvID(3)+1 || list[1].Movie == 0 {
+		t.Fatalf("%+v", list)
+	}
+	if len(b.arrivals(c, true)) != 0 {
+		t.Fatal("hidden on TV")
+	}
+	db.Model(&src).Update("published", false)
+	if len(b.arrivals(c, false)) != 0 {
+		t.Fatal("unpublished")
+	}
 }

@@ -233,6 +233,9 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 	if err != nil {
 		return
 	}
+	if saved && !tv {
+		b.link(rows, views)
+	}
 	var prefer []Item
 	for i, row := range rows {
 		if row.TMDB == 0 {
@@ -276,6 +279,9 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 		}
 		id := m["id"]
 		if saved {
+			if !tv && strings.HasPrefix(v.Href, "/movie/") {
+				m["external_href"] = v.Href
+			}
 			m = gin.H{"id": id, "media_id": id, "media_type": m["type"], "user_id": 1, "added_at": tvTime(v.SavedAt), "media": m}
 		} else if recent {
 			// Fields for both the recently-watched shape and the web Continue Watching shape.

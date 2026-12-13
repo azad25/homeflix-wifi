@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion";
 import { Bell, BellRing, Check, Info, Play, Volume2, VolumeX, X } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
+import StreamPreview, { trailerID } from "@/components/isp/ISPTrailer";
 import { muteAllTrailers } from "@/lib/youtube";
 import { useNavigate } from "@/hooks/useNavigate";
 
@@ -41,7 +42,7 @@ const when = (it: ComingSoonItem) => {
  * next title when it ends; "Notify Me" queues the title for Auto Download on
  * release day.
  */
-export default function ComingSoonShowcase({ type, className = "" }: { type?: "movie" | "tv"; className?: string }) {
+export default function ComingSoonShowcase({ type, className = "", title="Coming Soon", limit=30, interval=22 }: { type?: "movie" | "tv"; className?: string; title?:string; limit?:number; interval?:number }) {
   const navigate = useNavigate();
   const [tab, setTab] = useState<"movie" | "tv">(type || "movie");
   const [data, setData] = useState<{ movies: ComingSoonItem[]; series: ComingSoonItem[] } | null>(null);
@@ -50,6 +51,10 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   const [busy, setBusy] = useState(false);
   const [yt, setYt] = useState<ComingSoonItem | null>(null);
   const [inView, setInView] = useState(false);
+  const hover = useRef<number | undefined>(undefined);
+  const [broken, setBroken] = useState("");
+  const [ready, setReady] = useState("");
+  useEffect(()=>()=>window.clearTimeout(hover.current),[]);
   const rootRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -76,7 +81,7 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
     if (mine.length === 0 && other.length) setTab(tab === "movie" ? "tv" : "movie");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data === null]);
-  const items = useMemo(() => (data ? (tab === "movie" ? data.movies : data.series) : null), [data, tab]);
+  const items = useMemo(() => (data ? (tab === "movie" ? data.movies : data.series).slice(0,limit || 30) : null), [data, tab, limit]);
   // A new list (other tab) starts at the top; updates (Notify Me) keep the position.
   useEffect(() => setIdx(0), [tab]);
 
@@ -90,21 +95,21 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   }, [items]);
 
   const cur = items && items.length ? items[Math.min(idx, items.length - 1)] : null;
-  const local = cur?.trailer.video_url ? `${getApiUrl()}${cur.trailer.video_url}` : "";
+  const local = cur?.trailer.video_url && cur.trailer.video_url !== broken ? `${getApiUrl()}${cur.trailer.video_url}` : "";
 
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    if (inView) v.play().catch(() => {});
+    if (inView && !yt) v.play().catch(() => { if (!v.muted) { v.muted=true; setMuted(true); v.play().catch(()=>{}); } });
     else v.pause();
-  }, [inView, local]);
+  }, [inView, local, yt]);
 
-  // Without a local trailer, rotate every 9 s.
+  // Artwork-only slides rotate faster than video previews.
   useEffect(() => {
-    if (!items || items.length < 2 || local || !inView) return;
-    const t = setTimeout(() => setIdx((i) => (i + 1) % items.length), 9000);
+    if (!items || items.length < 2 || yt || !inView) return;
+    const t = setTimeout(() => setIdx((i) => (i + 1) % items.length), local || cur?.trailer.youtube_id ? Math.max(8,interval)*1000 : 9000);
     return () => clearTimeout(t);
-  }, [idx, items, local, inView]);
+  }, [idx, items, local, inView, yt, interval, cur]);
 
   const toggleSound = () => {
     const v = videoRef.current;
@@ -139,12 +144,12 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   const details = `/tmdb-movie/${cur.tmdb_id}?type=${cur.media_type}`;
 
   return (
-    <section ref={rootRef} className={`tv-gutter ${className}`} aria-label="Coming Soon">
+    <section ref={rootRef} className={`tv-gutter ${className}`} aria-label={title}>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-[24px] font-bold tracking-[-0.02em] text-white md:text-[28px]">Coming Soon</h2>
+          <h2 className="text-[24px] font-bold tracking-[-0.02em] text-white md:text-[28px]">{title}</h2>
           <p className="mt-0.5 text-[13px] text-white/50">
-            The most anticipated {type === "tv" ? "series" : type === "movie" ? "movies" : "movies and series"} of this year and next
+            {idx + 1} of {items.length} · {type === "tv" ? "Upcoming series" : type === "movie" ? "Upcoming movies" : "Upcoming movies and series"}
           </p>
         </div>
         {!type && (
@@ -172,6 +177,7 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
           <motion.div key={`${cur.media_type}-${cur.tmdb_id}`} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.6 }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={cur.backdrop_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            {!local && inView && !yt && <StreamPreview trailer={trailerID(cur.trailer.youtube_id)}/>}
             {local && (
               <video
                 ref={videoRef}
@@ -181,9 +187,11 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
                 muted={muted}
                 playsInline
                 autoPlay={inView}
-                preload="metadata"
+                preload={inView ? "metadata" : "none"}
+                onPlaying={()=>setReady(local)}
+                onError={()=>setBroken(cur.trailer.video_url || "")}
                 onEnded={() => setIdx((i) => (i + 1) % items.length)}
-                className="absolute inset-0 h-full w-full object-cover"
+                className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${ready===local?"opacity-100":"opacity-0"}`}
               />
             )}
           </motion.div>
@@ -242,6 +250,12 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
           <button
             key={`${it.media_type}-${it.tmdb_id}`}
             type="button"
+            onMouseEnter={() => {
+              window.clearTimeout(hover.current);
+              if (matchMedia("(hover:hover) and (prefers-reduced-motion:no-preference)").matches)
+                hover.current=window.setTimeout(()=>setIdx(i),350);
+            }}
+            onMouseLeave={()=>window.clearTimeout(hover.current)}
             onClick={() => setIdx(i)}
             aria-current={i === idx ? "true" : undefined}
             className={`group relative w-[180px] shrink-0 overflow-hidden rounded-[14px] text-left transition md:w-[220px] ${

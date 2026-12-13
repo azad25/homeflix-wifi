@@ -8,6 +8,7 @@ import { Film, Search, X, Grid, List } from "lucide-react";
 import { useNavigate } from '@/hooks/useNavigate';
 import { Media } from "../../types/media";
 import VideoPlayer from "../../components/VideoPlayer";
+import LibraryMix from "@/components/widgets/LibraryMix";
 import Navbar from "../../components/Navbar";
 import RedLoader from "../../components/RedLoader";
 import { getApiUrl, fetchUniqueRecommendations, preloadAssets, smartSearch, fetchMediaByGenre } from "../../lib/api";
@@ -448,6 +449,7 @@ export default function BrowsePage() {
         sortMode="latest"
       />
 
+      {!searchQuery.trim() && <LibraryMix title="Discover something new" style="landscape" genre={selectedGenre==="all"?undefined:selectedGenre}/>}
       {/* Widget System Integration - Full viewport width */}
       <BackendWidgetRenderer 
         page="browse" 

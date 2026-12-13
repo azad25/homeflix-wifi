@@ -1,6 +1,9 @@
 "use client";
 
-import ISPShelf from "@/components/isp/ISPShelf";
+import StreamHover from "@/components/isp/StreamHover";
+import { virtualId } from "@/components/isp/SaveTitle";
+import LibraryMix from "@/components/widgets/LibraryMix";
+import ISPShelf, {useISP} from "@/components/isp/ISPShelf";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
@@ -13,7 +16,6 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import TVHero, { TVHeroSlide } from "@/components/tv/TVHero";
 import TVShelf from "@/components/tv/TVShelf";
 import TMDBShelf from "@/components/tv/TMDBShelf";
-import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
 import TVArtworkCard from "@/components/tv/TVArtworkCard";
 import { TVGridSkeleton, TVPageHeader } from "@/components/tv/TVPage";
 import { mediaYouTubeKey } from "@/lib/mediaArt";
@@ -55,7 +57,7 @@ interface RecentItem {
 const api = () => getApiUrl();
 const posterOf = (s: Series) => s.tmdb_poster_url || `${api()}/api/series/${s.id}/poster`;
 const backdropOf = (s: Series) => s.tmdb_backdrop_url || `${api()}/api/series/${s.id}/backdrop`;
-const logoOf = (s: Series) => (s.logo_path ? `${api()}/api/series/${s.id}/logo` : null);
+const logoOf = (s: Series) => (s.logo_path?.startsWith("https://") ? s.logo_path : s.logo_path ? `${api()}/api/series/${s.id}/logo` : null);
 const seasonsLabel = (s: Series) =>
   s.total_seasons ? `${s.total_seasons} Season${s.total_seasons === 1 ? "" : "s"}` : null;
 
@@ -65,7 +67,24 @@ const byNewest = (a: Series, b: Series) =>
 export default function TVShowsPage() {
   usePageTitle("TV Shows");
   const navigate = useNavigate();
-  const [series, setSeries] = useState<Series[]>([]);
+  const [local, setSeries] = useState<Series[]>([]);
+  const latest = useISP({surface:"latest",kind:"tv"});
+  const series = useMemo(() => {
+    const seen = new Set(local.map(s=>s.title.toLowerCase()+"|"+s.year));
+    const combined = [...local];
+    for (const item of latest?.data?.items || []) {
+      const id = virtualId(item.href || "");
+      const key = item.title.toLowerCase()+"|"+item.year;
+      if (!id || !item.href?.startsWith("/tv-series/") || seen.has(key)) continue;
+      seen.add(key);
+      combined.push({id, title:item.title, description:item.description, year:item.year, rating:item.rating,
+        tmdb_backdrop_url:item.banner,tmdb_poster_url:item.poster,logo_path:item.logo,
+        genre_names:item.genres?.split(/[,|·]/).map(g=>g.trim()),tmdb_id:item.trailer_match,
+        tmdb_trailer_url:item.trailer ? "https://www.youtube.com/watch?v="+item.trailer : undefined,
+        created_at:item.added ? new Date(item.added*1000).toISOString() : undefined});
+    }
+    return combined;
+  },[local,latest?.data]);
   const [recent, setRecent] = useState<RecentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
@@ -206,7 +225,7 @@ export default function TVShowsPage() {
         <div className="h-24" />
       )}
 
-      <main className="relative z-10 -mt-6 space-y-10 pb-24 md:-mt-10 md:space-y-12">
+      <main className="discovery-page relative z-10 -mt-6 space-y-10 pb-24 md:-mt-10 md:space-y-12">
         {recent.length > 0 && (
           <TVShelf title="Continue Watching">
             {recent.map((it, i) => {
@@ -232,18 +251,20 @@ export default function TVShowsPage() {
           </TVShelf>
         )}
 
-        <ISPShelf title="English-Language Series" kind="tv" language="en" surface="latest" />
-        <ISPShelf title="More TV Shows to Stream" kind="tv" />
+        <ISPShelf title="English-language series" kind="tv" language="en" surface="latest" />
+        <LibraryMix title="Series spotlight" kind="tv" style="spotlight" limit={8}/>
         {/* Widgets configured for this page */}
         <ErrorBoundary>
-          <BackendWidgetRenderer page="tv-shows" className="space-y-10 md:space-y-12" />
+          <BackendWidgetRenderer cinema="tv" page="tv-shows" className="space-y-10 md:space-y-12" />
         </ErrorBoundary>
 
         {shelves.map((sh, si) => (
           <TVShelf key={sh.title} title={sh.title}>
             {sh.items.map((s, i) => (
-              <TVArtworkCard
-                key={`${sh.title}-${s.id}`}
+              <StreamHover key={`${sh.title}-${s.id}`} title={s.title} href={`/tv-series/${s.id}`} image={backdropOf(s)}
+                mediaId={s.id} previewId={s.preview_episode_id} series trailer={s.tmdb_trailer_url || s.trailer_url} match={s.tmdb_id}>
+                <TVArtworkCard
+
                 title={s.title}
                 variant={sh.variant}
                 image={sh.variant === "landscape" ? backdropOf(s) : posterOf(s)}
@@ -251,22 +272,19 @@ export default function TVShowsPage() {
                 caption={[s.year, seasonsLabel(s), s.rating ? `★ ${Number(s.rating).toFixed(1)}` : null].filter(Boolean).join(" · ") || undefined}
                 priority={si === 0 && i < 4}
                 onSelect={() => openSeries(s)}
-              />
+              /></StreamHover>
             ))}
           </TVShelf>
         ))}
 
         {/* Beyond the library: what's on TV right now (hover plays the trailer) */}
-        <ErrorBoundary>
-          <ComingSoonShowcase type="tv" />
-        </ErrorBoundary>
         <TMDBShelf name="trending-tv" title="Trending Shows" subtitle="This week on TMDB" />
         <TMDBShelf name="on-the-air" />
         <TMDBShelf name="top-rated-tv" />
 
         {/* Full library */}
         <section className="tv-gutter pt-2">
-          <TVPageHeader title="All Shows" subtitle={series.length ? `${series.length} series in your library` : undefined} className="mb-6" />
+          <TVPageHeader title="Browse shows" subtitle={series.length ? `${series.length} series` : undefined} className="mb-6" />
           {loading ? (
             <TVGridSkeleton count={12} />
           ) : allSorted.length === 0 ? (
@@ -278,8 +296,10 @@ export default function TVShowsPage() {
           ) : (
             <div className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8">
               {allSorted.map((s, i) => (
+                <StreamHover key={`all-${s.id}`} title={s.title} href={`/tv-series/${s.id}`} image={backdropOf(s)}
+                mediaId={s.id} previewId={s.preview_episode_id} series trailer={s.tmdb_trailer_url || s.trailer_url} match={s.tmdb_id}>
                 <TVArtworkCard
-                  key={`all-${s.id}`}
+
                   title={s.title}
                   variant="poster"
                   image={posterOf(s)}
@@ -287,7 +307,7 @@ export default function TVShowsPage() {
                   priority={i < 12}
                   onSelect={() => openSeries(s)}
                   className="!w-full !max-w-none"
-                />
+                /></StreamHover>
               ))}
             </div>
           )}

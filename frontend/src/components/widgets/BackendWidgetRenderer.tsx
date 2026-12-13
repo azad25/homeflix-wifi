@@ -5,6 +5,8 @@ import { getApiUrl } from '@/lib/api';
 import { widgetCache } from '@/utils/widgetCache';
 
 // Import widget components
+import LibraryMix from "./LibraryMix";
+import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
 import FeaturedBanner from './FeaturedBanner';
 import HalfWidthBanner from './HalfWidthBanner';
 import TrendingSlideshow from './TrendingSlideshow';
@@ -18,6 +20,7 @@ import TVMediaShelf from '@/components/tv/TVMediaShelf';
 import TVMediaHero from '@/components/tv/TVMediaHero';
 
 interface BackendWidgetRendererProps {
+    cinema?: "movie" | "tv" | "mixed";
     page: string;
     className?: string;
     onRefresh?: () => void; // Callback for when widgets are refreshed
@@ -128,18 +131,30 @@ const convertToFrontendMedia = (items: MediaItem[]) => {
 // Parse widget config
 const parseConfig = (configStr: string) => {
     try {
-        return JSON.parse(configStr || '{}');
+        return JSON.parse(configStr || '{}') || {};
     } catch {
         return {};
     }
 };
 
 export default function BackendWidgetRenderer({
-    page,
+    page, cinema,
     className = '',
     onRefresh,
 }: BackendWidgetRendererProps) {
-    const [widgets, setWidgets] = useState<WidgetWithData[]>([]);
+    const [configured, setWidgets] = useState<WidgetWithData[]>([]);
+    const widgets = useMemo(() => {
+        const active = configured.filter(w=>w.enabled!==false);
+        if (!cinema) return active;
+        const custom = active.some(w=>w.type==="release-preview");
+        // Keep curated selections. Replace only the generic seeded TMDB banner.
+        return active.flatMap(w=>{
+            if(w.type!=="coming-soon" || w.content_type!=="tmdb" || parseConfig(w.config).selectedContent?.length) return [w];
+            return custom ? [] : [{...w,type:"release-preview",layout:"full"}];
+        });
+    }, [configured,cinema]);
+    const fallback = cinema && !widgets.some(w=>w.type==="release-preview")
+        ? <ComingSoonShowcase type={cinema==="mixed"?undefined:cinema}/> : null;
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const fetchedRef = useRef(false);
@@ -223,6 +238,13 @@ export default function BackendWidgetRenderer({
     const renderWidget = useMemo(() => (widgetWithData: WidgetWithData) => {
         try {
             const config = parseConfig(widgetWithData.config);
+            const kind = widgetWithData.content_type === "movies" ? "movie" : widgetWithData.content_type === "tv-shows" ? "tv" : "mixed";
+            if (widgetWithData.type === "library-mix") return <LibraryMix title={config.title || widgetWithData.name}
+              kind={kind} limit={widgetWithData.max_items || 14} style={config.libraryStyle}
+              subtitle={config.subtitle} genre={config.libraryGenre || undefined}/>;
+            if (widgetWithData.type === "release-preview") return <ComingSoonShowcase
+              title={config.title || widgetWithData.name} type={kind==="mixed"?undefined:kind}
+              limit={widgetWithData.max_items} interval={config.scrollInterval}/>;
             let media = convertToFrontendMedia(widgetWithData.data || []);
 
             if (config.selectedContent && Array.isArray(config.selectedContent)) {
@@ -591,21 +613,22 @@ export default function BackendWidgetRenderer({
         console.error('Widget loading error:', error);
         // Don't return null, show widgets if we have them from previous load
         if (widgets.length === 0) {
-            return null; // Only hide if no widgets at all
+            return fallback;
         }
     }
 
     if (widgets.length === 0 && !loading) {
-        return null; // Don't show message, just hide widgets section
+        return fallback;
     }
 
     return (
         <div
-            className={`w-full select-none ${className}`}
+            className={`page-widgets w-full select-none ${className}`}
             onContextMenu={(e) => e.preventDefault()}
         >
             <div className="w-full space-y-0">
                 {renderedWidgets}
+                {fallback}
             </div>
         </div>
     );

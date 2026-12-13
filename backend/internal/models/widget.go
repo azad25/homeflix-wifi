@@ -121,6 +121,8 @@ type WidgetConfig struct {
 
 // Widget types
 const (
+	WidgetTypeLibraryMix        = "library-mix"
+	WidgetTypeReleasePreview    = "release-preview"
 	WidgetTypeFeaturedBanner    = "featured-banner"
 	WidgetTypeHeroBanner        = "hero-banner"
 	WidgetTypeHalfBanner        = "half-banner"

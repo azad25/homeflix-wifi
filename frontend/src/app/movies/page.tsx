@@ -1,5 +1,6 @@
 "use client";
 
+import LibraryMix from "@/components/widgets/LibraryMix";
 import ISPShelf from "@/components/isp/ISPShelf";
 import React, { useState, useCallback } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -11,7 +12,6 @@ import { WidgetManagementButton } from '@/components/widgets';
 import BackendWidgetRenderer from '@/components/widgets/BackendWidgetRenderer';
 import ErrorBoundary from "@/components/ErrorBoundary";
 import TMDBShelf from "@/components/tv/TMDBShelf";
-import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
 
 export default function MoviesPage() {
   usePageTitle('Movies');
@@ -38,25 +38,23 @@ export default function MoviesPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-black text-white">
+    <div className="discovery-page min-h-screen bg-black text-white">
       <Navbar />
 
       {/* Movies beyond the library (hover plays the trailer) */}
       <div className="relative z-10 space-y-10 pt-24 md:space-y-12">
-        <ErrorBoundary>
-          <ComingSoonShowcase type="movie" />
-        </ErrorBoundary>
-        <ISPShelf title="English-Language Movies" kind="movie" language="en" surface="latest" />
-        <ISPShelf title="More Movies to Stream" kind="movie" />
+        <LibraryMix title="New in movies" kind="movie" style="spotlight"/>
+        <LibraryMix title="Top 10 movies" kind="movie" style="ranked" limit={10}/>
+        <ISPShelf title="English-language movies" kind="movie" language="en" surface="latest"/>
         <TMDBShelf name="trending-movies" subtitle="This week on TMDB" />
         <TMDBShelf name="now-playing" />
       </div>
 
       {/* Widget System Integration */}
       <ErrorBoundary>
-        <BackendWidgetRenderer 
+        <BackendWidgetRenderer cinema="movie"
           page="movies" 
-          className="py-8 mt-12 px-3 md:px-6 lg:px-8"
+          className="py-8 mt-4"
         />
       </ErrorBoundary>
 
