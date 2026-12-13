@@ -12,6 +12,7 @@ interface Track {
   codec_name?: string;
   channels?: number;
   track_type?: string;
+  on_demand?: boolean;
   is_default?: boolean;
   is_forced?: boolean;
   is_hearing_impaired?: boolean;
@@ -45,6 +46,7 @@ const audioLabel = (t: Track) => {
 };
 
 const subtitleLabel = (t: Track) => {
+  if (t.on_demand && t.title) return t.title;
   const flags = [t.is_hearing_impaired ? "CC" : null, t.is_forced ? "Forced" : null].filter(Boolean);
   return flags.length ? `${languageName(t.language)} (${flags.join(", ")})` : languageName(t.language);
 };

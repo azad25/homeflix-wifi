@@ -124,6 +124,7 @@ type viewerItem struct {
 	// through virtual IDs, or the standalone ISP page when those are unavailable.
 	Href     string   `json:"href,omitempty"`
 	Captions []string `json:"captions,omitempty"`
+	Exact    []string `json:"exact_subtitles,omitempty"`
 	Saved    bool     `json:"saved"`
 	SavedAt  int64    `json:"-"`
 	Position int      `json:"position"`
@@ -500,6 +501,11 @@ func (s *service) title(c *gin.Context) {
 	if err != nil {
 		failed(c)
 		return
+	}
+	if s.hasExact() {
+		for i := range views {
+			views[i].Exact = exactLanguages[:]
+		}
 	}
 	var local []LocalVersion
 	if s.local != nil {

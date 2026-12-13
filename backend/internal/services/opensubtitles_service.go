@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -249,6 +250,10 @@ func (s *OpenSubtitlesService) Login() error {
 }
 
 func (s *OpenSubtitlesService) SearchSubtitles(req SubtitleSearchRequest) (*OpenSubtitlesSearchResult, error) {
+	return s.searchSubtitles(context.Background(), req, 2)
+}
+
+func (s *OpenSubtitlesService) searchSubtitles(ctx context.Context, req SubtitleSearchRequest, retries int) (*OpenSubtitlesSearchResult, error) {
 	if !s.IsConfigured() {
 		return nil, fmt.Errorf("OpenSubtitles API key not configured")
 	}
@@ -293,7 +298,7 @@ func (s *OpenSubtitlesService) SearchSubtitles(req SubtitleSearchRequest) (*Open
 	searchURL := fmt.Sprintf("%s/subtitles?%s", openSubtitlesBaseURL, params.Encode())
 	fmt.Printf("🔍 OpenSubtitles Search URL: %s\n", searchURL)
 
-	httpReq, err := http.NewRequest("GET", searchURL, nil)
+	httpReq, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create search request: %v", err)
 	}
@@ -302,7 +307,7 @@ func (s *OpenSubtitlesService) SearchSubtitles(req SubtitleSearchRequest) (*Open
 	httpReq.Header.Set("User-Agent", "HomeFlix v1.0")
 	httpReq.Header.Set("Accept", "application/json")
 
-	resp, err := s.retryWithBackoffSimple(httpReq, 2)
+	resp, err := s.retryWithBackoffSimple(httpReq, retries)
 	if err != nil {
 		return nil, fmt.Errorf("search request failed: %v", err)
 	}
@@ -349,6 +354,10 @@ func (s *OpenSubtitlesService) SearchSubtitles(req SubtitleSearchRequest) (*Open
 }
 
 func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownloadResponse, []byte, error) {
+	return s.downloadSubtitle(context.Background(), fileID, 3)
+}
+
+func (s *OpenSubtitlesService) downloadSubtitle(ctx context.Context, fileID int, retries int) (*OpenSubtitlesDownloadResponse, []byte, error) {
 	if !s.IsConfigured() {
 		return nil, nil, fmt.Errorf("OpenSubtitles API key not configured")
 	}
@@ -374,7 +383,7 @@ func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownl
 	// Helper function to create a fresh request (without authentication for dev mode)
 	createRequest := func() *http.Request {
 		reqBody := bytes.NewReader(jsonData)
-		req, err := http.NewRequest("POST", openSubtitlesBaseURL+"/download", reqBody)
+		req, err := http.NewRequestWithContext(ctx, "POST", openSubtitlesBaseURL+"/download", reqBody)
 		if err != nil {
 			return nil
 		}
@@ -394,7 +403,7 @@ func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownl
 	fmt.Printf("📤 Requesting download for fileID: %d (anonymous/dev mode)\n", fileID)
 
 	// Create initial request and use retry logic with exponential backoff
-	resp, err := s.retryWithBackoff(createRequest, 3) // Retry up to 3 times
+	resp, err := s.retryWithBackoff(createRequest, retries) // Retry up to 3 times
 	if err != nil {
 		return nil, nil, fmt.Errorf("download request failed: %v", err)
 	}
@@ -407,7 +416,6 @@ func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownl
 		fmt.Printf("❌ Download API Error (Status %d):\n", resp.StatusCode)
 		fmt.Printf("   Response: %s\n", string(body))
 		fmt.Printf("   Headers: %v\n", resp.Header)
-		fmt.Printf("   Request Headers: %v\n", resp.Request.Header)
 		
 		// Provide specific error messages for common issues
 		switch resp.StatusCode {
@@ -429,16 +437,14 @@ func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownl
 		return nil, nil, fmt.Errorf("failed to decode download response: %v", err)
 	}
 	
-	fmt.Printf("✅ Download response decoded: Link=%s, FileName=%s, Remaining=%d\n", downloadResp.Link, downloadResp.FileName, downloadResp.Remaining)
 
 	if downloadResp.Link == "" {
 		return nil, nil, fmt.Errorf("no download link provided")
 	}
 
-	fmt.Printf("🔗 Download link received: %s\n", downloadResp.Link)
 
 	// Download the actual subtitle file with proper headers
-	fileReq, err := http.NewRequest("GET", downloadResp.Link, nil)
+	fileReq, err := http.NewRequestWithContext(ctx, "GET", downloadResp.Link, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create file download request: %v", err)
 	}
@@ -451,14 +457,14 @@ func (s *OpenSubtitlesService) DownloadSubtitle(fileID int) (*OpenSubtitlesDownl
 	defer fileResp.Body.Close()
 
 	fmt.Printf("📥 File download status: %d\n", fileResp.StatusCode)
-	fmt.Printf("📥 File download headers: %v\n", fileResp.Header)
 
 	if fileResp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(fileResp.Body)
 		return nil, nil, fmt.Errorf("subtitle file download failed with status %d: %s", fileResp.StatusCode, string(body))
 	}
 
-	subtitleData, err := io.ReadAll(fileResp.Body)
+	subtitleData, err := io.ReadAll(io.LimitReader(fileResp.Body, (8<<20)+1))
+	if len(subtitleData) > 8<<20 { return nil, nil, fmt.Errorf("subtitle too large") }
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read subtitle data: %v", err)
 	}

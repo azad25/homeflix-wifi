@@ -9,21 +9,24 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
 type MovieLookup func([]int) ([]int, error)
 
 type service struct {
-	pages, images memoryCache
-	local         LocalLookup
-	lookup        MovieLookup
-	enrich        Enrich
-	slots         chan struct{}
-	db            *gorm.DB
-	get           fetchFunc
-	mu            sync.Mutex
-	workers       map[uint]context.CancelFunc
+	pages, images, captions, misses memoryCache
+	captionSlots                    chan struct{}
+	hashes                          singleflight.Group
+	local                           LocalLookup
+	lookup                          MovieLookup
+	enrich                          Enrich
+	slots                           chan struct{}
+	db                              *gorm.DB
+	get                             fetchFunc
+	mu                              sync.Mutex
+	workers                         map[uint]context.CancelFunc
 	// Set by RegisterTV. Virtual IDs need it to rule out local ID collisions.
 	catalog *TVCatalog
 }
@@ -56,7 +59,7 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 		unavailable(api, "Cannot open the separate ISP catalog. Check storage space, directory permissions and backend.log.")
 		return nil
 	}
-	s := &service{db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
+	s := &service{captionSlots: make(chan struct{}, 3), db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
 	if len(local) > 0 {
 		s.local = local[0]
 	}

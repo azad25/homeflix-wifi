@@ -28,12 +28,22 @@ func ComputeMovieHash(filePath string) (string, error) {
 		return "", fmt.Errorf("file too small for moviehash: %d bytes", size)
 	}
 
+	return MovieHashAt(f.ReadAt, size)
+}
+
+// MovieHashAt also accepts a validated, range-backed reader.
+func MovieHashAt(readAt func([]byte, int64) (int, error), size int64) (string, error) {
+	if size < movieHashChunkSize {
+		return "", fmt.Errorf("file too small for moviehash")
+	}
 	hash := uint64(size)
 
 	sumChunk := func(offset int64) error {
 		buf := make([]byte, movieHashChunkSize)
-		if _, err := f.ReadAt(buf, offset); err != nil {
+		if n, err := readAt(buf, offset); err != nil {
 			return err
+		} else if n != len(buf) {
+			return fmt.Errorf("short moviehash read")
 		}
 		for i := 0; i < movieHashChunkSize; i += 8 {
 			hash += binary.LittleEndian.Uint64(buf[i : i+8])

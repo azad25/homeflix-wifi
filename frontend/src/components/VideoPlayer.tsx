@@ -820,7 +820,14 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   }, []);
 
   // Debounced subtitle loader to prevent multiple simultaneous loads
+  // Several player effects reload tracks after seeks. Only an explicit
+  // selection may spend a subtitle credit, and stale replies must be ignored.
+  const exactRequest = useRef<{url: string; text?: string} | null>(null);
+  useEffect(() => () => { exactRequest.current = null; }, [media.id, isOpen]);
   const loadExternalSubtitle = useCallback(async (url: string, mediaId?: number) => {
+    const exact = url.endsWith("?exact=1");
+    const request = exactRequest.current;
+    if (exact && request?.url !== url) return;
     // Create a unique key for this media and subtitle URL
     const loadingKey = `${mediaId || media.id}-${url}`;
 
@@ -833,13 +840,21 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     (window as any).currentlyLoadingSubtitle = loadingKey;
 
     try {
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      let subtitleText = exact ? request?.text : undefined;
+      if (!subtitleText) {
+        if (exact) setCurrentSubtitleText("Finding an exact subtitle…");
+        const response = await fetch(url);
+        if (!response.ok) {
+          if (exact) throw new Error(response.status === 404 ? "No exact match for this release." : "OpenSubtitles is unavailable. Try again later.");
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+        subtitleText = await response.text();
+        if (exact && request) {
+          if (request !== exactRequest.current) return;
+          request.text = subtitleText;
+          setCurrentSubtitleText("");
+        }
       }
-
-      const subtitleText = await response.text();
 
       // Detect subtitle format and parse accordingly
       let cues: Array<{ start: number, end: number, text: string }> = [];
@@ -1019,6 +1034,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         (video as any).subtitleCleanup = cleanup;
       }
     } catch (error) {
+      if (exact) {
+        if (request !== exactRequest.current) return;
+        exactRequest.current = null;
+        setSubtitlesEnabled(false);
+        setCurrentSubtitle(null);
+        setCurrentSubtitleTrack(null);
+      }
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       setCurrentSubtitleText(`Error loading subtitles: ${errorMessage}`);
       setTimeout(() => setCurrentSubtitleText(''), 3000);
@@ -1539,6 +1561,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                 }
               }
 
+              if (track.on_demand) return true;
               // Skip duplicate tracks (same language and type)
               const duplicates = subtitleTracks.filter((t: any) =>
                 t.language === track.language &&
@@ -1570,7 +1593,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               streamIndex: track.stream_index,
               isDefault: track.is_default || false,
               isForced: track.is_forced || false,
-              url: `${getApiUrl()}/api/media/${media.id}/subtitles/${track.id}/file`
+              url: `${getApiUrl()}/api/media/${media.id}/subtitles/${track.id}/file${track.on_demand ? "?exact=1" : ""}`
             }));
 
             setAvailableSubtitles(subs);
@@ -1578,7 +1601,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             // Set default subtitle track (prefer default, then forced, then first available)
             const defaultTrack = subs.find((sub: any) => sub.isDefault) ||
               subs.find((sub: any) => sub.isForced) ||
-              subs[0];
+              subs.find((sub: any) => !sub.url.endsWith("?exact=1"));
             if (defaultTrack) {
               setCurrentSubtitleTrack(defaultTrack.id);
               setCurrentSubtitle(defaultTrack.url);
@@ -1586,6 +1609,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               setSubtitlesEnabled(false);
               // Store the default track for later loading when user enables subtitles
               (window as any).pendingSubtitleTrack = defaultTrack;
+            } else {
+              setCurrentSubtitle(null);
+              setCurrentSubtitleTrack(null);
+              setSubtitlesEnabled(false);
             }
           } else {
             setAvailableSubtitles([]);
@@ -1699,6 +1726,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
   // Handle subtitle track changes with improved cleanup
   const handleSubtitleTrackChange = useCallback((trackId: number | null) => {
+    exactRequest.current = null;
     setCurrentSubtitleTrack(trackId);
 
     // IMMEDIATE cleanup - clear all subtitle states synchronously
@@ -1770,6 +1798,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
         // Use unified subtitle loading for both internal and external
         if (selectedTrack.url) {
+          if (selectedTrack.url.endsWith("?exact=1")) exactRequest.current = {url: selectedTrack.url};
           setCurrentSubtitle(selectedTrack.url);
           // Load subtitle immediately without race condition check
           setTimeout(() => {
@@ -2911,6 +2940,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         handleSubtitleTrackChange(trackToUse);
       }
     } else {
+      exactRequest.current = null;
       // Disable all subtitles - Chrome-specific cleanup
       const video = videoRef.current;
       if (video) {

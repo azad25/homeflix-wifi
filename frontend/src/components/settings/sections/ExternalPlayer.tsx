@@ -9,12 +9,14 @@ export type Playback = { url: string; caption: (index: number) => Promise<Blob> 
 
 export default function ExternalPlayer({
   selection,
+  exactStart = Infinity,
   playback,
   onClose,
   startAt = 0,
   onProgress,
 }: {
   selection: Selection;
+  exactStart?: number;
   playback: Playback;
   onClose: () => void;
   startAt?: number;
@@ -74,8 +76,8 @@ export default function ExternalPlayer({
         url = URL.createObjectURL(blob);
         setTrack(url);
       })
-      .catch(() => {
-        if (!disposed) setWarning("Could not load this subtitle track.");
+      .catch((error) => {
+        if (!disposed) setWarning(error?.message === "No exact match for this release." ? error.message : "Could not load this subtitle track.");
       });
     return () => {
       disposed = true;
@@ -168,7 +170,7 @@ export default function ExternalPlayer({
             <option value={-1}>Off</option>
             {item.captions.map((v, i) => (
               <option key={i} value={i}>
-                {v.language}
+                {v.language}{i >= exactStart ? " · OpenSubtitles (exact match only)" : ""}
               </option>
             ))}
           </select>

@@ -72,6 +72,10 @@ func (s *service) subtitles(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if lang := c.Query("exact"); lang != "" {
+		s.serveExact(c, src, item, lang)
+		return
+	}
 	idx, err := strconv.Atoi(c.DefaultQuery("track", "0"))
 	if err != nil || idx < 0 || idx >= len(item.Captions) || !validCaption(item.Captions[idx]) {
 		c.Status(404)

@@ -2,6 +2,7 @@ package external
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,9 +23,10 @@ func tvID(id uint) uint      { return TVBase + 2*id }
 func decimal(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
 type TVCatalog struct {
-	Occupied func() (bool, error)
-	Exists   func(uint) (bool, error)
-	Movies   func([]Item) map[uint]uint
+	ExactSubtitle func(context.Context, string, string) ([]byte, error)
+	Occupied      func() (bool, error)
+	Exists        func(uint) (bool, error)
+	Movies        func([]Item) map[uint]uint
 	// Optional. Looks up TMDB title logos for matched titles.
 	Logo LogoLookup
 	// Optional. When set, stream decisions and HLS for ISP versions go
@@ -221,9 +223,18 @@ func (b tvBridge) handle(c *gin.Context) {
 				tracks = append(tracks, gin.H{"id": i + 1, "media_id": id, "stream_index": i, "language": t.Language, "title": t.Language, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": i == 0})
 			}
 		}
+		if !series && b.hasExact() {
+			for i, lang := range exactLanguages {
+				tracks = append(tracks, gin.H{"id": exactBase + i, "media_id": id, "stream_index": len(item.Captions) + i, "language": lang, "title": exactNames[i] + " · OpenSubtitles (exact match only)", "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": false, "on_demand": true})
+			}
+		}
 		c.JSON(200, tracks)
 	case "media/:id/subtitles/:trackId/file":
 		n, err := strconv.Atoi(c.Param("trackId"))
+		if err == nil && !series && n >= exactBase && n < exactBase+len(exactLanguages) {
+			b.serveExact(c, src, item, exactLanguages[n-exactBase])
+			return
+		}
 		if err != nil || n <= 0 || n > len(item.Captions) {
 			c.Status(404)
 			return

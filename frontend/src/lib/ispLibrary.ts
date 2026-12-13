@@ -3,7 +3,7 @@ export type ISPTitle = {
   season?: number; episode?: number; quality?: string; format?: string;
   rating?: number; genres?: string; description?: string; language?: string;
   actors?: string; directors?: string; release_date?: string; added?: number;
-  runtime?: number; poster?: string; banner?: string; captions?: string[];
+  runtime?: number; poster?: string; banner?: string; captions?: string[]; exact_subtitles?: string[];
   saved: boolean; position: number; duration: number; played: number;
   /** Regular HomeFlix page for this title, when the server can bridge it. */
   href?: string; logo?: string; trailer?: string; trailer_match?: number;

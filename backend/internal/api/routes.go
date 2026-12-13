@@ -31,6 +31,9 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		// The external catalog never receives the library's writable DB handle.
 		catalog := tvLocalCatalog(db)
 		catalog.Logo = tmdbLogo(tmdbService)
+		if openSubService != nil && openSubService.IsConfigured() {
+			catalog.ExactSubtitle = openSubService.ExactSubtitle
+		}
 		// ISP versions use the same stream decision and HLS pipeline as local
 		// files; ffmpeg reads them back through this server's on-demand proxy.
 		play := &external.PlayHook{}
