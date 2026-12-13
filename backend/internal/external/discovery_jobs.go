@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +26,16 @@ const releaseField = "coalesce(nullif(d.date,''),printf('%04d-00-00',t.year))"
 // Keep daily imports together and show newer releases first within a day.
 const recentBatchOrder = "MAX(coalesce(t.added_at,0))/86400 DESC, MAX(t.year) DESC, MAX(t.id) DESC"
 
+// Three workers share the queue. Each pause stays well inside TMDB's
+// request limits (a match takes two or three requests).
+const enrichWorkers = 3
+const enrichPause = 250 * time.Millisecond
+
+// artReady keeps titles without a real poster and banner, from the provider
+// or from their TMDB match, out of browse feeds. They stay in external.sqlite
+// and appear once a match brings artwork.
+const artReady = "(coalesce(t.poster_path,'')!='' OR coalesce(d.poster,'')!='') AND (coalesce(t.banner_path,'')!='' OR coalesce(d.backdrop,'')!='')"
+
 func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 	var row Item
 	q := s.db.Table("external_titles t").Select("t.*").Joins("JOIN external_sources s ON s.id=t.source_id").
@@ -31,14 +44,28 @@ func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 	if q.Error != nil || row.ID == 0 {
 		return time.Minute
 	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
-		return 5 * time.Second
+	// Claim every version so parallel workers never look up one title twice.
+	// An unfinished claim expires and the title is retried.
+	s.mu.Lock()
+	claim := s.versionQuery(row).Where("coalesce(auto_after,0)<=?", now.Unix()).Update("auto_after", now.Add(15*time.Minute).Unix())
+	s.mu.Unlock()
+	if claim.Error != nil {
+		return time.Minute
+	}
+	if claim.RowsAffected == 0 {
+		return 0
+	}
+	if id, ok := autoMatch(row.AutoKey); ok {
+		row.Entry.Known = id
+	}
+	if row.Season != nil {
+		var seasons []int
+		if s.versionQuery(row).Distinct("season").Order("season").Limit(100).Pluck("season", &seasons).Error == nil {
+			row.Entry.Seasons = seasons
+		}
 	}
 	meta, err := resolve(row.Entry)
-	delay, after := 2*time.Second, 30*24*time.Hour
+	delay, after := enrichPause, 30*24*time.Hour
 	if err != nil && !errors.Is(err, ErrNoMatch) {
 		// Defer a broken ID without leaving the rest of the catalog blocked.
 		after, delay = 6*time.Hour, 30*time.Second
@@ -59,8 +86,25 @@ func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 			meta.Identity = fmt.Sprintf("auto:%s:%d", kind, meta.MatchID)
 			meta.SourceID = src.ID
 			meta.Poster, meta.Backdrop = artwork(meta.Poster), artwork(meta.Backdrop)
+			if !trailerKey.MatchString(meta.Trailer) {
+				meta.Trailer = ""
+			}
+			// A refreshed match keeps the logo it already found.
+			var old Metadata
+			if tx.Where("source_id=? AND identity=?", meta.SourceID, meta.Identity).Limit(1).Find(&old).Error == nil && old.Logo != "" {
+				meta.Logo = old.Logo
+			}
 			if save := tx.Save(&meta); save.Error != nil {
 				return save.Error
+			}
+			for _, ep := range meta.Episodes {
+				if ep.Season < 0 || ep.Episode <= 0 {
+					continue
+				}
+				row := Metadata{SourceID: src.ID, Identity: episodeKey(meta.MatchID, ep.Season, ep.Episode), Name: ep.Name, Overview: ep.Overview, Still: artwork(ep.Still), Date: ep.Date, Runtime: ep.Runtime, Rating: ep.Rating, Logo: noLogo}
+				if save := tx.Save(&row); save.Error != nil {
+					return save.Error
+				}
 			}
 			fields["auto_key"] = meta.Identity
 		}
@@ -70,9 +114,29 @@ func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 	}
 	return delay
 }
+
+// autoMatch reads the TMDB id from an automatic match key (auto:movie:603).
+func autoMatch(key string) (int, bool) {
+	parts := strings.Split(key, ":")
+	if len(parts) != 3 || parts[0] != "auto" || parts[1] != "movie" && parts[1] != "series" {
+		return 0, false
+	}
+	id, err := strconv.Atoi(parts[2])
+	return id, err == nil && id > 0
+}
+
+var trailerKey = regexp.MustCompile(`^[A-Za-z0-9_-]{6,20}$`)
+
 func (s *service) runEnrichment(resolve Enrich) {
 	if resolve == nil {
 		return
+	}
+	for w := 1; w < enrichWorkers; w++ {
+		go func() {
+			for {
+				time.Sleep(s.enrichOne(resolve, time.Now()))
+			}
+		}()
 	}
 	for {
 		time.Sleep(s.enrichOne(resolve, time.Now()))

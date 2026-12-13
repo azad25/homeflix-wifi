@@ -95,18 +95,13 @@ func (s *service) logoOne(lookup LogoLookup) time.Duration {
 	var m Metadata
 	q := s.db.Table("external_metadata d").Select("d.*").
 		Joins("JOIN external_sources s ON s.id=d.source_id").
-		Where("s.enabled AND s.enrich AND s.preference!='isp_only' AND coalesce(d.logo,'')='' AND (d.identity LIKE 'auto:%' OR d.identity LIKE 'movie:%')").
+		Where("s.enabled AND s.enrich AND s.preference!='isp_only' AND coalesce(d.logo,'')='' AND (d.identity LIKE 'auto:movie:%' OR d.identity LIKE 'auto:series:%' OR d.identity LIKE 'movie:%')").
 		Order("coalesce(d.logo,''), d.date DESC").Limit(1).Find(&m)
 	if q.Error != nil || m.Identity == "" {
 		return 10 * time.Minute
 	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
-		return 5 * time.Second
-	}
-	delay := 2 * time.Second
+	// TMDB only: the provider's request slots stay free for imports.
+	delay := enrichPause
 	value := noLogo
 	if id, series := logoTarget(m); id > 0 {
 		path, err := lookup(id, series)

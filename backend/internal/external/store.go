@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -80,7 +81,7 @@ func openCatalog(dir string) (*gorm.DB, error) {
 		conn.Close()
 		return nil, errors.New("refusing to modify an unrecognized SQLite file")
 	}
-	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}, &providerIndex{}, &activity{}); err != nil {
+	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}, &providerIndex{}, &activity{}, &migration{}); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -96,5 +97,40 @@ func openCatalog(dir string) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
+	if err := runOnce(catalog, "tmdb-match-v2", recheckMatches); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	return catalog, nil
+}
+
+// migration records one-time changes to ISP rows in external.sqlite.
+type migration struct {
+	Name string `gorm:"primaryKey"`
+	At   int64
+}
+
+func (migration) TableName() string { return "external_migrations" }
+
+func runOnce(db *gorm.DB, name string, change func(*gorm.DB) error) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&migration{}).Where("name=?", name).Count(&n).Error; err != nil || n > 0 {
+			return err
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		return tx.Create(&migration{Name: name, At: time.Now().Unix()}).Error
+	})
+}
+
+// recheckMatches queues every ISP title for the newer TMDB matcher: titles
+// that never matched first, then matched ones, which gain trailers, cast
+// photos and episode stills. Only the queue time changes; nothing is removed.
+func recheckMatches(tx *gorm.DB) error {
+	if err := tx.Model(&Item{}).Where("coalesce(auto_key,'')='' AND coalesce(auto_after,0)>0").Update("auto_after", 0).Error; err != nil {
+		return err
+	}
+	return tx.Model(&Item{}).Where("coalesce(auto_key,'')!='' AND coalesce(auto_after,0)>1").Update("auto_after", 1).Error
 }

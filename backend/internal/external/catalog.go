@@ -46,6 +46,10 @@ type Entry struct {
 	Season      *int      `json:"season,omitempty"`
 	Episode     *int      `json:"episode,omitempty"`
 	Quality     string    `json:"quality,omitempty"`
+	// Hints for the background matcher, never stored: the TMDB id of an
+	// earlier automatic match, and the seasons this provider carries.
+	Known   int   `json:"-" gorm:"-"`
+	Seasons []int `json:"-" gorm:"-"`
 }
 type Item struct {
 	AddedAt   int64      `json:"-" gorm:"autoCreateTime"`

@@ -137,6 +137,7 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			db = db.Where("a.position>0 AND a.duration>a.position").Order("a.played DESC")
 		}
 	} else {
+		db = db.Where(artReady)
 		if series {
 			db = db.Where("t.season IS NOT NULL")
 		} else {

@@ -111,6 +111,12 @@ type viewerItem struct {
 	Poster      string  `json:"poster,omitempty"`
 	Banner      string  `json:"banner,omitempty"`
 	Logo        string  `json:"logo,omitempty"`
+	// YouTube key of the TMDB trailer.
+	Trailer string `json:"trailer,omitempty"`
+	// TMDB episode still and name, for episodes of a matched series.
+	Still       string `json:"still,omitempty"`
+	EpisodeName string `json:"episode_name,omitempty"`
+	People      string `json:"-"`
 	// The HomeFlix page that opens this title: /movie/<id> or /tv-series/<id>
 	// through virtual IDs, or the standalone ISP page when those are unavailable.
 	Href     string   `json:"href,omitempty"`
@@ -168,8 +174,47 @@ func present(i Item, src Source, m Metadata, a activity) viewerItem {
 		if artwork(m.Logo) != "" {
 			v.Logo = "https://image.tmdb.org/t/p/w500" + m.Logo
 		}
+		v.Trailer, v.People = m.Trailer, m.People
+		// Manually loaded episode details carry the episode's own still and name.
+		if i.Season != nil && strings.HasPrefix(m.Identity, "tv:") {
+			v.EpisodeName = m.Name
+			if artwork(m.Still) != "" {
+				v.Still = "https://image.tmdb.org/t/p/w300" + m.Still
+			}
+		}
 	}
 	return v
+}
+
+// withEpisode adds a matched series' TMDB episode details to one episode.
+func withEpisode(v viewerItem, ep Metadata, src Source) viewerItem {
+	if src.Preference == "isp_only" || ep.Identity == "" {
+		return v
+	}
+	if ep.Name != "" {
+		v.EpisodeName = ep.Name
+	}
+	if ep.Overview != "" {
+		v.Description = ep.Overview
+	}
+	if artwork(ep.Still) != "" {
+		v.Still = "https://image.tmdb.org/t/p/w300" + ep.Still
+	}
+	if ep.Runtime > 0 && v.Runtime == 0 {
+		v.Runtime = ep.Runtime
+	}
+	return v
+}
+
+func episodeOf(i Item) string {
+	if i.Season == nil || i.Episode == nil || !strings.HasPrefix(i.AutoKey, "auto:series:") {
+		return ""
+	}
+	id, ok := autoMatch(i.AutoKey)
+	if !ok {
+		return ""
+	}
+	return episodeKey(id, *i.Season, *i.Episode)
 }
 
 // Collapse seasons and encodes into title cards. An unknown-year movie with
@@ -191,6 +236,9 @@ func (s *service) presentItems(items []Item) ([]viewerItem, error) {
 		keys[i.SourceID] = append(keys[i.SourceID], identity(i))
 		if i.AutoKey != "" {
 			keys[i.SourceID] = append(keys[i.SourceID], i.AutoKey)
+		}
+		if ep := episodeOf(i); ep != "" {
+			keys[i.SourceID] = append(keys[i.SourceID], ep)
 		}
 	}
 	acts := map[uint]activity{}
@@ -234,9 +282,17 @@ func (s *service) presentItems(items []Item) ([]viewerItem, error) {
 				m = automatic
 			} else {
 				m.Directors, m.Actors = automatic.Directors, automatic.Actors
+				m.Trailer, m.People = automatic.Trailer, automatic.People
+				if m.Logo == "" {
+					m.Logo = automatic.Logo
+				}
 			}
 		}
-		out = append(out, present(i, sources[i.SourceID], m, acts[i.ID]))
+		v := present(i, sources[i.SourceID], m, acts[i.ID])
+		if ep := episodeOf(i); ep != "" {
+			v = withEpisode(v, meta[i.SourceID][ep], sources[i.SourceID])
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -286,6 +342,9 @@ func (s *service) titles(c *gin.Context) {
 	default:
 		bad(c, "invalid surface")
 		return
+	}
+	if surface := c.Query("surface"); surface != "saved" && surface != "continue" {
+		db = db.Where(artReady)
 	}
 	if q != "" {
 		db = db.Where("s.search AND instr(lower(t.title||' '||coalesce(d.name,'')||' '||coalesce(d.actors,'')||' '||coalesce(d.directors,'')),lower(?))>0", q)

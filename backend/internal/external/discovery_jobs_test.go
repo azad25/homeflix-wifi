@@ -47,7 +47,7 @@ func TestDiscoveryAndOfflineFallback(t *testing.T) {
 	count := 0
 	resolve := func(e Entry) (Metadata, error) {
 		count++
-		return Metadata{MatchID: 42, Name: e.Title, Genres: "Drama, Mystery", Language: "bn", Actors: "Ada", Directors: "Ren", Date: "2024-05-01", Rating: 8.5}, nil
+		return Metadata{MatchID: 42, Name: e.Title, Genres: "Drama, Mystery", Language: "bn", Actors: "Ada", Directors: "Ren", Date: "2024-05-01", Rating: 8.5, Poster: "/p.jpg", Backdrop: "/b.jpg"}, nil
 	}
 	now := time.Now()
 	s.enrichOne(resolve, now)

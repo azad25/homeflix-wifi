@@ -53,7 +53,7 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 		if series && c.Query("kind") == "movie" || !series && c.Query("kind") == "series" {
 			continue
 		}
-		db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND "+active).Joins(autoJoin).Where("t.id<=?", tvMaxItem)
+		db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND "+active).Joins(autoJoin).Where("t.id<=? AND "+artReady, tvMaxItem)
 		pick, limit := tvBestID, 1200
 		if series {
 			db = db.Where("t.season IS NOT NULL")

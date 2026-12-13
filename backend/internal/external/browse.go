@@ -31,6 +31,26 @@ type Metadata struct {
 	Date      string  `json:"date"`
 	// TMDB title logo path, or "-" when TMDB has none. Filled in the background.
 	Logo string `json:"-"`
+	// YouTube key of the TMDB trailer, from automatic matches.
+	Trailer string `json:"trailer,omitempty"`
+	// Cast and directors with TMDB profile images, as the JSON that
+	// /media/:id/cast-images returns for local titles.
+	People string `json:"-"`
+	// TMDB episodes for a matched series. Saved as their own auto:ep rows.
+	Episodes []EpisodeInfo `json:"-" gorm:"-"`
+}
+
+// EpisodeInfo is one TMDB episode of a matched series.
+type EpisodeInfo struct {
+	Season, Episode int
+	Name, Overview  string
+	Still, Date     string
+	Runtime         int
+	Rating          float64
+}
+
+func episodeKey(match, season, episode int) string {
+	return fmt.Sprintf("auto:ep:%d:%d:%d", match, season, episode)
 }
 
 func (Metadata) TableName() string { return "external_metadata" }

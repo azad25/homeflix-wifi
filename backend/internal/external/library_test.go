@@ -27,7 +27,7 @@ func TestPublishedLibrary(t *testing.T) {
 	}
 	n := 1
 	for i := 1; i <= 30; i++ {
-		e := Entry{Title: fmt.Sprintf("Film %02d", i), Year: 2023, Rating: 8, PosterPath: "/secret.jpg", Path: fmt.Sprintf("/secret/%d.mp4", i)}
+		e := Entry{Title: fmt.Sprintf("Film %02d", i), Year: 2023, Rating: 8, PosterPath: "/secret.jpg", BannerPath: "/secret-banner.jpg", Path: fmt.Sprintf("/secret/%d.mp4", i)}
 		if i == 3 {
 			e.Year = 2026 // imported before older films
 		}
@@ -45,6 +45,10 @@ func TestPublishedLibrary(t *testing.T) {
 		if err = db.Create(&Item{SourceID: src.ID, Entry: e, AddedAt: 1700000000 + int64(i)}).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	// No banner from the provider and no TMDB match: kept, but out of every feed.
+	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "Bare Film", Year: 2023, PosterPath: "/secret.jpg", Path: "/secret/bare.mp4"}}).Error; err != nil {
+		t.Fatal(err)
 	}
 	calls := 0
 	s := service{db: db, get: func(ctx context.Context, o Origin, method, path, r string) (*http.Response, error) {
@@ -99,6 +103,7 @@ func TestPublishedLibrary(t *testing.T) {
 	list("surface=recommended", 0)
 	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"search":true,"tv":true,"recommendations":true}}`, 204)
 	list("q=Film%2001", 1)
+	list("q=Bare", 0)
 	list("surface=tv", 24)
 	list("surface=recommended", 24)
 	result := request("GET", "isp/1/items/30", "", 200)

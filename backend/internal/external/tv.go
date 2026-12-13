@@ -178,6 +178,12 @@ func (b tvBridge) handle(c *gin.Context) {
 	case "previews/:id", "preview-clips/:id":
 		c.Status(http.StatusNotFound)
 	case "posters/:id", "backdrops/:id", "thumbnails/:id", "episode-stills/:id", "series/:id/poster", "series/:id/backdrop":
+		if path == "episode-stills/:id" && item.Season != nil {
+			if views, err := b.presentItems([]Item{item}); err == nil && len(views) == 1 && views[0].Still != "" {
+				c.Redirect(http.StatusFound, views[0].Still)
+				return
+			}
+		}
 		asset := "banner"
 		if strings.Contains(path, "poster") && item.PosterPath != "" || item.BannerPath == "" {
 			asset = "poster"
@@ -191,7 +197,14 @@ func (b tvBridge) handle(c *gin.Context) {
 			return
 		}
 		c.Redirect(http.StatusFound, views[0].Logo)
-	case "media/:id/audio", "recommendations/similar/:id", "series/:id/cast-images", "media/:id/cast-images":
+	case "series/:id/cast-images", "media/:id/cast-images":
+		// The local shape: {"cast":[...],"crew":[...]} with TMDB profile images.
+		if views, err := b.presentItems([]Item{item}); err == nil && len(views) == 1 && json.Valid([]byte(views[0].People)) && views[0].People != "" {
+			c.Data(200, "application/json; charset=utf-8", []byte(views[0].People))
+			return
+		}
+		c.JSON(200, gin.H{"cast": []any{}, "crew": []any{}})
+	case "media/:id/audio", "recommendations/similar/:id":
 		c.JSON(200, []string{})
 	case "media/:id/subtitles":
 		tracks := []gin.H{}
@@ -319,6 +332,13 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 		m["banner_path"] = v.Banner
 		m["tmdb_backdrop_url"] = v.Banner
 	}
+	if v.TMDB > 0 {
+		m["tmdb_id"] = v.TMDB
+	}
+	// Both apps play the TMDB trailer from this YouTube address.
+	if trailerKey.MatchString(v.Trailer) {
+		m["tmdb_trailer_url"] = "https://www.youtube.com/watch?v=" + v.Trailer
+	}
 	if !series {
 		m["file_path"] = "/api/stream/" + decimal(id)
 		if v.Episode != nil && v.Season != nil {
@@ -326,6 +346,13 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 			m["season_number"] = *v.Season
 			m["episode_number"] = *v.Episode
 			m["episode_title"] = fmt.Sprintf("Episode %d", *v.Episode)
+			if v.EpisodeName != "" {
+				m["episode_title"] = v.EpisodeName
+			}
+			// The apps show /episode-stills/:id when this is set.
+			if v.Still != "" {
+				m["episode_still_path"] = v.Still
+			}
 		}
 	}
 	return m
