@@ -232,7 +232,7 @@ export default function TVShowsPage() {
           </TVShelf>
         )}
 
-        <ISPShelf title="ISP TV Shows" kind="tv" />
+        <ISPShelf title="More TV Shows to Stream" kind="tv" />
         {/* Widgets configured for this page */}
         <ErrorBoundary>
           <BackendWidgetRenderer page="tv-shows" className="space-y-10 md:space-y-12" />

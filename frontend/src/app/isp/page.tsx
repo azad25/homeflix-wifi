@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import { ISPTile, useISP } from "@/components/isp/ISPShelf";
-import { ispData, ispHref, queryString, type ISPQuery } from "@/lib/ispLibrary";
+import { ispData, ispKey, queryString, type ISPQuery } from "@/lib/ispLibrary";
 import { TVGridSkeleton } from "@/components/tv/TVPage";
 
 const control = "rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white";
@@ -48,7 +48,7 @@ function Catalog() {
     {!result ? <TVGridSkeleton count={12}/> : result.failed ? <p role="alert">The ISP catalog is unavailable. <a className="underline" href="/browse">Browse local media</a></p> :
       !result.data?.items.length ? <p>No ISP titles here yet. Check your filters or the server’s visibility in Storage.</p> :
       <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
-        {result.data.items.map(i => <ISPTile key={ispHref(i)} item={i} grid resume={query.surface==="continue" || query.surface==="episodes"}/>)}
+        {result.data.items.map(i => <ISPTile key={ispKey(i)} item={i} grid resume={query.surface==="continue" || query.surface==="episodes"}/>)}
       </div>}
     <div className="mt-10 flex items-center justify-center gap-5">
       <button className={control+" disabled:opacity-40"} disabled={page<=1} onClick={()=>change({page:String(page-1)})}>Previous</button>

@@ -20,6 +20,7 @@
  * - Optimized for unlimited LAN bandwidth
  */
 
+import { logoSrc } from "@/lib/mediaArt";
 import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { Play, Pause, Volume2, VolumeX, Volume1, Maximize, X, Minimize, Tv, Settings, ArrowLeft, MessageSquareText, Gauge, SkipForward } from 'lucide-react';
 import AudioSubtitlesPanel from './player/AudioSubtitlesPanel';
@@ -4597,7 +4598,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                         <div className="flex flex-col items-start gap-4">
                           {seriesData.logo_path || seriesData.tmdb_logo_url ? (
                             <img
-                              src={seriesData.tmdb_logo_url || `${getApiUrl()}/api/${seriesData.logo_path}`}
+                              src={seriesData.tmdb_logo_url || logoSrc(seriesData.logo_path || "")}
                               alt={seriesData.title || media.title}
                               className="max-h-32 w-auto object-contain drop-shadow-2xl"
                               onError={(e) => {
@@ -4621,7 +4622,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                         </div>
                       ) : media.logo_path ? (
                         <img
-                          src={`${getApiUrl()}/api/${media.logo_path}`}
+                          src={logoSrc(media.logo_path)}
                           alt={media.title}
                           className="max-h-40 w-auto object-contain drop-shadow-2xl mb-4"
                         />

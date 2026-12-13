@@ -1,6 +1,5 @@
 "use client";
 
-import ISPShelf from "@/components/isp/ISPShelf";
 import { TVPageHeader, TVPageShell, TVSegmented, TVGridSkeleton } from '@/components/tv/TVPage';
 import AutoDownloadPanel, { Wanted } from '@/components/autodl/AutoDownloadPanel';
 import React, { useState, useEffect } from "react";
@@ -828,7 +827,6 @@ export default function MyListPage() {
           }
         />
 
-        {activeTab === "watchlist" && <ISPShelf title="My List · ISP" surface="saved" />}
         {/* Tabs */}
         <TVSegmented
           className="mb-8"

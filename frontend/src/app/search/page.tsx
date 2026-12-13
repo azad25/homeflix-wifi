@@ -482,7 +482,7 @@ export default function SearchPage() {
 
           {/* Results Section */}
           <div className="flex-1 min-w-0">
-            {searchQuery.trim() && filters.source === "all" && <ISPShelf title="ISP results" surface="search" kind={filters.type} year={filters.year} rating={filters.rating} sort={filters.sortBy} q={searchQuery.trim()} />}
+            {searchQuery.trim() && filters.source === "all" && <ISPShelf title="More to Stream" surface="search" kind={filters.type} year={filters.year} rating={filters.rating} sort={filters.sortBy} q={searchQuery.trim()} />}
             {loading ? (
               <TVGridSkeleton count={12} />
             ) : hasSearched ? (

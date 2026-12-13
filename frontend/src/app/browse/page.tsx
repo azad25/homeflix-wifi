@@ -628,7 +628,7 @@ export default function BrowsePage() {
               </div>
             </div>
 
-            <ISPShelf title="ISP Library" q={searchQuery.trim()} genre={selectedGenre} year={selectedYear} sort={sortBy} />
+            <ISPShelf title="More to Stream" q={searchQuery.trim()} genre={selectedGenre} year={selectedYear} sort={sortBy} />
             {/* Results Count and Active Filters */}
             <div className="flex flex-wrap items-center gap-4 mb-4">
               <p className="text-gray-400 text-sm">

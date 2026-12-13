@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import TVShelf from "@/components/tv/TVShelf";
 import TVArtworkCard from "@/components/tv/TVArtworkCard";
-import { ispData, ispHref, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
+import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
 
 export function useISP(query: ISPQuery) {
   const params = queryString(query);
@@ -48,17 +48,17 @@ export default function ISPShelf({ title, ...query }: ISPQuery & { title: string
     action={<a className="inline-flex shrink-0 items-center text-sm font-semibold text-white/75 hover:text-white" href={"/isp?" + params}>
       See all <ChevronRight size={16} />
     </a>}>
-    {items.map(i => <ISPTile key={ispHref(i)} item={i} resume={query.surface === "continue" || query.surface === "episodes"} />)}
+    {items.map(i => <ISPTile key={ispKey(i)} item={i} resume={query.surface === "continue" || query.surface === "episodes"} />)}
   </TVShelf>;
 }
 
 export function ISPHome() {
+  // Continue Watching and My List already include these titles.
   return <>
-    <ISPShelf title="Continue Watching · ISP" surface="continue" />
-    <ISPShelf title="Latest ISP releases" surface="latest" kind="movie" />
-    <ISPShelf title="Recently added ISP movies" surface="home" kind="movie" />
-    <ISPShelf title="New ISP episodes" surface="episodes" kind="tv" />
-    <ISPShelf title="ISP TV Shows" surface="home" kind="tv" />
-    <ISPShelf title="Top Rated on ISP" surface="recommended" />
+    <ISPShelf title="New Releases to Stream" surface="latest" kind="movie" />
+    <ISPShelf title="Recently Added Movies to Stream" surface="home" kind="movie" />
+    <ISPShelf title="New Episodes to Stream" surface="episodes" kind="tv" />
+    <ISPShelf title="TV Shows to Stream" surface="home" kind="tv" />
+    <ISPShelf title="Top Rated to Stream" surface="recommended" />
   </>;
 }

@@ -56,3 +56,6 @@ export const mediaMeta = (m: AnyMedia): string[] => {
   }
   return out;
 };
+
+/** A stored logo path, or an absolute URL as-is (ISP titles carry TMDB logo URLs). */
+export const logoSrc = (p: string): string => (/^https?:/.test(p) ? p : `${getApiUrl()}/api/${p}`);

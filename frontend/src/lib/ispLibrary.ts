@@ -5,11 +5,15 @@ export type ISPTitle = {
   actors?: string; directors?: string; release_date?: string; added?: number;
   runtime?: number; poster?: string; banner?: string; captions?: string[];
   saved: boolean; position: number; duration: number; played: number;
+  /** Regular HomeFlix page for this title, when the server can bridge it. */
+  href?: string; logo?: string;
 };
 export type ISPDetails = {
   versions: ISPTitle[];
   local: {id: number; season: number; episode: number}[] | null;
   prefer_local: boolean;
+  /** Regular HomeFlix page for this title, when the server can bridge it. */
+  href?: string;
 };
 export type ISPPage = { items: ISPTitle[]; more: boolean };
 export type ISPQuery = { surface?: string; kind?: string; q?: string; year?: string;
@@ -19,7 +23,8 @@ export function queryString(params: ISPQuery) {
   for (const [k,v] of Object.entries(params)) if (v && v !== "all") query.set(k, v);
   return query.toString();
 }
-export function ispHref(i: ISPTitle) { return "/isp/" + i.source_id + "/" + i.id; }
+export function ispHref(i: ISPTitle) { return i.href || ispKey(i); }
+export function ispKey(i: ISPTitle) { return "/isp/" + i.source_id + "/" + i.id; }
 export function ispItem(i: ISPTitle) { return "/api/isp/" + i.source_id + "/items/" + i.id; }
 export async function ispData<T>(path: string, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(15000);

@@ -1,5 +1,6 @@
 "use client";
 
+import { logoSrc } from "@/lib/mediaArt";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -2742,7 +2743,7 @@ export default function MoviePage() {
               >
                 {media.logo_path ? (
                   <img
-                    src={`${getApiUrl()}/api/${media.logo_path}`}
+                    src={logoSrc(media.logo_path)}
                     alt={media.title}
                     className="max-h-20 md:max-h-28 lg:max-h-32 w-auto mb-2 drop-shadow-[0_4px_24px_rgba(0,0,0,0.8)]"
                     onError={(e) => {

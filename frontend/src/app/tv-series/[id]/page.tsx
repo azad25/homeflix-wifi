@@ -1,5 +1,6 @@
 "use client";
 
+import { logoSrc } from "@/lib/mediaArt";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -734,12 +735,22 @@ export default function TVSeriesPage() {
 
       setSeries(seriesData);
 
+      // ISP series (virtual IDs) list their episodes through the series API;
+      // the whole local media list never contains them.
+      const virtualSeries = Number(params?.id) >= 1600000000;
+      let seriesEpisodes: Media[];
+      if (virtualSeries) {
+        const seasonList = await fetch(`${apiUrl}/api/series/${params?.id}/seasons`).then(r => r.ok ? r.json() : []).catch(() => []);
+        const perSeason = await Promise.all((Array.isArray(seasonList) ? seasonList : []).map((s: { season_number: number }) =>
+          fetch(`${apiUrl}/api/series/${params?.id}/seasons/${s.season_number}/episodes`).then(r => r.ok ? r.json() : []).catch(() => [])));
+        seriesEpisodes = perSeason.flat().filter((e: Media) => e && e.id);
+      } else {
       // Get all episodes for this series
       const allMediaResponse = await fetch(`${apiUrl}/api/media`);
       const allMedia = await allMediaResponse.json();
 
       // Filter episodes that belong to this series
-      const seriesEpisodes = allMedia.filter((media: Media) => {
+      seriesEpisodes = allMedia.filter((media: Media) => {
         return media.type === 'episode' && (
           media.series_id?.toString() === params?.id?.toString() ||
           (seriesData.title && media.title.toLowerCase().includes(seriesData.title.toLowerCase())) ||
@@ -747,6 +758,7 @@ export default function TVSeriesPage() {
             media.file_path.includes((seriesData.file_path || '').split('/').slice(0, -1).join('/')))
         );
       });
+      }
 
       console.log('🔍 Found episodes:', seriesEpisodes.length);
       setEpisodes(seriesEpisodes);
@@ -754,10 +766,10 @@ export default function TVSeriesPage() {
       // Find latest episode (highest season and episode number)
       if (seriesEpisodes.length > 0) {
         const sortedEpisodes = seriesEpisodes.sort((a: Media, b: Media) => {
-          const aSeasonNum = extractSeasonNumber(a.title) || 1;
-          const bSeasonNum = extractSeasonNumber(b.title) || 1;
-          const aEpisodeNum = extractEpisodeNumber(a.title) || 1;
-          const bEpisodeNum = extractEpisodeNumber(b.title) || 1;
+          const aSeasonNum = (a.season_number || extractSeasonNumber(a.title)) || 1;
+          const bSeasonNum = (b.season_number || extractSeasonNumber(b.title)) || 1;
+          const aEpisodeNum = (a.episode_number || extractEpisodeNumber(a.title)) || 1;
+          const bEpisodeNum = (b.episode_number || extractEpisodeNumber(b.title)) || 1;
 
           if (aSeasonNum !== bSeasonNum) {
             return bSeasonNum - aSeasonNum; // Latest season first
@@ -772,13 +784,13 @@ export default function TVSeriesPage() {
       // Group episodes by season
       const seasonMap = new Map<number, Episode[]>();
       seriesEpisodes.forEach((episode: Media) => {
-        const seasonNum = extractSeasonNumber(episode.title) || 1;
+        const seasonNum = (episode.season_number || extractSeasonNumber(episode.title)) || 1;
         if (!seasonMap.has(seasonNum)) {
           seasonMap.set(seasonNum, []);
         }
         seasonMap.get(seasonNum)?.push({
           id: episode.id,
-          episode_number: extractEpisodeNumber(episode.title) || 1,
+          episode_number: (episode.episode_number || extractEpisodeNumber(episode.title)) || 1,
           name: episode.episode_title || episode.title, // Use episode_title if available
           overview: episode.description || episode.long_desc || episode.short_desc || '',
           still_path: episode.episode_still_path || episode.thumbnail_path, // Use episode_still_path if available
@@ -806,8 +818,8 @@ export default function TVSeriesPage() {
         const apiUrl2 = getApiUrl();
         const progressMap = new Map<number, { episode: Media, progress: number, position: number, duration: number, seasonNumber: number, episodeNumber: number, lastWatched: string }>();
 
-        // Fetch progress for all episodes in parallel
-        const progressPromises = seriesEpisodes.map(async (ep: Media) => {
+        // Fetch progress for all episodes in parallel (newest 120 for long ISP series)
+        const progressPromises = (virtualSeries ? seriesEpisodes.slice(0, 120) : seriesEpisodes).map(async (ep: Media) => {
           try {
             const resp = await fetch(`${apiUrl2}/api/playback/progress/${ep.id}`, {
               headers: { 'X-User-ID': '1' }
@@ -834,8 +846,8 @@ export default function TVSeriesPage() {
         results.forEach((result) => {
           if (!result) return;
           const { episode: ep, data } = result;
-          const sNum = extractSeasonNumber(ep.title) || 1;
-          const eNum = extractEpisodeNumber(ep.title) || 1;
+          const sNum = (ep.season_number || extractSeasonNumber(ep.title)) || 1;
+          const eNum = (ep.episode_number || extractEpisodeNumber(ep.title)) || 1;
           const existing = progressMap.get(sNum);
           const lastWatched = data.last_watched || '';
 
@@ -2397,7 +2409,7 @@ export default function TVSeriesPage() {
                         >
                           {series.logo_path ? (
                             <img
-                              src={`${getApiUrl()}/api/${series.logo_path}`}
+                              src={logoSrc(series.logo_path)}
                               alt={series.title}
                               className="max-h-20 md:max-h-28 lg:max-h-32 w-auto mb-2 drop-shadow-[0_4px_24px_rgba(0,0,0,0.8)]"
                               onError={(e) => {

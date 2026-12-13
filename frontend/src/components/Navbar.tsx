@@ -471,7 +471,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                                       ? 'text-blue-400 border-blue-400/30 bg-blue-500/10'
                                       : 'text-green-400 border-green-400/30 bg-green-500/10'
                                       }`}>
-                                      {suggestion.ispHref && 'ISP · '}{suggestion.media_type === 'movie' ? 'Movie' : 'TV Show'}
+                                      {suggestion.media_type === 'movie' ? 'Movie' : 'TV Show'}
                                     </span>
                                   </div>
                                 </div>

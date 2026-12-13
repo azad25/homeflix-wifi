@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Play, Plus, Tv } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import VideoPlayer from "@/components/VideoPlayer";
@@ -144,16 +144,22 @@ export default function ISPTitlePage() {
   const source = params?.source;
   const item = params?.item;
   const [result,setResult] = useState<ISPDetails|null>();
+  const router = useRouter();
   useEffect(()=>{
     setResult(undefined);
     if (source == null || item == null) return;
     const controller=new AbortController();
     if (!/^\d+$/.test(source)||!/^\d+$/.test(item)) {setResult(null);return;}
     ispData<ISPDetails>(source+"/items/"+item,controller.signal)
-      .then(data=>{if(!controller.signal.aborted)setResult(data.versions.length ? data : null);})
+      .then(data=>{
+        if(controller.signal.aborted) return;
+        // Old links and bookmarks open the regular HomeFlix page when the title is bridged.
+        if(data.href && /^\/(movie|tv-series)\/\d+$/.test(data.href)) {router.replace(data.href); return;}
+        setResult(data.versions.length ? data : null);
+      })
       .catch(()=>{if(!controller.signal.aborted)setResult(null);});
     return ()=>controller.abort();
-  },[source,item]);
+  },[source,item,router]);
   return <><Navbar/>{result ? <Details key={source+"-"+item} data={result} requested={Number(item)} /> :
     <p className="tv-gutter pt-32 text-white">{result===undefined?"Loading title…":"This ISP title is unavailable."} <a href="/browse" className="underline">Library</a></p>}</>;
 }
