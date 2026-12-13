@@ -47,6 +47,7 @@ func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enr
 		}
 		_, key, _ := settingsConfig()
 		api.GET("/admin/external/:id/discovery", guard(key), func(c *gin.Context) { s.discoveryStatus(c, auto != nil) })
+		api.GET("/admin/external-overview", guard(key), func(c *gin.Context) { s.overview(c, auto != nil) })
 		go s.runEnrichment(auto)
 		go s.monitor()
 	}

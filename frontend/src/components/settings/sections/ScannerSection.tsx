@@ -5,6 +5,7 @@ import { Activity, ChevronDown, Eye, EyeOff, FolderOpen, Pause, Play, RefreshCw,
 import { getApiUrl } from "@/lib/api";
 import { useLog } from "../activity";
 import { Badge, Button, EmptyState, Group, Row, SectionHeader } from "../ui";
+import ISPOverview from "./ISPOverview";
 
 interface Run {
   id: number;
@@ -355,6 +356,8 @@ export default function ScannerSection() {
           </div>
         )}
       </Group>
+
+      <ISPOverview />
 
       {/* Activity terminal */}
       <Group
