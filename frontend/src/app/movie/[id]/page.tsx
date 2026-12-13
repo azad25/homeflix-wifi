@@ -1,6 +1,6 @@
 "use client";
 import { RelatedStreams } from "@/components/isp/ISPShelf";
-import ISPTrailer, { useTrailer } from "@/components/isp/ISPTrailer";
+import StreamPreview, { streamSample, usePreviewSound, TrailerLink, useTrailer } from "@/components/isp/ISPTrailer";
 
 
 import { logoSrc } from "@/lib/mediaArt";
@@ -682,6 +682,7 @@ export default function MoviePage() {
     return null;
   }, []);
   const ispTitle = Number(media?.id) >= 1600000000;
+  const previewSound = usePreviewSound();
   const ispTrailer = useTrailer(ispTitle ? extractYouTubeKey(media?.tmdb_trailer_url || '') : null, ispTitle ? media?.trailer_match : undefined, false);
 
 
@@ -2240,10 +2241,7 @@ export default function MoviePage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className={ispTrailer ? "relative min-h-screen pt-20 xl:grid xl:grid-cols-[40%_60%] xl:items-center xl:pr-8" : "relative h-screen overflow-hidden"}>
-        {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
-          <div className="relative z-[21] xl:col-start-2 xl:row-start-1"><ISPTrailer key={ispTrailer} videoId={ispTrailer} title={media.title} /></div>
-        )}
+      <div className="relative h-screen overflow-hidden">
         {/* Backdrop Background Image - Shows when video not playing, not loaded, player is open, or forcing backdrop (but NOT when using YouTube fallback and it's playing) */}
         <div
           className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${ispTitle || isPlayerOpen || (forceShowBackdrop && !useYouTubeFallback) || (!useYouTubeFallback && (!isVideoLoaded || !isVideoPlaying)) || (useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
@@ -2278,6 +2276,11 @@ export default function MoviePage() {
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-black/20" />
         </div>
 
+        {ispTitle && !isPlayerOpen && !isShowingTrailer && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-[5]">
+            <StreamPreview src={streamSample(media.id)} {...previewSound.props}/>
+          </div>
+        )}
         {!ispTitle && <>
         {/* Background Video - Load preview/trailer, not full media file */}
         <video
@@ -2726,7 +2729,7 @@ export default function MoviePage() {
         <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
         {/* Hero Content - Full Width */}
-        <div className={`${ispTrailer ? "relative xl:col-start-1 xl:row-start-1 xl:!pr-6 [&>div>div:first-child]:!hidden [&>div>div:nth-child(2)]:!max-w-full" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
+        <div className="absolute inset-0 z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full">
           <motion.div
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
@@ -2883,6 +2886,7 @@ export default function MoviePage() {
                   </button>
                 )}
 
+                {ispTitle && <><TrailerLink id={ispTrailer}/>{previewSound.button}</>}
                 {!ispTitle && media.tmdb_trailer_url && (
                   <button
                     onClick={handleWatchTrailer}

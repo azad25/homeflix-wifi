@@ -1,22 +1,23 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Play } from "lucide-react";
-import ISPTrailer, { useTrailer } from "./ISPTrailer";
+import StreamPreview, { streamSample } from "./ISPTrailer";
+import { getApiUrl } from "@/lib/api";
 
 type Info = {
-  title: string; href: string; image?: string | null; trailer?: string; match?: number; tv: boolean;
+  title: string; href: string; image?: string | null;
+  stream?: string; mediaId?: number; series?: boolean;
 };
 function Preview({ info }: { info: Info }) {
-  const id = useTrailer(info.trailer, info.match, info.tv);
-  return <>
-    <div className="aspect-video min-h-[200px] bg-cover bg-center" style={info.image ? {backgroundImage: 'url("' + info.image + '")'} : undefined}>
-      {id && <ISPTrailer key={id} title={info.title} videoId={id} preview />}
+  const sample = info.stream || streamSample(info.mediaId);
+  const local = !info.series && info.mediaId && info.mediaId < 1600000000
+    ? getApiUrl() + "/api/preview-clips/" + info.mediaId : undefined;
+  return <a href={info.href} className="block">
+    <div className="relative aspect-video overflow-hidden bg-cover bg-center" style={info.image ? {backgroundImage: 'url("' + info.image + '")'} : undefined}>
+      <StreamPreview src={sample || local} clip={!sample}/>
     </div>
-    <a href={info.href} className="flex items-center gap-3 px-5 py-4 font-semibold hover:underline">
-      <Play size={18} fill="currentColor"/><span className="truncate">{info.title}</span>
-    </a>
-  </>;
+    <span className="block truncate px-5 py-4 font-semibold">{info.title}</span>
+  </a>;
 }
 
 // Render outside the horizontal scroller so a magnified card isn't clipped.
@@ -61,7 +62,7 @@ export default function StreamHover({children, ...info}: Info & {children: React
   return <div ref={anchor} onMouseEnter={enter} onMouseLeave={leave} className="min-w-0 shrink-0">
     {children}
     {box && createPortal(<div style={box} data-hfx-trailer onMouseEnter={cancel} onMouseLeave={leave}
-      className="fixed z-[100] overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-2xl ring-1 ring-white/15">
+      className="fixed z-[100] transition-[opacity,transform] duration-300 starting:scale-90 starting:opacity-0 overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-2xl ring-1 ring-white/15">
       <Preview info={info}/>
     </div>,document.body)}
   </div>;

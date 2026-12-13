@@ -3,7 +3,6 @@
 import React, { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import StreamHover from "@/components/isp/StreamHover";
-import { extractYouTubeKey } from "@/lib/youtube";
 import TVShelf from "./TVShelf";
 import TVArtworkCard from "./TVArtworkCard";
 import { resolveMediaRoute } from "@/lib/mediaNavigation";
@@ -67,8 +66,7 @@ export default function TVMediaShelf({
         const href = resolveMediaRoute(m);
         return (
           <StreamHover key={`${m.type}-${m.id}`} href={href} title={m.title} image={mediaBackdropUrl(m) || mediaPosterUrl(m)}
-            tv={m.type !== "movie"} trailer={extractYouTubeKey(m.tmdb_trailer_url) || undefined}
-            match={m.id >= 1600000000 ? m.trailer_match : m.type === "episode" ? undefined : m.tmdb_id}>
+            series={m.type === "series" || m.type === "tv"} mediaId={m.id}>
           <TVArtworkCard
             title={m.title}
             variant={variant}

@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Volume2, VolumeX } from "lucide-react";
+
 import { getApiUrl } from "@/lib/api";
-import { loadYouTubeAPI } from "@/lib/youtube";
+
 
 export function trailerID(key?: string | null) {
   return key && /^[\w-]{11}$/.test(key) ? key : null;
 }
 
-// Only resolve verified matches, after a detail visit or an intentional hover.
+// Only resolve verified matches, on the detail page.
 const lookups = new Map<string, { until: number; value: Promise<string | null> }>();
 export function useTrailer(key: string | null | undefined, match: number | undefined, tv: boolean) {
   const direct = trailerID(key);
@@ -35,128 +35,132 @@ export function useTrailer(key: string | null | undefined, match: number | undef
   return direct || (path && fallback?.path === path ? fallback.id : null);
 }
 
-type Player = {
-  playVideo(): void;
-  pauseVideo(): void;
-  mute(): void;
-  unMute(): void;
-  isMuted(): boolean;
-  getVolume(): number;
-  setVolume(level: number): void;
-  getIframe(): HTMLIFrameElement;
-  destroy(): void;
+export function TrailerLink({id}: {id: string | null}) {
+  return id ? <a target="_blank" rel="noopener noreferrer" href={"https://www.youtube.com/watch?v=" + id}
+    className="rounded bg-gray-500/40 px-3 py-2 text-xs font-bold text-white backdrop-blur-md hover:bg-gray-500/60 md:px-4 md:text-sm">Trailer</a> : null;
+}
+
+// Virtual series IDs are the anchor episode's stream ID plus one.
+// Never request a local preview for a virtual item or a series ID as a movie.
+export function streamSample(id?: number) {
+  if (!id || !Number.isSafeInteger(id) || id < 1600000002 || id > 2147483647) return;
+  return getApiUrl() + "/api/stream/" + (id - id % 2);
+}
+
+export function usePreviewSound() {
+  const video = useRef<HTMLVideoElement>(null);
+  const [active, setActive] = useState(false);
+  const [muted, setMuted] = useState(true);
+  return {
+    props: { videoRef: video, onActive: setActive, onMute: setMuted },
+    button: active && <button type="button" onClick={() => {
+      const el = video.current;
+      if (el) el.muted = !el.muted;
+    }} className="rounded bg-gray-500/40 px-3 py-2 text-xs font-bold text-white hover:bg-gray-500/60 md:text-sm">
+      {muted ? "Sound on" : "Mute"}
+    </button>
+  };
+}
+
+type PreviewProps = {
+  src?: string;
+  clip?: boolean;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  onActive?: (active: boolean) => void;
+  onMute?: (muted: boolean) => void;
 };
 
-// Keep native YouTube controls available even when scripted playback is denied.
-export default function ISPTrailer({ videoId, title, preview = false }: { videoId: string; title: string; preview?: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const player = useRef<Player | null>(null);
-  const [ready, setReady] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [audible, setAudible] = useState(false);
-  const [blocked, setBlocked] = useState(false);
-
+// The banner stays mounted underneath. No player chrome or watch-history events.
+export default function StreamPreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
+  const own = useRef<HTMLVideoElement>(null);
+  const ref = videoRef || own;
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const node = host.current;
-    if (!node || failed) return;
-    let disposed = false, visible = false, started = false, playing = false;
-    let instance: Player | undefined;
-    let resume = false;
-    let sync: number | undefined;
-    const fail = () => { if (!disposed) setFailed(true); };
-    const timeout = window.setTimeout(fail, 18000);
+    const video = ref.current;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    if (!video || !src || motion.matches || (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData) return;
+    let inView = false, stopped = false, started = false, seeking = false;
+    let start = 0, end = 0;
+    let timeout = 0, frame = 0, release = 0;
+    const clear = () => {
+      window.clearTimeout(timeout);
+      window.clearTimeout(release);
+      if (frame) video.cancelVideoFrameCallback?.(frame);
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      video.muted = true;
+      video.pause();
+      setVisible(false);
+      onActive?.(false);
+      release = window.setTimeout(clear, 1000);
+    };
     const update = () => {
-      const p = player.current;
-      if (!p || disposed) return;
-      if (document.hidden || !visible) {
-        if (playing) { resume = true; p.pauseVideo(); }
+      if (stopped) return;
+      if (!inView || document.hidden || motion.matches) {
+        if (started) finish();
         return;
       }
-      if (resume) { resume = false; p.mute(); p.playVideo(); return; }
-      if (!started) {
-        started = true;
-        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          p.mute();
-          p.playVideo();
-        }
-      }
+      if (started || document.querySelector("video[data-hfx-main]")) return;
+      started = true;
+      video.muted = true;
+      onMute?.(true);
+      timeout = window.setTimeout(finish, 12000);
+      video.src = src;
+      video.load();
     };
+    video.onloadedmetadata = () => {
+      if (stopped) return;
+      const duration = video.duration;
+      if (!Number.isFinite(duration) || duration < 1) return finish();
+      start = clip ? 0 : Math.min(duration * 0.12, Math.max(0, duration - 13));
+      end = Math.min(start + 12, duration);
+      if (start > 0) {
+        seeking = true;
+        video.currentTime = start;
+      }
+      video.play().catch(finish);
+    };
+    const reveal = () => {
+      if (stopped || seeking || video.paused || video.currentTime < start - 0.1) return;
+      window.clearTimeout(timeout);
+      setVisible(true);
+      onActive?.(true);
+      timeout = window.setTimeout(finish, 16000);
+    };
+    const decoded = () => {
+      if (stopped || seeking || video.paused) return;
+      if (video.requestVideoFrameCallback) frame = video.requestVideoFrameCallback(reveal);
+      else reveal();
+    };
+    video.onseeked = () => { seeking = false; decoded(); };
+    video.onplaying = decoded;
+    video.ontimeupdate = () => { if (end && video.currentTime >= end) finish(); };
+    video.onvolumechange = () => onMute?.(video.muted);
+    video.onerror = video.onended = finish;
     const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.intersectionRatio >= 0.5;
+      inView = entry.intersectionRatio >= 0.35;
       update();
-    }, { threshold: [0, 0.5] });
-    observer.observe(node);
+    }, {threshold: [0, 0.35]});
+    observer.observe(video);
     document.addEventListener("visibilitychange", update);
-    loadYouTubeAPI().then(YT => {
-      if (disposed) return;
-      const target = document.createElement("div");
-      node.replaceChildren(target);
-      instance = new YT.Player(target, {
-        videoId, width: "100%", height: "100%",
-        playerVars: { controls: 1, playsinline: 1, start: preview ? 12 : 0, mute: 1, autoplay: 0, rel: 0, origin: window.location.origin },
-        events: {
-          onReady: ({ target: p }: {target: Player}) => {
-            if (disposed) return;
-            window.clearTimeout(timeout);
-            player.current = p;
-            p.getIframe().allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
-            p.getIframe().title = title + " trailer";
-            setReady(true);
-            update();
-            // The iframe also has its own volume control.
-            sync = window.setInterval(() => {
-              if (!document.hidden && visible) setAudible(playing && !p.isMuted() && p.getVolume() > 0);
-            }, 500);
-          },
-          onStateChange: ({data}: {data: number}) => {
-            if (disposed) return;
-            playing = data === 1;
-            if (playing) {
-              started = true;
-              setBlocked(false);
-              update();
-            } else setAudible(false);
-          },
-          onAutoplayBlocked: () => { if (!disposed) setBlocked(true); },
-          onError: fail,
-        }
-      });
-    }).catch(fail);
+    motion.addEventListener("change", update);
     return () => {
-      disposed = true;
+      stopped = true;
       observer.disconnect();
       document.removeEventListener("visibilitychange", update);
-      window.clearInterval(sync);
-      window.clearTimeout(timeout);
-      player.current = null;
-      instance?.destroy();
-      node.replaceChildren();
+      motion.removeEventListener("change", update);
+      video.onvolumechange = video.onloadedmetadata = video.onseeked = video.onplaying = video.ontimeupdate = video.onerror = video.onended = null;
+      clear();
+      setVisible(false);
+      onActive?.(false);
     };
-  }, [videoId, title, failed, preview]);
-
-  function sound() {
-    const p = player.current;
-    if (!p) return;
-    if (audible) {
-      p.mute();
-      setAudible(false);
-      return;
-    }
-    // Keep both calls synchronous with the tap for mobile Safari and Chrome.
-    if (p.getVolume() === 0) p.setVolume(65);
-    p.unMute();
-    p.playVideo();
-  }
-
-  return <div data-hfx-hero={preview ? undefined : true} className="relative z-[21] mx-auto w-full max-w-[min(100%,134svh)] text-white">
-    {!failed && <div ref={host} className={`aspect-video min-h-[200px] w-full transition-opacity duration-500 motion-reduce:transition-none ${ready ? "opacity-100" : "opacity-0"}`} />}
-    {!preview && <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 px-4 py-1">
-      <span role="status" className="text-sm">{failed ? "Trailer unavailable here" : blocked ? "Tap play inside the video if needed" : "Trailer"}</span>
-      {failed ? <a href={"https://www.youtube.com/watch?v=" + videoId} target="_blank" rel="noopener noreferrer" className="underline">Watch on YouTube</a> :
-        <button type="button" disabled={!ready} onClick={sound} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black disabled:opacity-50">
-          {audible ? <VolumeX size={18}/> : <Volume2 size={18}/>}
-          {audible ? "Mute" : "Play with sound"}
-        </button>}
-    </div>}
-  </div>;
+  }, [src, clip, ref, onActive, onMute]);
+  return src ? <video ref={ref} aria-hidden="true" muted playsInline preload="metadata"
+    disablePictureInPicture disableRemotePlayback
+    className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ease-in-out ${visible ? "opacity-100" : "opacity-0"}`} /> : null;
 }

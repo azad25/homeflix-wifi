@@ -1,7 +1,7 @@
 "use client";
 
 import { RelatedStreams } from "@/components/isp/ISPShelf";
-import ISPTrailer, { useTrailer } from "@/components/isp/ISPTrailer";
+import StreamPreview, { usePreviewSound, TrailerLink, useTrailer } from "@/components/isp/ISPTrailer";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Play, Plus, Tv } from "lucide-react";
@@ -56,6 +56,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   const item = group.find(v=>String(v.id)===selected) || group[0];
   const logo = item.logo || versions.find(v => v.logo)?.logo;
   const [loadedLogo, setLoadedLogo] = useState<string>();
+  const previewSound = usePreviewSound();
   const trailer = useTrailer(item.trailer || versions.find(v => v.trailer)?.trailer, item.trailer_match, tv);
   const position = progress[item.id] ?? item.position;
   const isLocal = selected.startsWith("local-");
@@ -85,10 +86,12 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   }
   return <main className="relative min-h-screen overflow-hidden bg-black pb-20 text-white">
     {(item.banner||item.poster) && <div aria-hidden className="absolute inset-x-0 top-0 h-[80vh] bg-cover bg-center opacity-40" style={{backgroundImage:'url("'+(item.banner||item.poster)+'")'}} />}
+    {!playing && !localMedia && <div className="pointer-events-none absolute inset-x-0 top-0 h-[80vh]">
+      <StreamPreview src={ispItem(item) + "/stream"} {...previewSound.props} />
+    </div>}
     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/85 to-black/25" />
     <section className="tv-gutter relative mx-auto max-w-7xl pt-28">
       <a href="/isp" className="inline-flex items-center gap-2 text-sm font-medium text-white/80"><ArrowLeft size={16}/> Streaming Library</a>
-      {trailer && !playing && !localMedia && <ISPTrailer key={trailer} videoId={trailer} title={item.title} />}
       <div className="mt-10 flex flex-col gap-7 sm:flex-row sm:items-end">
         {item.poster && <img alt="" src={item.poster} className="w-36 rounded-2xl shadow-2xl sm:w-52" />}
         <div className="min-w-0 flex-1 space-y-4">
@@ -125,6 +128,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
           <div className="flex flex-wrap gap-3">
             <button className="tv-btn tv-btn-primary" onClick={()=>play(false)}><Play size={17} fill="currentColor"/>{!isLocal && position>0?"Resume":"Play"}</button>
             <button className="tv-btn tv-btn-secondary" onClick={()=>play(true)}>Preview</button>
+            <TrailerLink id={trailer}/>{previewSound.button}
             <button disabled={saving} className="tv-btn tv-btn-secondary" onClick={toggle}>{saved?<Check size={17}/>:<Plus size={17}/>} {saved?"In My List":"My List"}</button>
           </div>
           {notice && <p role="alert" className="text-amber-200">{notice}</p>}

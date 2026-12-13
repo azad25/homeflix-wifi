@@ -1,6 +1,6 @@
 "use client";
 import { RelatedStreams } from "@/components/isp/ISPShelf";
-import ISPTrailer, { useTrailer } from "@/components/isp/ISPTrailer";
+import StreamPreview, { streamSample, usePreviewSound, TrailerLink, useTrailer } from "@/components/isp/ISPTrailer";
 
 
 import { logoSrc } from "@/lib/mediaArt";
@@ -362,6 +362,7 @@ export default function TVSeriesPage() {
     return null;
   }, []);
   const ispTitle = Number(series?.id) >= 1600000000;
+  const previewSound = usePreviewSound();
   const ispTrailer = useTrailer(ispTitle ? extractYouTubeKey(series?.tmdb_trailer_url || '') : null, ispTitle ? series?.trailer_match : undefined, true);
 
 
@@ -1872,10 +1873,7 @@ export default function TVSeriesPage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className={ispTrailer ? "relative min-h-screen pt-20 xl:grid xl:grid-cols-[40%_60%] xl:items-center xl:pr-8" : "relative h-screen overflow-hidden"}>
-        {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
-          <div className="relative z-[21] xl:col-start-2 xl:row-start-1"><ISPTrailer key={ispTrailer} videoId={ispTrailer} title={series.title} /></div>
-        )}
+      <div className="relative h-screen overflow-hidden">
         {/* Backdrop Background Image - Shows when video not playing, not loaded, or player is open */}
         <div
           className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${ispTitle || !isVideoLoaded || !isVideoPlaying || isPlayerOpen || forceShowBackdrop || (!useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
@@ -1913,6 +1911,11 @@ export default function TVSeriesPage() {
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-black/20" />
         </div>
 
+        {ispTitle && !isPlayerOpen && !isShowingTrailer && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-[5]">
+            <StreamPreview src={streamSample(latestEpisode?.id && latestEpisode.id >= 1600000000 ? latestEpisode.id : series.id)} {...previewSound.props}/>
+          </div>
+        )}
         {!ispTitle && <>
         {/* Background Video - Load latest episode preview with improved loading logic */}
         <video
@@ -2390,7 +2393,7 @@ export default function TVSeriesPage() {
                   <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
                   {/* Hero Content */}
-                  <div className={`${ispTrailer ? "relative xl:col-start-1 xl:row-start-1 xl:!pr-6 [&>div>div:first-child]:!hidden [&>div>div:nth-child(2)]:!max-w-full" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
+                  <div className="absolute inset-0 z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full">
                     <motion.div
                       initial={{ opacity: 0, y: 50 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -2558,6 +2561,7 @@ export default function TVSeriesPage() {
                             <span>{continueWatchingBySeason.size > 0 ? 'Continue' : 'Play'}</span>
                           </button>
 
+                          {ispTitle && <><TrailerLink id={ispTrailer}/>{previewSound.button}</>}
                           {!ispTitle && series.tmdb_trailer_url && (
                             <button
                               onClick={handleWatchTrailer}

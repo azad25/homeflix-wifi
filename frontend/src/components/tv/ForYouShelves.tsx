@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
-import { extractYouTubeKey } from "@/lib/youtube";
 import StreamHover from "@/components/isp/StreamHover";
 import TVShelf from "./TVShelf";
 import TVArtworkCard from "./TVArtworkCard";
@@ -23,8 +22,6 @@ interface TasteItem {
   tmdb_id?: number;
   reason?: string;
   external_href?: string;
-  tmdb_trailer_url?: string;
-  trailer_match?: number;
   poster_path?: string;
 }
 
@@ -104,7 +101,7 @@ export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
               onSelect={() => router.push(hrefFor(it))}
             />
             );
-            return <StreamHover key={it.external_href || it.type+"-"+it.id} href={hrefFor(it)} title={it.title} tv={it.type==="series"} image={artFor(it)} trailer={extractYouTubeKey(it.tmdb_trailer_url) || undefined} match={it.external_href ? it.trailer_match : it.tmdb_id}>{card}</StreamHover>;
+            return <StreamHover key={it.external_href || it.type+"-"+it.id} href={hrefFor(it)} title={it.title} series={it.type==="series"} image={artFor(it)} mediaId={it.id}>{card}</StreamHover>;
           })}
         </TVShelf>
       ))}

@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import StreamHover from "./StreamHover";
 import TVShelf from "@/components/tv/TVShelf";
 import TVArtworkCard from "@/components/tv/TVArtworkCard";
-import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
+import { ispData, ispHref, ispKey, ispItem, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
 
 export function useISP(query: ISPQuery) {
   const params = queryString(query);
@@ -28,7 +28,7 @@ export function ISPTile({ item, resume = false, grid = false }: { item: ISPTitle
     resume && tv ? "S" + item.season + " E" + item.episode : tv ? "TV Series" : "Movie",
     item.year || "", !tv && item.quality, item.rating ? "★ " + item.rating.toFixed(1) : "",
   ].filter(Boolean).join(" · ");
-  return <StreamHover title={item.title} href={ispHref(item)} tv={tv} image={item.banner || item.poster} trailer={item.trailer} match={item.trailer_match}>
+  return <StreamHover title={item.title} href={ispHref(item)} image={item.banner || item.poster} stream={ispItem(item) + "/stream"}>
     <TVArtworkCard
     title={item.title}
     href={ispHref(item)}
