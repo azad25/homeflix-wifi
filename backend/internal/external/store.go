@@ -1,7 +1,9 @@
 package external
 
 import (
+	"encoding/binary"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,21 +39,18 @@ func openCatalog(dir string) (*gorm.DB, error) {
 		return nil, errors.New("expected a regular catalog file")
 	}
 	uri := url.URL{Scheme: "file", Path: path}
-	config := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
 	if !fresh {
-		// Inspect unknown files strictly read-only before allowing a writable connection.
-		check, err := gorm.Open(sqlite.Open(uri.String()+"?mode=ro"), config)
+		// Opening in SQLite mode=ro prevents recovery of a hot rollback journal.
+		// Inspect the file header without invoking SQLite first. The application ID
+		// is a big-endian 32-bit integer at offset 68.
+		file, err := os.Open(path)
 		if err != nil {
 			return nil, err
 		}
-		conn, err := check.DB()
-		if err != nil {
-			return nil, err
-		}
-		var marker int
-		err = check.Raw("PRAGMA application_id").Scan(&marker).Error
-		conn.Close()
-		if err != nil || marker != catalogID {
+		var header [72]byte
+		_, err = io.ReadFull(file, header[:])
+		file.Close()
+		if err != nil || string(header[:16]) != "SQLite format 3\x00" || binary.BigEndian.Uint32(header[68:]) != catalogID {
 			return nil, errors.New("refusing to modify an unrecognized SQLite file")
 		}
 	}
@@ -69,6 +68,17 @@ func openCatalog(dir string) (*gorm.DB, error) {
 			conn.Close()
 			return nil, err
 		}
+	}
+	// Reading through the writable handle allows SQLite to roll back an
+	// interrupted transaction. Check the recovered ID before any migrations.
+	var marker int
+	if err := conn.QueryRow("PRAGMA application_id").Scan(&marker); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if marker != catalogID {
+		conn.Close()
+		return nil, errors.New("refusing to modify an unrecognized SQLite file")
 	}
 	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}, &providerIndex{}); err != nil {
 		conn.Close()
