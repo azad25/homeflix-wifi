@@ -7,6 +7,8 @@ import "@splidejs/react-splide/css";
 import { motion, AnimatePresence } from "framer-motion";
 import { Play, Volume2, VolumeX, Info, Plus, Check } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
+import { heroMovies } from "@/lib/ispHero";
+import { activity, type ISPTitle } from "@/lib/ispLibrary";
 import { Media } from "@/types/media";
 import { addToWishlist, removeFromWishlist, isInWishlist, getWishlist } from '@/lib/wishlist';
 import QualityTags from '@/components/QualityTags';
@@ -53,6 +55,7 @@ declare global {
 }
 
 interface LocalMoviesHeroSliderProps {
+    latest: ISPTitle[];
     onPlay: (media: Media) => void;
     onInfo: (media: Media) => void;
     maxMovies?: number;
@@ -61,12 +64,14 @@ interface LocalMoviesHeroSliderProps {
 }
 
 const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
+    latest,
     onPlay,
     onInfo,
     maxMovies = 10,
     paused = false,
 }) => {
-    const [movies, setMovies] = useState<Media[]>([]);
+    const [local, setMovies] = useState<Media[]>([]);
+    const movies = React.useMemo(() => heroMovies(local, latest, maxMovies), [local, latest, maxMovies]);
     const [loading, setLoading] = useState(true);
     const [activeSlideIndex, setActiveSlideIndex] = useState(0);
     const [isMuted, setIsMuted] = useState(false);
@@ -199,7 +204,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         if (mainSliderRef.current?.splide) {
             const splide = mainSliderRef.current.splide;
             const currentIndex = splide.index;
-            const lastIndex = movies.length - 1;
+            const lastIndex = splide.length - 1;
 
             if (currentIndex >= lastIndex) {
                 splide.go(0);
@@ -207,13 +212,12 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                 splide.go('>');
             }
         }
-    }, [movies.length]);
+    }, []);
 
+    const currentMovie = movies[activeSlideIndex];
     // Initialize YouTube player when slide changes
     useEffect(() => {
-        if (!ytReady || movies.length === 0) return;
-
-        const currentMovie = movies[activeSlideIndex];
+        if (!ytReady || !currentMovie || loading) return;
         const videoKey = currentMovie?.tmdb_trailer_url
             ? extractYouTubeKey(currentMovie.tmdb_trailer_url)
             : null;
@@ -259,6 +263,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                             setVideoReady(false);
                         }
                     },
+                    onError: () => { if (!pausedRef.current) goToNextSlide(); },
                     onReady: (event: any) => {
                         const iframe = event.target.getIframe();
                         if (iframe) {
@@ -300,7 +305,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         return () => {
             clearTimeout(timer);
         };
-    }, [ytReady, activeSlideIndex, movies, goToNextSlide, destroyPlayer]);
+    }, [ytReady, loading, currentMovie, goToNextSlide, destroyPlayer]);
 
     // The hero sits under the full-screen player: pause its trailer while a
     // title plays, otherwise both soundtracks run at once (one hidden).
@@ -472,7 +477,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                     {/* Movie Title - Logo or Text */}
                                     {movie.logo_path ? (
                                         <img
-                                            src={`${apiUrl}/api/${movie.logo_path}`}
+                                            src={movie.isp ? movie.logo_path : `${apiUrl}/api/${movie.logo_path}`}
                                             alt={movie.title}
                                             className="max-h-24 md:max-h-32 w-auto mb-2 drop-shadow-2xl"
                                             onError={(e) => {
@@ -547,7 +552,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                             <Info className="w-5 h-5" />
                                             More Info
                                         </button> */}
-                                        <MyListTooltip
+                                        {movie.isp ? <ISPListButton item={movie.isp}/> : <MyListTooltip
                                             media={{
                                                 ...movie,
                                                 id: movie.tmdb_id ? parseInt(`9${movie.tmdb_id}`) : movie.id
@@ -566,7 +571,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                                     <Plus className="w-5 h-5" />
                                                 )}
                                             </button>
-                                        </MyListTooltip>
+                                        </MyListTooltip>}
                                         <button
                                             onClick={toggleMute}
                                             aria-label={isMuted ? 'Unmute' : 'Mute'}
@@ -594,3 +599,28 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
 };
 
 export default LocalMoviesHeroSlider;
+
+// Keep external saves in the isolated ISP catalog.
+function ISPListButton({item}: {item: ISPTitle}) {
+    const [saved, setSaved] = useState(item.saved);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState(false);
+    async function toggle() {
+        setBusy(true);
+        setError(false);
+        try {
+            await activity(item, {saved: !saved});
+            setSaved(!saved);
+        } catch {
+            setError(true);
+        } finally {
+            setBusy(false);
+        }
+    }
+    return <>
+        <button className="tv-btn tv-btn-secondary tv-btn-icon" aria-label="My List" aria-pressed={saved} disabled={busy} onClick={toggle}>
+            {saved ? <Check className="w-5 h-5"/> : <Plus className="w-5 h-5"/>}
+        </button>
+        {error && <span role="alert">Could not update My List.</span>}
+    </>;
+}

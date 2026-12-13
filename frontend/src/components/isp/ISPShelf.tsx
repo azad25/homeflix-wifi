@@ -51,9 +51,12 @@ export function RelatedStreams({title,genre,kind}:{title:string;genre?:string;ki
   </TVShelf>;
 }
 
-export default function ISPShelf({ title, ...query }: ISPQuery & { title: string }) {
+type LatestHandler = (items: ISPTitle[]) => void;
+
+export default function ISPShelf({ title, onItems, ...query }: ISPQuery & { title: string; onItems?: LatestHandler }) {
   const result = useISP(query);
   const items = result?.data?.items;
+  useEffect(() => { if (items) onItems?.(items); }, [items, onItems]);
   if (!items?.length) return null;
   const params = queryString(query);
   return <TVShelf title={title} className="relative z-10 my-8"
@@ -64,10 +67,10 @@ export default function ISPShelf({ title, ...query }: ISPQuery & { title: string
   </TVShelf>;
 }
 
-export function ISPHome() {
+export function ISPHome({onLatest}: {onLatest?: LatestHandler}) {
   // Continue Watching and My List already include these titles.
   return <>
-    <ISPShelf title="New Releases to Stream" surface="latest" kind="movie" />
+    <ISPShelf onItems={onLatest} title="New Releases to Stream" surface="latest" kind="movie" />
     <ISPShelf title="English-Language Movies" surface="latest" language="en" kind="movie" />
     <ISPShelf title="Recently Added Movies to Stream" surface="home" kind="movie" />
     <ISPShelf title="New Episodes to Stream" surface="episodes" kind="tv" />

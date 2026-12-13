@@ -1,5 +1,6 @@
 "use client";
 
+import type { ISPTitle } from "@/lib/ispLibrary";
 import { ISPHome } from "@/components/isp/ISPShelf";
 import React, { useState, useCallback, useEffect } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -20,6 +21,7 @@ import { getApiUrl } from "@/lib/api";
 
 export default function Home() {
   usePageTitle('Home');
+  const [latest, setLatest] = useState<ISPTitle[]>([]);
   const navigate = useNavigate();
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
@@ -110,7 +112,7 @@ export default function Home() {
       {/* HomeflixHero Section - Enhanced hero with preview clips and YouTube trailers.
           The hero is the only trailer on Home that plays with sound. */}
       <div data-hfx-hero="">
-        <MemoizedHomeflixHero onPlay={handlePlay} onInfo={handleInfo} maxMovies={10} paused={isPlayerOpen} />
+        <MemoizedHomeflixHero latest={latest} onPlay={handlePlay} onInfo={handleInfo} maxMovies={10} paused={isPlayerOpen} />
       </div>
 
       {/* Everything below the hero is a trailer zone (see lib/youtube.ts):
@@ -124,7 +126,7 @@ export default function Home() {
           </div>
         </ErrorBoundary>
 
-        <ISPHome />
+        <ISPHome onLatest={setLatest} />
         {/* What everyone's watching (TMDB); hover plays the trailer */}
         <div className="relative z-10 space-y-10 pt-10 md:space-y-12">
           <ErrorBoundary>

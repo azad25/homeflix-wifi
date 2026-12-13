@@ -1,5 +1,6 @@
 "use client";
 
+import { Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { loadYouTubeAPI, YT_STATE } from "@/lib/youtube";
@@ -50,17 +51,35 @@ export function streamSample(id?: number) {
 
 export function usePreviewSound() {
   const video = useRef<HTMLVideoElement>(null);
-  const soundRef = useRef<(() => void) | null>(null);
+  const soundRef = useRef<((mute: boolean) => void) | null>(null);
   const [active, setActive] = useState(false);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const userMuted = useRef(false);
+  useEffect(() => {
+    if (!active || !muted || userMuted.current) return;
+    const unlock = (event: Event) => {
+      if (document.hidden || document.querySelector("[data-hfx-main]") || userMuted.current) return;
+      if (event.target instanceof Element && event.target.closest("[data-preview-sound]")) return;
+      if (soundRef.current) soundRef.current(false);
+      else if (video.current && !video.current.paused) video.current.muted = false;
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+  }, [active, muted]);
+  const label = muted ? "Unmute" : "Mute";
   return {
-    props: { soundRef, videoRef: video, onActive: setActive, onMute: setMuted },
-    button: active && <button type="button" onClick={() => {
-      if (soundRef.current) return soundRef.current();
+    props: { userMuted, soundRef, videoRef: video, onActive: setActive, onMute: setMuted },
+    button: active && <button data-preview-sound type="button" title={label} aria-label={label} onClick={() => {
+      userMuted.current = !muted;
+      if (soundRef.current) return soundRef.current(!muted);
       const el = video.current;
       if (el) el.muted = !el.muted;
-    }} className="rounded bg-gray-500/40 px-3 py-2 text-xs font-bold text-white hover:bg-gray-500/60 md:text-sm">
-      {muted ? "Sound on" : "Mute"}
+    }} className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white shadow-lg backdrop-blur-md transition-all duration-200 hover:scale-110 hover:bg-black/60">
+      {muted ? <VolumeX className="h-4 w-4"/> : <Volume2 className="h-4 w-4"/>}
     </button>
   };
 }
@@ -68,14 +87,15 @@ export function usePreviewSound() {
 type PreviewProps = {
   src?: string;
   clip?: boolean;
-  soundRef?: React.RefObject<(() => void) | null>;
+  userMuted?: React.RefObject<boolean>;
+  soundRef?: React.RefObject<((mute: boolean) => void) | null>;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onActive?: (active: boolean) => void;
   onMute?: (muted: boolean) => void;
 };
 
 // The banner stays mounted underneath. No player chrome or watch-history events.
-function NativePreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
+function NativePreview({src, clip, userMuted, videoRef, onActive, onMute}: PreviewProps) {
   const own = useRef<HTMLVideoElement>(null);
   const ref = videoRef || own;
   const [visible, setVisible] = useState(false);
@@ -111,8 +131,8 @@ function NativePreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
       }
       if (started || document.querySelector("video[data-hfx-main]")) return;
       started = true;
-      video.muted = true;
-      onMute?.(true);
+      video.muted = userMuted?.current ?? true;
+      onMute?.(video.muted);
       timeout = window.setTimeout(finish, 12000);
       video.src = src;
       video.load();
@@ -127,7 +147,13 @@ function NativePreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
         seeking = true;
         video.currentTime = start;
       }
-      video.play().catch(finish);
+      video.play().catch(error => {
+        if (stopped) return;
+        if (error?.name !== "NotAllowedError" || video.muted) return finish();
+        video.muted = true;
+        onMute?.(true);
+        video.play().catch(finish);
+      });
     };
     const reveal = () => {
       if (stopped || seeking || video.paused || video.currentTime < start - 0.1) return;
@@ -163,8 +189,8 @@ function NativePreview({src, clip, videoRef, onActive, onMute}: PreviewProps) {
       setVisible(false);
       onActive?.(false);
     };
-  }, [src, clip, ref, onActive, onMute]);
-  return src ? <video ref={ref} aria-hidden="true" muted playsInline preload="metadata"
+  }, [src, clip, userMuted, ref, onActive, onMute]);
+  return src ? <video ref={ref} aria-hidden="true" muted={!userMuted} playsInline preload="metadata"
     disablePictureInPicture disableRemotePlayback
     className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ease-in-out ${visible ? "opacity-100" : "opacity-0"}`} /> : null;
 }
@@ -176,10 +202,10 @@ export default function StreamPreview({trailer, ...native}: PreviewProps & {trai
   if (trailer === undefined) return null;
   if (!trailer || failed === trailer) return <NativePreview {...native}/>;
   return <TrailerBackground key={trailer} id={trailer} onFailure={setFailed}
-    soundRef={native.soundRef} onMute={native.onMute} onActive={native.onActive}/>;
+    userMuted={native.userMuted} soundRef={native.soundRef} onMute={native.onMute} onActive={native.onActive}/>;
 }
 
-function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewProps & {
+function TrailerBackground({id, onFailure, userMuted, soundRef, onMute, onActive}: PreviewProps & {
   id: string; onFailure: (id: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -190,6 +216,7 @@ function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewP
     if (!el || motion.matches || (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData) return;
     let player: any;
     let started = false, stopped = false, playing = false, inView = false;
+    let startMuted = userMuted?.current ?? true;
     let timer = 0, release = 0;
     const destroy = () => {
       window.clearTimeout(timer);
@@ -228,14 +255,15 @@ function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewP
         player = new YT.Player(target, {
           videoId: id, width: "100%", height: "100%",
           playerVars: {
-            autoplay: 0, mute: 1, controls: 0, disablekb: 1, fs: 0, playsinline: 1,
+            autoplay: 0, mute: startMuted ? 1 : 0, controls: 0, disablekb: 1, fs: 0, playsinline: 1,
             rel: 0, start: 10, origin: window.location.origin,
           },
           events: {
             onReady: ({target}: any) => {
               if (stopped) return;
-              target.mute();
-              onMute?.(true);
+              if (startMuted) target.mute();
+              else target.unMute();
+              onMute?.(startMuted);
               target.playVideo();
             },
             onStateChange: ({data, target}: any) => {
@@ -243,11 +271,11 @@ function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewP
               if (data === YT_STATE.PLAYING) {
                 window.clearTimeout(timer);
                 playing = true;
-                if (soundRef) soundRef.current = () => {
-                  const muted = target.isMuted();
-                  if (muted) target.unMute();
-                  else target.mute();
-                  onMute?.(!muted);
+                onMute?.(target.isMuted());
+                if (soundRef) soundRef.current = mute => {
+                  if (mute) target.mute();
+                  else target.unMute();
+                  onMute?.(mute);
                 };
                 setVisible(true);
                 onActive?.(true);
@@ -257,7 +285,15 @@ function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewP
                 timer = window.setTimeout(fail, 6000);
               } else if (playing && data === YT_STATE.PAUSED) stop();
             },
-            onError: fail, onAutoplayBlocked: fail,
+            onError: fail,
+            onAutoplayBlocked: ({target}: any) => {
+              if (stopped || playing) return;
+              if (startMuted) return fail();
+              startMuted = true;
+              target.mute();
+              onMute?.(true);
+              target.playVideo();
+            },
           },
         });
       }).catch(fail);
@@ -278,7 +314,7 @@ function TrailerBackground({id, onFailure, soundRef, onMute, onActive}: PreviewP
       onActive?.(false);
       destroy();
     };
-  }, [id, onFailure, soundRef, onMute, onActive]);
+  }, [id, onFailure, userMuted, soundRef, onMute, onActive]);
 
   return <div aria-hidden="true" ref={host}
     className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-1000 ease-in-out [&>iframe]:h-full [&>iframe]:w-full ${visible ? "opacity-100" : "opacity-0"}`} />;
