@@ -29,21 +29,21 @@ func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich, local ...
 	register(api, lookup, fetch, enrich, local...)
 }
 
-func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich, local ...LocalLookup) {
+func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich, local ...LocalLookup) *service {
 	dir, key, problem := settingsConfig()
 	if problem != "" {
 		log.Printf("ISP settings: %s", problem)
 		unavailable(api, problem)
-		return
+		return nil
 	}
 	if dir == "" {
-		return
+		return nil
 	}
 	db, err := openCatalog(dir)
 	if err != nil {
 		log.Printf("External catalog disabled: %v", err)
 		unavailable(api, "Cannot open the separate ISP catalog. Check storage space, directory permissions and backend.log.")
-		return
+		return nil
 	}
 	if err := installPreset(db); err != nil {
 		if pool, e := db.DB(); e == nil {
@@ -51,7 +51,7 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 		}
 		log.Printf("External catalog disabled: %v", err)
 		unavailable(api, "Cannot open the separate ISP catalog. Check storage space, directory permissions and backend.log.")
-		return
+		return nil
 	}
 	s := &service{db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
 	if len(local) > 0 {
@@ -98,6 +98,7 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.POST("/:id/items/:item/stream", s.session(key))
 	g.DELETE("/:id/items/:item/stream", s.session(key))
 	g.GET("/:id/items/:item/subtitles", s.subtitles)
+	return s
 }
 
 func failed(c *gin.Context)          { c.JSON(500, gin.H{"error": "external catalog operation failed"}) }

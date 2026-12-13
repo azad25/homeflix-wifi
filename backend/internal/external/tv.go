@@ -1,0 +1,276 @@
+package external
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+// Android stores positive signed Int IDs. Even values address a version,
+// odd values the series anchored at its first catalog row.
+const TVBase = 1600000000
+const tvMaxItem = (2147483647 - TVBase - 1) / 2
+
+func tvID(id uint) uint      { return TVBase + 2*id }
+func decimal(id uint) string { return strconv.FormatUint(uint64(id), 10) }
+
+type TVCatalog struct {
+	Occupied func() (bool, error)
+	Exists   func(uint) (bool, error)
+	Movies   func([]Item) map[uint]uint
+}
+type tvBridge struct {
+	*service
+	localCatalog TVCatalog
+}
+
+func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enrich Enrich, local LocalLookup) {
+	s := register(api, lookup, fetch, enrich, local)
+	// Keep stale virtual IDs away from local history even if ISP storage is offline.
+	b := tvBridge{s, catalog}
+	api.Use(b.handle)
+}
+
+func tvClient(c *gin.Context) bool {
+	ua := strings.ToLower(c.Request.UserAgent())
+	return strings.Contains(ua, "okhttp") || strings.Contains(ua, "homeflix-tv") || strings.Contains(ua, "homeflixtv") || strings.Contains(ua, "android tv")
+}
+
+func (b tvBridge) available(c *gin.Context, id uint) bool {
+	if b.localCatalog.Occupied != nil {
+		used, err := b.localCatalog.Occupied()
+		if err != nil {
+			if id == 0 {
+				return false
+			}
+			c.AbortWithStatus(503)
+			return false
+		}
+		if used {
+			// A real high ID takes priority. Unknown cached IDs must never
+			// fall through to local history or list mutation handlers.
+			if id != 0 {
+				exists := false
+				if b.localCatalog.Exists != nil {
+					exists, err = b.localCatalog.Exists(id)
+				}
+				if err != nil || !exists {
+					c.AbortWithStatus(404)
+				}
+			}
+			return false
+		}
+	}
+	if b.service == nil {
+		c.AbortWithStatus(404)
+		return false
+	}
+	return true
+}
+
+func (b tvBridge) handle(c *gin.Context) {
+	path := strings.TrimPrefix(c.FullPath(), "/api/")
+	if tvClient(c) && c.Request.Method == "GET" && tvFeed(path) {
+		if b.service != nil && b.available(c, 0) {
+			b.feed(c, path)
+		}
+		return
+	}
+	id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
+	if path == "playback/progress" && c.Request.Method == "POST" {
+		// Preserve the original request for the local handler.
+		data, err := io.ReadAll(io.LimitReader(c.Request.Body, 65537))
+		if err != nil || len(data) > 65536 {
+			c.AbortWithStatus(400)
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(data))
+		var req struct {
+			ID uint64 `json:"media_id"`
+		}
+		if json.Unmarshal(data, &req) != nil {
+			c.AbortWithStatus(400)
+			return
+		}
+		id = req.ID
+	}
+	if id < TVBase || id > 2147483647 {
+		return
+	}
+	switch path {
+	case "media/:id", "series/:id", "series/:id/seasons", "series/:id/seasons/:season/episodes", "series/:id/poster", "series/:id/backdrop", "series/:id/logo", "series/:id/cast-images",
+		"stream/:id", "stream/:id/info", "stream/:id/hls", "stream/:id/hls/release", "media/:id/audio", "media/:id/subtitles", "media/:id/subtitles/:trackId/file", "media/:id/next-episode", "media/:id/cast-images",
+		"posters/:id", "backdrops/:id", "episode-stills/:id", "thumbnails/:id", "preview-clips/:id", "previews/:id", "track-view/:id", "recommendations/track-click/:id", "recommendations/similar/:id",
+		"playback/progress", "playback/progress/:id", "playback/initialize/:id", "mylist/:id", "mylist/check/:id", "ratings/:kind/:id":
+	default:
+		return
+	}
+	if !b.available(c, uint(id)) {
+		return
+	}
+	c.Abort()
+	c.Header("Cache-Control", "private, no-store")
+	if c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		c.Status(403)
+		return
+	}
+	if c.Request.Method != "GET" && !tvClient(c) {
+		c.Status(403)
+		return
+	}
+	var item Item
+	var src Source
+	row := (id - TVBase) / 2
+	series := id%2 == 1
+	if row == 0 || row > tvMaxItem || b.db.First(&item, row).Error != nil || b.db.Where("enabled AND published AND tv").First(&src, item.SourceID).Error != nil || series && item.Season == nil {
+		c.Status(404)
+		return
+	}
+	if strings.HasPrefix(path, "series/") && !series {
+		c.Status(404)
+		return
+	}
+	// The saved provider path is the only upstream target, including for ExoPlayer.
+	c.Params = append(gin.Params{{Key: "id", Value: decimal(src.ID)}, {Key: "item", Value: decimal(item.ID)}}, c.Params...)
+	switch path {
+	case "stream/:id/info":
+		c.JSON(200, gin.H{"strategy": "direct", "url": "/api/stream/" + decimal(tvID(item.ID))})
+	case "stream/:id":
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+		b.stream(c)
+	case "previews/:id", "preview-clips/:id":
+		c.Status(http.StatusNotFound)
+	case "posters/:id", "backdrops/:id", "thumbnails/:id", "episode-stills/:id", "series/:id/poster", "series/:id/backdrop":
+		asset := "banner"
+		if strings.Contains(path, "poster") && item.PosterPath != "" || item.BannerPath == "" {
+			asset = "poster"
+		}
+		c.Params = append(c.Params, gin.Param{Key: "asset", Value: asset})
+		b.art(c)
+	case "media/:id/audio", "recommendations/similar/:id", "series/:id/cast-images", "media/:id/cast-images":
+		c.JSON(200, []string{})
+	case "media/:id/subtitles":
+		tracks := []gin.H{}
+		for i, t := range item.Captions {
+			if validCaption(t) {
+				tracks = append(tracks, gin.H{"id": i + 1, "media_id": id, "stream_index": i, "language": t.Language, "title": t.Language, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": i == 0})
+			}
+		}
+		c.JSON(200, tracks)
+	case "media/:id/subtitles/:trackId/file":
+		n, err := strconv.Atoi(c.Param("trackId"))
+		if err != nil || n <= 0 || n > len(item.Captions) {
+			c.Status(404)
+			return
+		}
+		c.Request.URL.RawQuery = "track=" + strconv.Itoa(n-1)
+		b.subtitles(c)
+	case "media/:id", "series/:id", "series/:id/seasons", "series/:id/seasons/:season/episodes", "media/:id/next-episode":
+		if c.Request.Method != "GET" {
+			c.Status(405)
+			return
+		}
+		b.details(c, path, item, src)
+	case "mylist/:id", "mylist/check/:id", "playback/progress/:id", "playback/progress", "playback/initialize/:id":
+		b.activityRequest(c, path, item, uint(id))
+	case "track-view/:id", "recommendations/track-click/:id", "stream/:id/hls", "stream/:id/hls/release":
+		c.Status(204)
+	default:
+		c.Status(404)
+	}
+}
+
+func (b tvBridge) activityRequest(c *gin.Context, path string, item Item, id uint) {
+	var a activity
+	if strings.HasPrefix(path, "mylist") {
+		versions, err := b.versions(item)
+		if err != nil || len(versions) == 0 {
+			failed(c)
+			return
+		}
+		for _, v := range versions {
+			if v.ID < item.ID {
+				item = v
+			}
+		}
+		c.Params[1].Value = decimal(item.ID)
+	}
+	if path == "mylist/:id" || path == "playback/progress" {
+		var payload any
+		if path == "mylist/:id" {
+			payload = gin.H{"saved": c.Request.Method == "POST"}
+		} else {
+			var req struct{ Position, Duration float64 }
+			if c.ShouldBindJSON(&req) != nil || req.Duration < 1 || req.Position < 0 || req.Position > req.Duration+1 || req.Duration > 7*86400 {
+				c.Status(400)
+				return
+			}
+			payload = gin.H{"position": int(min(req.Position, req.Duration)), "duration": int(req.Duration)}
+		}
+		data, _ := json.Marshal(payload)
+		c.Request.Body = io.NopCloser(bytes.NewReader(data))
+		c.Request.Header.Set("X-HomeFlix-Viewer", "1")
+		c.Set("ispTV", true)
+		b.updateActivity(c)
+		return
+	}
+	if b.db.Where("source_id=? AND item_id=?", item.SourceID, item.ID).Limit(1).Find(&a).Error != nil {
+		failed(c)
+		return
+	}
+	if path == "mylist/check/:id" {
+		c.JSON(200, gin.H{"in_list": a.Saved})
+		return
+	}
+	stamp := tvTime(a.Played)
+	c.JSON(200, gin.H{"id": id, "media_id": id, "user_id": "1", "duration": a.Duration, "position": a.Position, "progress": 100 * float64(a.Position) / float64(max(a.Duration, 1)), "completed": a.Played > 0 && a.Position == 0, "last_watched": stamp, "created_at": stamp, "updated_at": stamp})
+}
+func tvTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
+
+func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
+	id := tvID(v.ID)
+	kind := "movie"
+	if series {
+		kind = "series"
+		id = seriesID
+	} else if v.Season != nil {
+		kind = "episode"
+	}
+	m := gin.H{"id": id, "type": kind, "uuid": "isp-" + decimal(id), "title": v.Title, "year": v.Year, "rating": v.Rating, "quality": v.Quality, "description": v.Description, "language": v.Language, "file_path": "", "file_size": 0, "duration": max(v.Duration, v.Runtime*60), "runtime": v.Runtime, "poster_path": v.Poster, "thumbnail_path": v.Banner}
+	if v.Genres != "" {
+		names := strings.Split(v.Genres, ",")
+		for i := range names {
+			names[i] = strings.TrimSpace(names[i])
+		}
+		m["genre_names"] = names
+	}
+	if strings.HasPrefix(v.Poster, "https://") {
+		m["tmdb_poster_url"] = v.Poster
+	}
+	// Android treats relative banner paths as local admin asset filenames.
+	// Use the thumbnail endpoint for provider backdrops.
+	if v.Banner == "" {
+		m["thumbnail_path"] = v.Poster
+	}
+	if strings.HasPrefix(v.Banner, "https://") {
+		m["banner_path"] = v.Banner
+		m["tmdb_backdrop_url"] = v.Banner
+	}
+	if !series {
+		m["file_path"] = "/api/stream/" + decimal(id)
+		if v.Episode != nil && v.Season != nil {
+			m["series_id"] = seriesID
+			m["season_number"] = *v.Season
+			m["episode_number"] = *v.Episode
+			m["episode_title"] = fmt.Sprintf("Episode %d", *v.Episode)
+		}
+	}
+	return m
+}

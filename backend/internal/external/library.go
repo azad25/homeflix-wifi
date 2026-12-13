@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -36,6 +37,7 @@ type activity struct {
 	SourceID uint `gorm:"primaryKey;autoIncrement:false"`
 	ItemID   uint `gorm:"primaryKey;autoIncrement:false"`
 	Saved    bool
+	SavedAt  int64
 	Position int
 	Duration int
 	Played   int64
@@ -104,13 +106,14 @@ type viewerItem struct {
 	Banner      string   `json:"banner,omitempty"`
 	Captions    []string `json:"captions,omitempty"`
 	Saved       bool     `json:"saved"`
+	SavedAt     int64    `json:"-"`
 	Position    int      `json:"position"`
 	Duration    int      `json:"duration"`
 	Played      int64    `json:"played"`
 }
 
 func present(i Item, src Source, m Metadata, a activity) viewerItem {
-	v := viewerItem{ID: i.ID, SourceID: src.ID, Provider: src.Name, Title: i.Title, Year: i.Year, Season: i.Season, Episode: i.Episode, Quality: i.Quality, Rating: i.Rating, Genres: i.Genres, Runtime: i.Runtime, Language: i.Language, Description: i.Description, Saved: a.Saved, Position: a.Position, Duration: a.Duration, Played: a.Played}
+	v := viewerItem{ID: i.ID, SourceID: src.ID, Provider: src.Name, Title: i.Title, Year: i.Year, Season: i.Season, Episode: i.Episode, Quality: i.Quality, Rating: i.Rating, Genres: i.Genres, Runtime: i.Runtime, Language: i.Language, Description: i.Description, Saved: a.Saved, SavedAt: a.SavedAt, Position: a.Position, Duration: a.Duration, Played: a.Played}
 	if isVideoPath(i.Path) {
 		v.Format = strings.ToLower(i.Path[strings.LastIndex(i.Path, ".")+1:])
 	}
@@ -314,21 +317,8 @@ func (s *service) title(c *gin.Context) {
 	if !ok {
 		return
 	}
-	db := s.db.Where("source_id=?", src.ID)
-	if item.Season == nil {
-		db = db.Where("season IS NULL")
-	} else {
-		db = db.Where("season IS NOT NULL")
-	}
-	if item.TMDB > 0 {
-		db = db.Where("tmdb=?", item.TMDB)
-	} else if item.Year > 0 || item.Season != nil {
-		db = db.Where("coalesce(tmdb,0)=0 AND lower(trim(title))=lower(trim(?)) AND coalesce(year,0)=?", item.Title, item.Year)
-	} else {
-		db = db.Where("id=?", item.ID)
-	}
-	var items []Item
-	if err := db.Order("season, episode, id").Find(&items).Error; err != nil {
+	items, err := s.versions(item)
+	if err != nil {
 		failed(c)
 		return
 	}
@@ -342,6 +332,29 @@ func (s *service) title(c *gin.Context) {
 		local = s.local(item.Entry)
 	}
 	c.JSON(200, gin.H{"versions": views, "local": local, "prefer_local": src.Visibility.PreferLocal})
+}
+
+func (s *service) versionQuery(item Item) *gorm.DB {
+	db := s.db.Model(&Item{}).Where("source_id=?", item.SourceID)
+	if item.Season == nil {
+		db = db.Where("season IS NULL")
+	} else {
+		db = db.Where("season IS NOT NULL")
+	}
+	if item.TMDB > 0 {
+		db = db.Where("tmdb=?", item.TMDB)
+	} else if item.Year > 0 || item.Season != nil {
+		db = db.Where("coalesce(tmdb,0)=0 AND lower(trim(title))=lower(trim(?)) AND coalesce(year,0)=?", item.Title, item.Year)
+	} else {
+		db = db.Where("id=?", item.ID)
+	}
+	return db
+}
+func (s *service) versions(item Item) ([]Item, error) {
+	db := s.versionQuery(item)
+	var items []Item
+	err := db.Order("season, episode, id").Find(&items).Error
+	return items, err
 }
 
 func (s *service) updateActivity(c *gin.Context) {
@@ -365,14 +378,17 @@ func (s *service) updateActivity(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !src.Visibility.Published {
+	if !src.Visibility.Published || (c.GetBool("ispTV") && !src.Visibility.TV) {
 		c.Status(404)
 		return
 	}
 	a := activity{SourceID: i.SourceID, ItemID: i.ID}
-	cols := []string{"saved"}
+	cols := []string{"saved", "saved_at"}
 	if b.Saved != nil {
 		a.Saved = *b.Saved
+		if a.Saved {
+			a.SavedAt = time.Now().UnixMilli()
+		}
 	} else {
 		if b.Duration == 0 {
 			bad(c, "missing duration")

@@ -11,12 +11,20 @@ Open **Manage → ISP overview** for an enabled server. Select **Show in HomeFli
 - Movies, TV Shows and Browse include separate shelves with provider badges. Home, global search and top-rated suggestions are optional. Top rated uses provider ratings.
 - Open a title to choose an episode or version, play a 12-second ISP preview or save to My List. A matching local copy can take priority. Otherwise the player selects the highest recognized resolution and prefers MP4 on a tie. Codec support depends on the browser.
 - My List and Continue Watching use shared household activity. Progress is tracked per ISP version. Previews do not record progress.
-- **Include in TV feed** enables discovery via `GET /api/isp/titles?surface=tv` for clients that implement this API. The existing Android TV app needs a client update. This switch controls discovery only.
+- **Include in TV feed** is off by default. Enable it along with **Show in HomeFlix** to include this source in the existing Android TV app. See the details below.
 - **Refresh the catalog daily** schedules DhakaMovie discovery after 24 hours, checked every 15 minutes. A manually stopped scan stays paused until resumed.
+
+## Existing Android TV app
+
+After saving both switches, refresh the TV app or close and reopen it. The server recognizes native requests by their user agent, including OkHttp. This is a presentation choice, not an authentication check. A proxy that replaces this header may prevent discovery. The app builds its own rows from movies and series. It can show ISP titles alongside local ones without a provider badge. Movies use a bounded feed with search for older films. The app downloads a series index (up to 10,000 ISP shows) and filters it on the device. Enabling TV therefore allows the app to include shows in its own search and Home rows independently of web display settings.
+
+Only saved catalog entries can be played. The server relays original bytes and seeking requests. Codec support depends on the device. ISP titles use still artwork with no preview video. Some TV versions probe the latest episode for a preview. Those requests return 404 without fetching a video. Provider subtitles can be served when listed. No ISP rating is written to the local recommendation system.
+
+The server uses positive virtual IDs starting above 1,600,000,000. If existing local media or series IDs occupy that range, the server skips the TV integration. With local preference enabled, selecting a matching local version uses ordinary local playback and history. ISP progress and saved titles are shared across devices in the external catalog. Turning off **Include in TV feed** blocks new native ISP requests. Previously cached cards may remain until the TV refreshes. Existing streams may continue. Clear **Show in HomeFlix** as well to remove web access.
 
 ## SQLite isolation
 
-Source settings, entries, activity and TMDB details live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. Local matches use read-only lookups by TMDB ID or exact title and year when an ID is missing. TV playback also checks season and episode. The external service receives a lookup function, not a HomeFlix database handle. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
+Source settings, entries, activity and TMDB details live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. Local matches use read-only lookups by TMDB ID or exact title and year when an ID is missing. TV playback also checks season and episode. The external service receives read-only lookup functions. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
 
 ## Build the ISP branch on Ubuntu
 

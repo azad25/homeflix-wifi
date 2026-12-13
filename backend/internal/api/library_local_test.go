@@ -33,6 +33,13 @@ func TestLibraryLocalLookup(t *testing.T) {
 	if m := find(e); len(m) != 1 || m[0].ID != 1 {
 		t.Fatalf("wrong movie %v", m)
 	}
+	tv := tvLocalCatalog(db)
+	if used, err := tv.Occupied(); err != nil || used {
+		t.Fatalf("unexpected collision: %v", err)
+	}
+	if matches := tv.Movies([]external.Item{{ID: 9, Entry: e}}); matches[9] != 1 {
+		t.Fatalf("wrong TV match %v", matches)
+	}
 	n := 1
 	e.Season = &n
 	if m := find(e); len(m) != 1 || m[0].ID != 5 || m[0].Season != 1 || m[0].Episode != 2 {

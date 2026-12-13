@@ -1,0 +1,246 @@
+package external
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+func tvFeed(path string) bool {
+	switch path {
+	case "media", "media/movies", "media/tv-shows", "media/search", "media/genre/:genre", "series", "mylist", "playback/recently-watched", "playback/recent", "playback/continue",
+		"recommendations/trending", "recommendations/mixed", "recommendations/personalized", "recommendations/top-rated", "recommendations/popular", "recommendations/recent":
+		return true
+	}
+	return false
+}
+
+// These endpoints render a single JSON array. Keep local records byte-for-byte,
+// including fields unknown to the adapter. Never buffer stream or image routes.
+type tvArray struct {
+	gin.ResponseWriter
+	extra []gin.H
+	limit int
+}
+
+func (w *tvArray) Write(data []byte) (int, error) {
+	var local []json.RawMessage
+	if w.Status() != 200 || json.Unmarshal(data, &local) != nil {
+		return w.ResponseWriter.Write(data)
+	}
+	seen := map[uint]bool{}
+	for _, row := range local {
+		var key struct{ ID uint }
+		if json.Unmarshal(row, &key) == nil {
+			seen[key.ID] = true
+		}
+	}
+	combined := make([]json.RawMessage, 0, len(local)+len(w.extra))
+	for i, j := 0, 0; i < len(local) || j < len(w.extra); {
+		if i < len(local) {
+			combined = append(combined, local[i])
+			i++
+		}
+		if j < len(w.extra) {
+			row := w.extra[j]
+			j++
+			id := row["id"].(uint)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			raw, err := json.Marshal(row)
+			if err != nil {
+				return w.ResponseWriter.Write(data)
+			}
+			combined = append(combined, raw)
+		}
+	}
+	if w.limit > 0 && len(combined) > w.limit {
+		combined = combined[:w.limit]
+	}
+	out, err := json.Marshal(combined)
+	if err != nil {
+		return w.ResponseWriter.Write(data)
+	}
+	w.Header().Del("Content-Length")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "User-Agent")
+	_, err = w.ResponseWriter.Write(out)
+	return len(data), err
+}
+
+func (b tvBridge) feed(c *gin.Context, path string) {
+	var sources []Source
+	if b.db.Where("enabled AND published AND tv").Find(&sources).Error != nil || len(sources) == 0 {
+		return
+	}
+	src := map[uint]Source{}
+	for _, s := range sources {
+		src[s.ID] = s
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	if limit <= 0 {
+		limit = 0
+	}
+	offset, _ := strconv.Atoi(c.Query("offset"))
+	if offset < 0 || offset > 1000000 {
+		return
+	}
+	db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON t.source_id=s.id AND s.enabled AND s.published AND s.tv").Where("t.id<=?", tvMaxItem)
+	series := path == "series" || path == "media/tv-shows"
+	saved := path == "mylist"
+	recent := strings.HasPrefix(path, "playback/")
+	if path == "media" {
+		switch c.Query("type") {
+		case "", "movie":
+		case "series":
+			series = true
+		default:
+			return
+		}
+	}
+	if saved || recent {
+		db = db.Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id")
+		if saved {
+			db = db.Where("a.saved").Order("a.saved_at DESC,t.id DESC")
+		} else {
+			db = db.Where("a.position>0 AND a.duration>a.position").Order("a.played DESC")
+		}
+	} else {
+		if series {
+			db = db.Where("t.season IS NOT NULL")
+		} else {
+			db = db.Where("t.season IS NULL")
+		}
+		if path == "media/search" {
+			q := strings.TrimSpace(c.Query("q"))
+			if q == "" || len(q) > 256 {
+				return
+			}
+			db = db.Where("s.search AND instr(lower(t.title),lower(?))>0", q).Order("length(t.title)")
+		}
+		if genre := c.Param("genre") + c.Query("genre"); genre != "" {
+			db = db.Where("instr(lower(t.genres),lower(?))>0", genre)
+		}
+		if strings.HasPrefix(path, "recommendations/") {
+			db = db.Where("s.recommendations").Order("t.rating DESC")
+		}
+		db = db.Order("t.year DESC,t.id DESC")
+	}
+	// The native app downloads the series index once and filters it locally.
+	// Its movie and recommendation requests are bounded; search covers older films.
+	take := 300
+	if series {
+		take = 10000
+	}
+	if recent {
+		take = 40
+	}
+	if saved {
+		take = 1000
+	}
+	if limit > 0 {
+		take = min(take, limit)
+	}
+	var rows []Item
+	if saved || recent {
+		if db.Select("t.*").Limit(take).Offset(offset).Find(&rows).Error != nil {
+			return
+		}
+	} else {
+		var ids []uint
+		// MIN is the durable series anchor. For movies choose the highest-quality
+		// encode within a group without loading large descriptions for all films.
+		pick := "MIN(t.id)"
+		if !series {
+			pick = tvBestID
+		}
+		if db.Group("t.source_id,"+titleGroup).Limit(take).Offset(offset).Pluck(pick, &ids).Error != nil || len(ids) == 0 {
+			return
+		}
+		byID := map[uint]Item{}
+		for len(ids) > 0 {
+			n := min(len(ids), 400)
+			var items []Item
+			if b.db.Where("id IN ?", ids[:n]).Find(&items).Error != nil {
+				return
+			}
+			for _, v := range items {
+				byID[v.ID] = v
+			}
+			for _, id := range ids[:n] {
+				if v, ok := byID[id]; ok {
+					rows = append(rows, v)
+				}
+			}
+			ids = ids[n:]
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	views, err := b.presentItems(rows)
+	if err != nil {
+		return
+	}
+	var prefer []Item
+	for _, row := range rows {
+		if !recent && !saved && row.Season == nil && src[row.SourceID].Visibility.PreferLocal {
+			prefer = append(prefer, row)
+		}
+	}
+	var matches map[uint]uint
+	if len(prefer) > 0 && b.localCatalog.Movies != nil {
+		matches = b.localCatalog.Movies(prefer)
+	}
+	extra := make([]gin.H, 0, len(rows))
+	for i, v := range views {
+		if !src[v.SourceID].Visibility.TV {
+			continue
+		}
+		sid := tvID(v.ID) + 1
+		if v.Season != nil && !series {
+			sid, err = b.seriesID(rows[i])
+			if err != nil {
+				continue
+			}
+		}
+		// Bound plot text in browse responses on memory-constrained TVs.
+		// Full details are available on demand.
+		if len(v.Description) > 420 {
+			if runes := []rune(v.Description); len(runes) > 420 {
+				v.Description = string(runes[:420]) + "…"
+			}
+		}
+		m := tvMedia(v, sid, series || saved && v.Season != nil)
+		if id := matches[v.ID]; id != 0 {
+			m["id"] = id
+			m["uuid"] = "local-" + decimal(id)
+			m["file_path"] = "/api/stream/" + decimal(id)
+		}
+		id := m["id"]
+		if saved {
+			m = gin.H{"id": id, "media_id": id, "media_type": m["type"], "user_id": 1, "added_at": tvTime(v.SavedAt), "media": m}
+		} else if recent {
+			m = gin.H{"id": id, "media_id": id, "user_id": "1", "last_watched_at": tvTime(v.Played), "progress_seconds": v.Position, "duration_seconds": v.Duration, "media": m}
+		}
+		extra = append(extra, m)
+	}
+	if len(extra) == 0 {
+		return
+	}
+	prev := c.Writer
+	c.Writer = &tvArray{ResponseWriter: prev, extra: extra, limit: limit}
+	defer func() { c.Writer = prev }()
+	c.Next()
+}
+
+const tvBestID = `CAST(substr(MAX(printf('%d%d%010d',CASE
+ WHEN lower(t.quality) LIKE '%4k%' OR t.quality LIKE '%2160%' THEN 6
+ WHEN t.quality LIKE '%1440%' THEN 5 WHEN t.quality LIKE '%1080%' THEN 4
+ WHEN t.quality LIKE '%720%' THEN 3 WHEN t.quality LIKE '%576%' THEN 2
+ WHEN t.quality LIKE '%480%' THEN 1 ELSE 0 END,
+ lower(t.path) LIKE '%.mp4',t.id)),3) AS INTEGER)`

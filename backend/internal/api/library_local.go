@@ -3,6 +3,7 @@ package api
 import (
 	"gorm.io/gorm"
 	"homeflix-backend/internal/external"
+	"strings"
 )
 
 // Compare by TMDB identity or exact title and year when an ID is missing.
@@ -33,5 +34,59 @@ func libraryLocalLookup(db *gorm.DB) external.LocalLookup {
 			return nil
 		}
 		return rows
+	}
+}
+
+// A collision disables TV publication. Never shadow real local IDs.
+func tvLocalCatalog(db *gorm.DB) external.TVCatalog {
+	return external.TVCatalog{
+		Occupied: func() (bool, error) {
+			var occupied bool
+			err := db.Raw("SELECT EXISTS(SELECT 1 FROM media WHERE id>=?) OR EXISTS(SELECT 1 FROM series WHERE id>=?)", external.TVBase, external.TVBase).Scan(&occupied).Error
+			return occupied, err
+		},
+		Exists: func(id uint) (bool, error) {
+			var exists bool
+			err := db.Raw("SELECT EXISTS(SELECT 1 FROM media WHERE id=?) OR EXISTS(SELECT 1 FROM series WHERE id=?)", id, id).Scan(&exists).Error
+			return exists, err
+		},
+		Movies: func(entries []external.Item) map[uint]uint {
+			matches := map[uint]uint{}
+			if len(entries) == 0 {
+				return matches
+			}
+			var rows []struct {
+				ID    uint
+				Title string
+				Year  int
+				TMDB  int
+			}
+			ids := []int{}
+			names := []string{}
+			for _, e := range entries {
+				if e.TMDB > 0 {
+					ids = append(ids, e.TMDB)
+				}
+				if e.Year > 0 {
+					names = append(names, strings.ToLower(strings.TrimSpace(e.Title)))
+				}
+			}
+			if db.Table("media").Select("id,title,year,tmdb_id AS tmdb").Where("deleted_at IS NULL AND type='movie' AND (tmdb_id IN ? OR lower(trim(title)) IN ?)", ids, names).Order("id").Scan(&rows).Error != nil {
+				return matches
+			}
+			for _, e := range entries {
+				for _, r := range rows {
+					if e.TMDB > 0 && r.TMDB > 0 {
+						if e.TMDB == r.TMDB {
+							matches[e.ID] = r.ID
+							break
+						}
+					} else if e.Year > 0 && e.Year == r.Year && strings.EqualFold(strings.TrimSpace(e.Title), strings.TrimSpace(r.Title)) && matches[e.ID] == 0 {
+						matches[e.ID] = r.ID
+					}
+				}
+			}
+			return matches
+		},
 	}
 }

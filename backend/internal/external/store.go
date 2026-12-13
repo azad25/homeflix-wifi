@@ -84,5 +84,15 @@ func openCatalog(dir string) (*gorm.DB, error) {
 		conn.Close()
 		return nil, err
 	}
+	// Episode and progress reads must not scan the provider's entire catalog.
+	for _, index := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_external_series_tmdb ON external_titles(source_id,tmdb,season,episode)",
+		"CREATE INDEX IF NOT EXISTS idx_external_series_title ON external_titles(source_id,lower(trim(title)),coalesce(year,0),season,episode)",
+	} {
+		if err := catalog.Exec(index).Error; err != nil {
+			conn.Close()
+			return nil, err
+		}
+	}
 	return catalog, nil
 }
