@@ -22,9 +22,9 @@ function Catalog() {
     router.push("/isp?" + queryString({ ...query, page: "1", ...update }));
   }
   return <main className="tv-gutter min-h-screen bg-black pb-24 pt-28 text-white">
-    <h1 className="mb-4 text-4xl font-bold tracking-tight">ISP Library</h1>
+    <h1 className="mb-4 text-4xl font-bold tracking-tight">Streaming Library</h1>
     <form className="mb-7 flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); change({ q: search.trim() });}}>
-      <input aria-label="Search ISP library" type="search" className={control+" min-w-0 flex-1 basis-60"} placeholder="Title, cast or director" value={search} onChange={e => setSearch(e.target.value)} />
+      <input aria-label="Search streaming library" type="search" className={control+" min-w-0 flex-1 basis-60"} placeholder="Title, cast or director" value={search} onChange={e => setSearch(e.target.value)} />
       <button className="tv-btn tv-btn-primary">Search</button>
       <select className={control} aria-label="Type" value={query.kind || ""} onChange={e => change({kind:e.target.value})}>
         <option value="">All titles</option><option value="movie">Movies</option><option value="tv">TV shows</option>

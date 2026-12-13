@@ -41,6 +41,7 @@ export interface Media {
   // Additional metadata
   status?: string;
   imdb_id?: string;
+  trailer_match?: number;
   tmdb_id?: number; // For TMDB movies
   homepage?: string;
   collection?: string;

@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
+import { extractYouTubeKey } from "@/lib/youtube";
+import StreamHover from "@/components/isp/StreamHover";
 import TVShelf from "./TVShelf";
 import TVArtworkCard from "./TVArtworkCard";
 import { getApiUrl } from "@/lib/api";
@@ -21,6 +23,8 @@ interface TasteItem {
   tmdb_id?: number;
   reason?: string;
   external_href?: string;
+  tmdb_trailer_url?: string;
+  trailer_match?: number;
   poster_path?: string;
 }
 
@@ -88,18 +92,20 @@ export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
           }
           subtitle={ri === 0 && data.personalized ? "Based on what you watch, who's in it and who made it" : undefined}
         >
-          {row.items.map((it, i) => (
+          {row.items.map((it, i) => {
+            const card = (
             <TVArtworkCard
               key={`${it.type}-${it.id}`}
               title={it.title}
               image={artFor(it)}
               logo={!it.external_href && it.type === "movie" ? mediaLogoUrl(it) : null}
-              badge={it.external_href ? <span className="rounded bg-black/75 px-2 py-1 text-xs text-white">ISP</span> : undefined}
               caption={it.reason || [it.year, it.genre_names?.[0]].filter(Boolean).join(" · ") || undefined}
               priority={ri === 0 && i < 4}
               onSelect={() => router.push(hrefFor(it))}
             />
-          ))}
+            );
+            return <StreamHover key={it.external_href || it.type+"-"+it.id} href={hrefFor(it)} title={it.title} tv={it.type==="series"} image={artFor(it)} trailer={extractYouTubeKey(it.tmdb_trailer_url) || undefined} match={it.external_href ? it.trailer_match : it.tmdb_id}>{card}</StreamHover>;
+          })}
         </TVShelf>
       ))}
     </div>

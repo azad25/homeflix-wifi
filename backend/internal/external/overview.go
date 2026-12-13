@@ -2,6 +2,9 @@ package external
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -89,23 +92,37 @@ func (s *service) art(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
-	defer cancel()
-	res, err := s.get(ctx, src.Origin, "GET", path, "")
+	key := fmt.Sprintf("%d:%s:%s:%s", src.ID, src.Address, src.IP, path)
+	data, err := s.images.load(c.Request.Context(), key, 30*time.Minute, 48<<20, func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		res, err := s.get(ctx, src.Origin, "GET", path, "")
+		if err != nil {
+			return nil, errors.New("invalid artwork response")
+		}
+		defer res.Body.Close()
+		const limit = 4 << 20
+		if res.StatusCode != 200 || res.ContentLength > limit {
+			return nil, errors.New("invalid artwork response")
+		}
+		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+		kind := http.DetectContentType(data)
+		if err != nil || len(data) > limit || (kind != "image/jpeg" && kind != "image/png" && kind != "image/webp") {
+			return nil, errors.New("invalid artwork response")
+		}
+
+		return data, nil
+	})
 	if err != nil {
 		c.Status(502)
 		return
 	}
-	defer res.Body.Close()
-	const limit = 4 << 20
-	if res.StatusCode != 200 || res.ContentLength > limit {
-		c.Status(502)
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	kind := http.DetectContentType(data)
-	if err != nil || len(data) > limit || (kind != "image/jpeg" && kind != "image/png" && kind != "image/webp") {
-		c.Status(502)
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(data))
+	c.Header("Cache-Control", "private, no-cache")
+	c.Header("ETag", etag)
+	if c.GetHeader("If-None-Match") == etag {
+		c.Status(304)
 		return
 	}
 	c.Header("X-Content-Type-Options", "nosniff")

@@ -179,9 +179,16 @@ func (b tvBridge) handle(c *gin.Context) {
 	case "previews/:id", "preview-clips/:id":
 		c.Status(http.StatusNotFound)
 	case "posters/:id", "backdrops/:id", "thumbnails/:id", "episode-stills/:id", "series/:id/poster", "series/:id/backdrop":
-		if path == "episode-stills/:id" && item.Season != nil {
-			if views, err := b.presentItems([]Item{item}); err == nil && len(views) == 1 && views[0].Still != "" {
-				c.Redirect(http.StatusFound, views[0].Still)
+		if views, err := b.presentItems([]Item{item}); err == nil && len(views) == 1 && (path != "thumbnails/:id" || item.BannerPath == "") {
+			dest := views[0].Banner
+			if strings.Contains(path, "poster") {
+				dest = views[0].Poster
+			}
+			if path == "episode-stills/:id" && views[0].Still != "" {
+				dest = views[0].Still
+			}
+			if strings.HasPrefix(dest, "https://image.tmdb.org/t/p/") {
+				c.Redirect(http.StatusFound, dest)
 				return
 			}
 		}
@@ -332,6 +339,9 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 	if strings.HasPrefix(v.Banner, "https://") {
 		m["banner_path"] = v.Banner
 		m["tmdb_backdrop_url"] = v.Banner
+	}
+	if v.TrailerMatch > 0 {
+		m["trailer_match"] = v.TrailerMatch
 	}
 	if v.TMDB > 0 {
 		m["tmdb_id"] = v.TMDB

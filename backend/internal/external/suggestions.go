@@ -8,6 +8,8 @@ import (
 
 // Only this projection crosses into the recommendation engine.
 type Suggestion struct {
+	Trailer                                       string
+	TrailerMatch                                  int
 	ID                                            uint
 	Type, Title, Href, Poster, Backdrop, Language string
 	Year, TMDB                                    int
@@ -106,7 +108,7 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 				id++
 			}
 			// Open the regular HomeFlix page through the virtual ID.
-			out = append(out, Suggestion{ID: id, Type: kind, Title: v.Title, Href: page + decimal(id), Poster: v.Poster, Backdrop: v.Banner, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
+			out = append(out, Suggestion{Trailer: v.Trailer, TrailerMatch: v.TrailerMatch, ID: id, Type: kind, Title: v.Title, Href: page + decimal(id), Poster: v.Poster, Backdrop: v.Banner, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
 		}
 	}
 	return out

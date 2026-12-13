@@ -53,6 +53,7 @@ const (
 
 // TasteItem is a compact, UI-ready recommendation.
 type TasteItem struct {
+	TrailerMatch    int      `json:"trailer_match,omitempty"`
 	ExternalHref    string   `json:"external_href,omitempty"`
 	ID              uint     `json:"id"`
 	Type            string   `json:"type"` // "movie" | "series"

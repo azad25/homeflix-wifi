@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
+import StreamHover from "./StreamHover";
 import TVShelf from "@/components/tv/TVShelf";
 import TVArtworkCard from "@/components/tv/TVArtworkCard";
 import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
@@ -27,7 +28,8 @@ export function ISPTile({ item, resume = false, grid = false }: { item: ISPTitle
     resume && tv ? "S" + item.season + " E" + item.episode : tv ? "TV Series" : "Movie",
     item.year || "", !tv && item.quality, item.rating ? "★ " + item.rating.toFixed(1) : "",
   ].filter(Boolean).join(" · ");
-  return <TVArtworkCard
+  return <StreamHover title={item.title} href={ispHref(item)} tv={tv} image={item.banner || item.poster} trailer={item.trailer} match={item.trailer_match}>
+    <TVArtworkCard
     title={item.title}
     href={ispHref(item)}
     className={grid ? "!w-full !max-w-none min-w-0" : ""}
@@ -35,8 +37,17 @@ export function ISPTile({ item, resume = false, grid = false }: { item: ISPTitle
     image={resume ? item.banner || item.poster : item.poster || item.banner}
     caption={caption}
     progress={resume && item.duration ? item.position / item.duration : undefined}
-    badge={<span className="inline-block max-w-32 truncate rounded bg-black/75 px-2 py-1 text-xs font-medium text-white">{item.provider}</span>}
-  />;
+    logo={resume ? item.logo : undefined}
+  /></StreamHover>;
+}
+
+export function RelatedStreams({title,genre,kind}:{title:string;genre?:string;kind:"tv"|"movie"}) {
+  const data=useISP({surface:"related",kind,genre:genre?.trim()});
+  const items=data?.data?.items.filter(v=>v.title.trim().toLowerCase()!==title.trim().toLowerCase());
+  if (!items?.length) return data?.data && genre ? <RelatedStreams kind={kind} title={title}/> : null;
+  return <TVShelf title="More Like This" className="relative z-10 my-8">
+    {items.map(item=><ISPTile key={ispKey(item)} item={item}/>)}
+  </TVShelf>;
 }
 
 export default function ISPShelf({ title, ...query }: ISPQuery & { title: string }) {
@@ -56,8 +67,10 @@ export function ISPHome() {
   // Continue Watching and My List already include these titles.
   return <>
     <ISPShelf title="New Releases to Stream" surface="latest" kind="movie" />
+    <ISPShelf title="English-Language Movies" surface="latest" language="en" kind="movie" />
     <ISPShelf title="Recently Added Movies to Stream" surface="home" kind="movie" />
     <ISPShelf title="New Episodes to Stream" surface="episodes" kind="tv" />
+    <ISPShelf title="English-Language Series" surface="latest" language="en" kind="tv" />
     <ISPShelf title="TV Shows to Stream" surface="home" kind="tv" />
     <ISPShelf title="Top Rated to Stream" surface="recommended" />
   </>;

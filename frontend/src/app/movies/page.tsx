@@ -46,6 +46,7 @@ export default function MoviesPage() {
         <ErrorBoundary>
           <ComingSoonShowcase type="movie" />
         </ErrorBoundary>
+        <ISPShelf title="English-Language Movies" kind="movie" language="en" surface="latest" />
         <ISPShelf title="More Movies to Stream" kind="movie" />
         <TMDBShelf name="trending-movies" subtitle="This week on TMDB" />
         <TMDBShelf name="now-playing" />

@@ -1,5 +1,6 @@
 "use client";
-import ISPTrailer, { trailerID } from "@/components/isp/ISPTrailer";
+import { RelatedStreams } from "@/components/isp/ISPShelf";
+import ISPTrailer, { useTrailer } from "@/components/isp/ISPTrailer";
 
 
 import { logoSrc } from "@/lib/mediaArt";
@@ -681,7 +682,7 @@ export default function MoviePage() {
     return null;
   }, []);
   const ispTitle = Number(media?.id) >= 1600000000;
-  const ispTrailer = ispTitle ? trailerID(extractYouTubeKey(media?.tmdb_trailer_url || '')) : null;
+  const ispTrailer = useTrailer(ispTitle ? extractYouTubeKey(media?.tmdb_trailer_url || '') : null, ispTitle ? media?.trailer_match : undefined, false);
 
 
   // Safe video operation wrapper to prevent client-side exceptions
@@ -1973,6 +1974,7 @@ export default function MoviePage() {
   };
 
   const getBackdropImageUrl = (media: Media) => {
+    if (ispTitle && media.tmdb_backdrop_url) return media.tmdb_backdrop_url.replace("/t/p/w780/", "/t/p/w1280/");
     try {
       const apiUrl = getApiUrl();
 
@@ -2238,9 +2240,9 @@ export default function MoviePage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className={ispTrailer ? "relative min-h-screen pt-20" : "relative h-screen overflow-hidden"}>
+      <div className={ispTrailer ? "relative min-h-screen pt-20 xl:grid xl:grid-cols-[40%_60%] xl:items-center xl:pr-8" : "relative h-screen overflow-hidden"}>
         {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
-          <ISPTrailer key={ispTrailer} videoId={ispTrailer} title={media.title} />
+          <div className="relative z-[21] xl:col-start-2 xl:row-start-1"><ISPTrailer key={ispTrailer} videoId={ispTrailer} title={media.title} /></div>
         )}
         {/* Backdrop Background Image - Shows when video not playing, not loaded, player is open, or forcing backdrop (but NOT when using YouTube fallback and it's playing) */}
         <div
@@ -2724,7 +2726,7 @@ export default function MoviePage() {
         <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
         {/* Hero Content - Full Width */}
-        <div className={`${ispTrailer ? "relative" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
+        <div className={`${ispTrailer ? "relative xl:col-start-1 xl:row-start-1 xl:!pr-6 [&>div>div:first-child]:!hidden [&>div>div:nth-child(2)]:!max-w-full" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
           <motion.div
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
@@ -3272,6 +3274,7 @@ export default function MoviePage() {
         />
       </div>
 
+      {ispTitle ? <RelatedStreams title={media.title} genre={media.genre_names?.[0] || media.genres?.[0]?.name} kind="movie" /> : <>
       {/* Related Movies Section */}
       <div className="py-4 bg-black w-full">
         <LocalRelatedMedia
@@ -3295,6 +3298,7 @@ export default function MoviePage() {
         </div>
       </div>
 
+      </>}
       {/* Video Player Modal */}
       {
         media && (() => {

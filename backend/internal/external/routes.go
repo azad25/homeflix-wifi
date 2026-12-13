@@ -15,14 +15,15 @@ import (
 type MovieLookup func([]int) ([]int, error)
 
 type service struct {
-	local   LocalLookup
-	lookup  MovieLookup
-	enrich  Enrich
-	slots   chan struct{}
-	db      *gorm.DB
-	get     fetchFunc
-	mu      sync.Mutex
-	workers map[uint]context.CancelFunc
+	pages, images memoryCache
+	local         LocalLookup
+	lookup        MovieLookup
+	enrich        Enrich
+	slots         chan struct{}
+	db            *gorm.DB
+	get           fetchFunc
+	mu            sync.Mutex
+	workers       map[uint]context.CancelFunc
 	// Set by RegisterTV. Virtual IDs need it to rule out local ID collisions.
 	catalog *TVCatalog
 }

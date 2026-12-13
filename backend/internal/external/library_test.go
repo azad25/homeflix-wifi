@@ -28,6 +28,11 @@ func TestPublishedLibrary(t *testing.T) {
 	n := 1
 	for i := 1; i <= 30; i++ {
 		e := Entry{Title: fmt.Sprintf("Film %02d", i), Year: 2023, Rating: 8, PosterPath: "/secret.jpg", BannerPath: "/secret-banner.jpg", Path: fmt.Sprintf("/secret/%d.mp4", i)}
+		if i == 1 || i == 2 {
+			e.Language = "en"
+		} else {
+			e.Language = "Bengali"
+		}
 		if i == 3 {
 			e.Year = 2026 // imported before older films
 		}
@@ -101,17 +106,23 @@ func TestPublishedLibrary(t *testing.T) {
 	list("surface=search&q=film", 0)
 	list("surface=tv", 0)
 	list("surface=recommended", 0)
+	list("surface=related", 0)
 	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"search":true,"tv":true,"recommendations":true}}`, 204)
 	list("q=Film%2001", 1)
 	list("q=Bare", 0)
 	list("surface=tv", 24)
 	list("surface=recommended", 24)
+	list("surface=related", 24)
+	list("language=en", 1)
 	result := request("GET", "isp/1/items/30", "", 200)
 	if !strings.Contains(result, `"local":[{"id":77`) || !strings.Contains(result, `"episode":2`) || !strings.Contains(result, `"captions":["bn"]`) {
 		t.Fatal(result)
 	}
 	request("PUT", "isp/1/items/1/activity", `{"saved":true}`, 204)
 	request("PUT", "isp/1/items/1/activity", `{"position":31,"duration":300}`, 204)
+	if current := list("language=en", 1)[0]; !current.Saved || current.Position != 31 {
+		t.Fatal("cached stale progress", current)
+	}
 	if !list("surface=saved", 1)[0].Saved || list("surface=continue", 1)[0].Position != 31 {
 		t.Fatal("lost activity")
 	}
@@ -124,6 +135,8 @@ func TestPublishedLibrary(t *testing.T) {
 	request("GET", "isp/1/items/1/stream", "", 206)
 	request("PATCH", "admin/1", `{"visibility":{"published":false}}`, 204)
 	list("", 0)
+	list("language=en", 0)
+	list("surface=related", 0)
 	request("GET", "isp/1/items/1/stream", "", 404)
 	if calls != 1 {
 		t.Fatal("hidden provider accessed")

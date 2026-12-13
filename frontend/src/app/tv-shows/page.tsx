@@ -232,6 +232,7 @@ export default function TVShowsPage() {
           </TVShelf>
         )}
 
+        <ISPShelf title="English-Language Series" kind="tv" language="en" surface="latest" />
         <ISPShelf title="More TV Shows to Stream" kind="tv" />
         {/* Widgets configured for this page */}
         <ErrorBoundary>

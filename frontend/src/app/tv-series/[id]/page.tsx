@@ -1,5 +1,6 @@
 "use client";
-import ISPTrailer, { trailerID } from "@/components/isp/ISPTrailer";
+import { RelatedStreams } from "@/components/isp/ISPShelf";
+import ISPTrailer, { useTrailer } from "@/components/isp/ISPTrailer";
 
 
 import { logoSrc } from "@/lib/mediaArt";
@@ -361,7 +362,7 @@ export default function TVSeriesPage() {
     return null;
   }, []);
   const ispTitle = Number(series?.id) >= 1600000000;
-  const ispTrailer = ispTitle ? trailerID(extractYouTubeKey(series?.tmdb_trailer_url || '')) : null;
+  const ispTrailer = useTrailer(ispTitle ? extractYouTubeKey(series?.tmdb_trailer_url || '') : null, ispTitle ? series?.trailer_match : undefined, true);
 
 
   // Component mount/unmount tracking
@@ -873,7 +874,7 @@ export default function TVSeriesPage() {
       }
 
       // Fetch recent TV series (excluding current series)
-      await fetchRecentSeries();
+      if (!virtualSeries) await fetchRecentSeries();
 
     } catch (error) {
       console.error('Error fetching series data:', error);
@@ -1272,6 +1273,7 @@ export default function TVSeriesPage() {
   };
 
   const getBackdropImageUrl = (media: Media) => {
+    if (ispTitle && media.tmdb_backdrop_url) return media.tmdb_backdrop_url.replace("/t/p/w780/", "/t/p/w1280/");
     try {
       const apiUrl = getApiUrl();
 
@@ -1870,9 +1872,9 @@ export default function TVSeriesPage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className={ispTrailer ? "relative min-h-screen pt-20" : "relative h-screen overflow-hidden"}>
+      <div className={ispTrailer ? "relative min-h-screen pt-20 xl:grid xl:grid-cols-[40%_60%] xl:items-center xl:pr-8" : "relative h-screen overflow-hidden"}>
         {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
-          <ISPTrailer key={ispTrailer} videoId={ispTrailer} title={series.title} />
+          <div className="relative z-[21] xl:col-start-2 xl:row-start-1"><ISPTrailer key={ispTrailer} videoId={ispTrailer} title={series.title} /></div>
         )}
         {/* Backdrop Background Image - Shows when video not playing, not loaded, or player is open */}
         <div
@@ -2388,7 +2390,7 @@ export default function TVSeriesPage() {
                   <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
                   {/* Hero Content */}
-                  <div className={`${ispTrailer ? "relative" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
+                  <div className={`${ispTrailer ? "relative xl:col-start-1 xl:row-start-1 xl:!pr-6 [&>div>div:first-child]:!hidden [&>div>div:nth-child(2)]:!max-w-full" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
                     <motion.div
                       initial={{ opacity: 0, y: 50 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -2832,7 +2834,7 @@ export default function TVSeriesPage() {
                   </ScrollReveal>
 
                   {/* Recent TV Series Section */}
-                  {recentSeries.length > 0 && (
+                  {ispTitle ? <RelatedStreams title={series.title} genre={series.genre_names?.[0] || series.genres?.[0]?.name} kind="tv" /> : recentSeries.length > 0 && (
                     <ScrollReveal direction="up" delay={0.4}>
                       <div className="mt-16">
                         <h2 className="text-3xl font-bold text-white mb-8 flex items-center gap-2">

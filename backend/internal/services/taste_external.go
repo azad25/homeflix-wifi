@@ -46,7 +46,10 @@ func withExternal(base *tasteIndex, signals []tasteSignal, extras []external.Sug
 	weighted := append([]*tasteUnit(nil), idx.units...)
 	recent := map[string]tasteSignal{}
 	for _, e := range extras {
-		t := TasteItem{ID: e.ID, Title: e.Title, Type: e.Type, Year: e.Year, Rating: e.Rating, GenreNames: e.Genres, TMDBID: e.TMDB, ExternalHref: e.Href, PosterPath: e.Poster, BackdropPath: e.Backdrop}
+		t := TasteItem{TrailerMatch: e.TrailerMatch, ID: e.ID, Title: e.Title, Type: e.Type, Year: e.Year, Rating: e.Rating, GenreNames: e.Genres, TMDBID: e.TMDB, ExternalHref: e.Href, PosterPath: e.Poster, BackdropPath: e.Backdrop}
+		if e.Trailer != "" {
+			t.TMDBTrailerURL = "https://www.youtube.com/watch?v=" + e.Trailer
+		}
 		id, name := keys(t)
 		u := byID[id]
 		if n := byName[name]; u == nil && n != nil && (e.TMDB == 0 || n.item.TMDBID == 0) {

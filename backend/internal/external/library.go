@@ -1,6 +1,8 @@
 package external
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -89,28 +91,29 @@ func (s *service) libraryRoutes(api *gin.RouterGroup) {
 }
 
 type viewerItem struct {
-	Actors      string  `json:"actors,omitempty"`
-	Directors   string  `json:"directors,omitempty"`
-	Date        string  `json:"release_date,omitempty"`
-	Added       int64   `json:"added,omitempty"`
-	TMDB        int     `json:"-"`
-	ID          uint    `json:"id"`
-	SourceID    uint    `json:"source_id"`
-	Provider    string  `json:"provider"`
-	Title       string  `json:"title"`
-	Year        int     `json:"year"`
-	Season      *int    `json:"season,omitempty"`
-	Episode     *int    `json:"episode,omitempty"`
-	Quality     string  `json:"quality,omitempty"`
-	Format      string  `json:"format,omitempty"`
-	Rating      float64 `json:"rating,omitempty"`
-	Genres      string  `json:"genres,omitempty"`
-	Runtime     int     `json:"runtime,omitempty"`
-	Language    string  `json:"language,omitempty"`
-	Description string  `json:"description,omitempty"`
-	Poster      string  `json:"poster,omitempty"`
-	Banner      string  `json:"banner,omitempty"`
-	Logo        string  `json:"logo,omitempty"`
+	Actors       string  `json:"actors,omitempty"`
+	Directors    string  `json:"directors,omitempty"`
+	Date         string  `json:"release_date,omitempty"`
+	Added        int64   `json:"added,omitempty"`
+	TMDB         int     `json:"-"`
+	TrailerMatch int     `json:"trailer_match,omitempty"`
+	ID           uint    `json:"id"`
+	SourceID     uint    `json:"source_id"`
+	Provider     string  `json:"provider"`
+	Title        string  `json:"title"`
+	Year         int     `json:"year"`
+	Season       *int    `json:"season,omitempty"`
+	Episode      *int    `json:"episode,omitempty"`
+	Quality      string  `json:"quality,omitempty"`
+	Format       string  `json:"format,omitempty"`
+	Rating       float64 `json:"rating,omitempty"`
+	Genres       string  `json:"genres,omitempty"`
+	Runtime      int     `json:"runtime,omitempty"`
+	Language     string  `json:"language,omitempty"`
+	Description  string  `json:"description,omitempty"`
+	Poster       string  `json:"poster,omitempty"`
+	Banner       string  `json:"banner,omitempty"`
+	Logo         string  `json:"logo,omitempty"`
 	// YouTube key of the TMDB trailer.
 	Trailer string `json:"trailer,omitempty"`
 	// TMDB episode still and name, for episodes of a matched series.
@@ -168,13 +171,16 @@ func present(i Item, src Source, m Metadata, a activity) viewerItem {
 		if artwork(m.Poster) != "" && (prefer || v.Poster == "") {
 			v.Poster = "https://image.tmdb.org/t/p/w342" + m.Poster
 		}
-		if artwork(m.Backdrop) != "" && (prefer || v.Banner == "") {
+		if artwork(m.Backdrop) != "" {
 			v.Banner = "https://image.tmdb.org/t/p/w780" + m.Backdrop
 		}
 		if artwork(m.Logo) != "" {
 			v.Logo = "https://image.tmdb.org/t/p/w500" + m.Logo
 		}
 		v.Trailer, v.People = m.Trailer, m.People
+		if src.Visibility.Enrich && v.TMDB > 0 {
+			v.TrailerMatch = v.TMDB
+		}
 		// Manually loaded episode details carry the episode's own still and name.
 		if i.Season != nil && strings.HasPrefix(m.Identity, "tv:") {
 			v.EpisodeName = m.Name
@@ -282,7 +288,15 @@ func (s *service) presentItems(items []Item) ([]viewerItem, error) {
 				m = automatic
 			} else {
 				m.Directors, m.Actors = automatic.Directors, automatic.Actors
-				m.Trailer, m.People = automatic.Trailer, automatic.People
+				if automatic.Trailer != "" {
+					m.Trailer = automatic.Trailer
+				}
+				if automatic.People != "" {
+					m.People = automatic.People
+				}
+				if m.Backdrop == "" {
+					m.Backdrop = automatic.Backdrop
+				}
 				if m.Logo == "" {
 					m.Logo = automatic.Logo
 				}
@@ -326,6 +340,9 @@ func (s *service) titles(c *gin.Context) {
 		db = db.Where("s.search")
 	case "tv":
 		db = db.Where("s.tv")
+	case "related":
+		db = db.Where("s.recommendations")
+		order = "MAX(" + ratingField + ") DESC, MAX(t.year) DESC, MIN(t.id) DESC"
 	case "recommended":
 		db = db.Where("s.recommendations AND " + ratingField + ">0")
 		order = "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"
@@ -378,13 +395,16 @@ func (s *service) titles(c *gin.Context) {
 	for _, field := range []string{"language", "actor", "director"} {
 		if v := strings.TrimSpace(c.Query(field)); v != "" && len(v) <= 128 {
 			col := map[string]string{"language": "coalesce(d.language,t.language)", "actor": "d.actors", "director": "d.directors"}[field]
-			db = db.Where("instr(lower("+col+"),lower(?))>0", v)
+			if field == "language" && strings.EqualFold(v, "en") {
+				db = db.Where("lower(trim(coalesce(nullif(d.language,''),t.language))) IN ('en','eng','english','en-us','en-gb')")
+			} else {
+				db = db.Where("instr(lower("+col+"),lower(?))>0", v)
+			}
 		}
 	}
 	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": newestYear, "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
 		order = sort
 	}
-	var ids []uint
 	// Limit before loading large fields. One extra result indicates another page.
 	group := "t.source_id, (t.season IS NULL), " + titleGroup
 	pick := "MIN(t.id)"
@@ -395,38 +415,75 @@ func (s *service) titles(c *gin.Context) {
 		group = "t.id"
 		pick = "t.id"
 	}
-	if err := db.Group(group).Order(order).Limit(25).Offset((page-1)*24).Pluck(pick, &ids).Error; err != nil {
-		failed(c)
-		return
+	load := func(ctx context.Context) (catalogPage, error) {
+		var ids []uint
+		if err := db.WithContext(ctx).Group(group).Order(order).Limit(25).Offset((page-1)*24).Pluck(pick, &ids).Error; err != nil {
+			return catalogPage{}, err
+		}
+		more := len(ids) > 24
+		if more {
+			ids = ids[:24]
+		}
+		items := []Item{}
+		if len(ids) > 0 {
+			var rows []Item
+			if s.db.Where("id IN ?", ids).Find(&rows).Error != nil {
+				return catalogPage{}, err
+			}
+			byID := map[uint]Item{}
+			for _, i := range rows {
+				byID[i.ID] = i
+			}
+			for _, id := range ids {
+				if i, ok := byID[id]; ok {
+					items = append(items, i)
+				}
+			}
+		}
+		result, err := s.presentItems(items)
+		if err != nil {
+			return catalogPage{}, err
+		}
+		s.link(items, result)
+		return catalogPage{Items: result, More: more}, nil
 	}
-	more := len(ids) > 24
-	if more {
-		ids = ids[:24]
-	}
-	items := []Item{}
-	if len(ids) > 0 {
-		var rows []Item
-		if s.db.Where("id IN ?", ids).Find(&rows).Error != nil {
+	surface := c.Query("surface")
+	if surface == "continue" || surface == "saved" || q != "" || surface == "search" {
+		result, e := load(c.Request.Context())
+		if e != nil {
 			failed(c)
 			return
 		}
-		byID := map[uint]Item{}
-		for _, i := range rows {
-			byID[i.ID] = i
-		}
-		for _, id := range ids {
-			if i, ok := byID[id]; ok {
-				items = append(items, i)
-			}
-		}
+		c.JSON(200, result)
+		return
 	}
-	result, err := s.presentItems(items)
-	if err != nil {
+	key, e := s.pageKey(c.Request.URL.Query().Encode())
+	if e != nil {
 		failed(c)
 		return
 	}
-	s.link(items, result)
-	c.JSON(200, gin.H{"items": result, "more": more})
+	raw, e := s.pages.load(c.Request.Context(), key, 45*time.Second, 12<<20, func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		page, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range page.Items {
+			v := &page.Items[i]
+			v.Saved = false
+			v.Position = 0
+			v.Duration = 0
+			v.Played = 0
+		}
+		return json.Marshal(page)
+	})
+	var result catalogPage
+	if e != nil || json.Unmarshal(raw, &result) != nil || s.overlayActivity(result.Items) != nil {
+		failed(c)
+		return
+	}
+	c.JSON(200, result)
 }
 
 func (s *service) title(c *gin.Context) {
