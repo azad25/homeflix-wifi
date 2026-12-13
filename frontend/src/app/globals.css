@@ -638,3 +638,21 @@ body {
   .release-rail > button > span { aspect-ratio: 1.48; }
   .release-rail > button > span > span:last-child { padding: 8px; }
 }
+
+/* Only artwork is cropped. Text and actions determine the banner height. */
+.notice-banner { container-type: inline-size; overflow-wrap: anywhere; }
+.notice-inner {
+  min-height: clamp(360px, 39cqw, 640px);
+  padding: clamp(20px, 3.4cqw, 60px);
+  gap: clamp(40px, 7cqw, 110px);
+}
+.notice-title { font-size: clamp(1.75rem, 4cqw, 3.75rem); text-wrap: balance; }
+.notice-poster { width: clamp(120px, 14cqw, 188px); }
+.notice-shade {
+  background: linear-gradient(90deg, #07080bd9, #07080b66 60%, transparent),
+              linear-gradient(0deg, #07080bf2, transparent 78%, #07080b99);
+}
+@container (max-width: 760px) {
+  .notice-poster { display: none; }
+  .notice-shade { background: linear-gradient(#07080b99, #07080b55 20%, #07080beb 75%); }
+}

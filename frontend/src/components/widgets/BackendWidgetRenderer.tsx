@@ -512,7 +512,7 @@ export default function BackendWidgetRenderer({
                         <NotificationWidget
                             key={widgetWithData.id}
                             widget={notificationWidget}
-                            className="w-full h-full"
+                            className="w-full"
                         />
                     );
 
@@ -577,12 +577,12 @@ export default function BackendWidgetRenderer({
                 }
             } else {
                 // Full width widgets - provide proper spacing and containment
-                const needsHeight = ['notifications', 'featured-banner', 'backdrop-slideshow', 'trailer'].includes(widget.type);
+                const needsHeight = ['featured-banner', 'backdrop-slideshow', 'trailer'].includes(widget.type);
                 const heightClass = needsHeight ? 'min-h-[400px] md:min-h-[600px]' : '';
                 const marginClass = widget.type === 'featured-banner' ? 'mb-12' : 'mb-8';
 
                 elements.push(
-                    <div key={widget.id} className={`w-full ${heightClass} ${marginClass} relative overflow-hidden`}>
+                    <div key={widget.id} className={`w-full ${heightClass} ${marginClass} relative ${widget.type === "notifications" ? "tv-gutter" : "overflow-hidden"}`}>
                         {renderWidget(widget)}
                     </div>
                 );
