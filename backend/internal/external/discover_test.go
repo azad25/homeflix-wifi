@@ -26,7 +26,7 @@ func TestDiscoverPlayer(t *testing.T) {
 	d := parseFixture(t, "/tv-series/watch/show?season=5&episode=6", `
  <meta property="og:title" content="Example Series">
  <meta property="og:description" content="Episode synopsis">
- <video poster="/poster.jpg">
+ <video poster="/poster.jpg"><track kind="subtitles" src="/track.bn.vtt" srclang="bn"><track kind="subtitles" src="https://other.org/no.vtt">
  <source src="https://media.example.org/server1/Season%2005/Show-S5E6-1080P.mp4">
  <source src="/server1/Season%2005/Show-S5E6-1080P.mp4">
  <source src="/second-720p.webm"></video>
@@ -38,7 +38,7 @@ func TestDiscoverPlayer(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	for _, e := range d.Entries {
-		if e.Season == nil || *e.Season != 5 || e.Episode == nil || *e.Episode != 6 || e.Description != "Episode synopsis" || e.PosterPath != "/poster.jpg" || e.Title != "Example Series" {
+		if len(e.Captions) != 1 || e.Captions[0].Language != "bn" || e.Season == nil || *e.Season != 5 || e.Episode == nil || *e.Episode != 6 || e.Description != "Episode synopsis" || e.PosterPath != "/poster.jpg" || e.Title != "Example Series" {
 			t.Fatalf("%+v", e)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 )
 
@@ -32,12 +33,35 @@ func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich) {
 }
 
 func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich) {
-	token := strings.TrimSpace(os.Getenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN"))
+	token, haveToken := os.LookupEnv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN")
+	dir, haveDir := os.LookupEnv("HOMEFLIX_EXTERNAL_DIR")
+	// Never combine credentials from different installations. An explicit
+	// environment setting (even empty) overrides the opt-in build file.
+	if !haveToken && !haveDir {
+		const file = ".env.isp.local"
+		st, err := os.Lstat(file)
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+			return
+		}
+		cfg, err := godotenv.Read(file)
+		if err != nil {
+			return
+		}
+		token, dir = cfg["HOMEFLIX_EXTERNAL_ADMIN_TOKEN"], cfg["HOMEFLIX_EXTERNAL_DIR"]
+	}
+	token = strings.TrimSpace(token)
 	if len(token) < 32 {
 		return
 	}
-	db, err := openCatalog(os.Getenv("HOMEFLIX_EXTERNAL_DIR"))
+	db, err := openCatalog(dir)
 	if err != nil {
+		log.Printf("External catalog disabled: %v", err)
+		return
+	}
+	if err := installPreset(db); err != nil {
+		if pool, e := db.DB(); e == nil {
+			pool.Close()
+		}
 		log.Printf("External catalog disabled: %v", err)
 		return
 	}
@@ -65,6 +89,9 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.POST("/:id/import", s.batch)
 	g.GET("/:id/items", s.items)
 	g.GET("/:id/items/:item/stream", s.stream)
+	g.POST("/:id/items/:item/stream", s.session(token))
+	g.DELETE("/:id/items/:item/stream", s.session(token))
+	g.GET("/:id/items/:item/subtitles", s.subtitles)
 }
 
 func guard(token string) gin.HandlerFunc {
@@ -83,7 +110,7 @@ func guard(token string) gin.HandlerFunc {
 			c.AbortWithStatus(403)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 && !canPlay(r, token) {
 			c.AbortWithStatus(401)
 			return
 		}
@@ -180,7 +207,19 @@ func (s *service) change(c *gin.Context) {
 			bad(c, "expected enabled flag")
 			return
 		} else {
-			err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
+			if *body.Enabled && !src.Enabled {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+				defer cancel()
+				res, e := s.get(ctx, src.Origin, "HEAD", "/", "")
+				if e != nil {
+					c.JSON(502, gin.H{"error": e.Error()})
+					return
+				}
+				res.Body.Close()
+				err = s.db.Model(&src).Updates(map[string]any{"enabled": true, "connected": time.Now().UTC()}).Error
+			} else {
+				err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
+			}
 		}
 	}
 	if err != nil {

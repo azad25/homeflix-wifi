@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import type { Selection } from "./ExternalPlayer";
 import { Button, Field, inputClass } from "../ui";
 
 export type Entry = {
   title: string;
+  captions?: { path: string; language: string }[];
   path: string;
   quality?: string;
   season?: number;
@@ -204,6 +206,7 @@ export default function ExternalCatalog({
   browse,
   refresh,
   probe,
+  play,
   artwork,
   preference,
 }: {
@@ -214,6 +217,7 @@ export default function ExternalCatalog({
   refresh: (id: number) => void;
   artwork: ArtLoader;
   preference: (v: string) => void;
+  play: (selection: Selection) => void;
   probe: (id: number, title: string) => void;
 }) {
   const mode = page.source.preference || "tmdb";
@@ -382,7 +386,7 @@ export default function ExternalCatalog({
                     </Button>
                   )}
                   {card.versions.map((v) => (
-                    <div className="flex gap-2 items-center" key={v.id}>
+                    <div className="flex flex-wrap gap-2 items-center" key={v.id}>
                       <div className="mr-auto min-w-0">
                         <strong>{v.quality || "Original"}</strong>
                         <p className="text-xs text-white/70">
@@ -395,9 +399,21 @@ export default function ExternalCatalog({
                         <p className="break-all text-xs text-white/60">{v.path}</p>
                       </div>
                       {enabled && (
-                        <Button size="sm" onClick={() => probe(v.id, v.title)}>
-                          Test stream
-                        </Button>
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => play({ item: v, preview: false })}
+                          >
+                            Play
+                          </Button>
+                          <Button size="sm" onClick={() => play({ item: v, preview: true })}>
+                            Preview
+                          </Button>
+                          <Button size="sm" onClick={() => probe(v.id, v.title)}>
+                            Test stream
+                          </Button>
+                        </>
                       )}
                     </div>
                   ))}
@@ -415,6 +431,8 @@ export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
   const [title, setTitle] = useState("");
   const [path, setPath] = useState("");
   const [details, setDetails] = useState({ poster_path: "", banner_path: "", description: "" });
+  const [captionPath, setCaptionPath] = useState("");
+  const [language, setLanguage] = useState("en");
   const [tmdb, setTmdb] = useState("");
   const [quality, setQuality] = useState("");
   const [episode, setEpisode] = useState(false);
@@ -471,6 +489,24 @@ export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
             />
           </Field>
         ))}
+        <Field label="Subtitle path (optional)">
+          <input
+            className={inputClass}
+            placeholder="/subtitles/example.srt"
+            value={captionPath}
+            onChange={(e) => setCaptionPath(e.target.value)}
+          />
+        </Field>
+        {captionPath && (
+          <Field label="Subtitle language code">
+            <input
+              className={inputClass}
+              placeholder="bn"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+            />
+          </Field>
+        )}
         {episode && (
           <>
             <Field label="Season">
@@ -500,6 +536,7 @@ export function ManualEntry({ review }: { review: (entry: Entry) => void }) {
           onClick={() =>
             review({
               ...details,
+              ...(captionPath ? { captions: [{ path: captionPath.trim(), language: language.trim() }] } : {}),
               title: title.trim(),
               path,
               quality,

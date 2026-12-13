@@ -244,9 +244,22 @@ func scanHTML(doc *goquery.Document, base *url.URL) discovery {
 		result.Entries = append(result.Entries, e)
 	}
 	doc.Find("video").Each(func(_ int, v *goquery.Selection) {
+		first := len(result.Entries)
 		poster := v.AttrOr("poster", "")
 		add(v.AttrOr("src", ""), "", poster, "", true)
 		v.Find("source").Each(func(_ int, n *goquery.Selection) { add(n.AttrOr("src", ""), "", poster, "", true) })
+		var tracks []Caption
+		v.Find("track").Each(func(_ int, n *goquery.Selection) {
+			kind := n.AttrOr("kind", "subtitles")
+			track := Caption{Path: local(n.AttrOr("src", ""), false), Language: n.AttrOr("srclang", "und")}
+			if (kind == "subtitles" || kind == "captions") && validCaption(track) && len(tracks) < 12 {
+				tracks = append(tracks, track)
+			}
+		})
+		for i := first; i < len(result.Entries); i++ {
+			result.Entries[i].Captions = tracks
+		}
+
 	})
 	add(meta("og:video"), "", "", "", true)
 	add(meta("og:video:url"), "", "", "", true)

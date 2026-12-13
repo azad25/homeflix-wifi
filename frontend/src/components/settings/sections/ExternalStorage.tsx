@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Server } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { Button, Field, Group, inputClass } from "../ui";
 
+import ExternalPlayer, { type Selection, type Playback } from "./ExternalPlayer";
+import ISPScanStatus from "./ISPScanStatus";
+import type { ScanStatus } from "@/lib/ispScan";
 import ExternalDiscovery from "./ExternalDiscovery";
 import ExternalCatalog, {
   ManualEntry,
@@ -18,6 +21,15 @@ type Source = { id: number; name: string; address: string; ip: string; enabled: 
 type Review = { new: Entry[]; skipped: number; local_movies: number; digest: string };
 const blank = { name: "", address: "", ip: "" };
 
+function externalBase() {
+  // Production builds may set NEXT_PUBLIC_API_URL to a Docker gateway. Keep
+  // admin credentials on the loopback tunnel when using the local settings UI.
+  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+    return new URL("http://" + window.location.hostname + ":8252");
+  }
+  return new URL(getApiUrl(), window.location.href);
+}
+
 export default function ExternalStorage() {
   const [open, setOpen] = useState(false);
   const [token, setToken] = useState("");
@@ -29,12 +41,40 @@ export default function ExternalStorage() {
   const [input, setInput] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
+  const [player, setPlayer] = useState<{ selection: Selection; playback: Playback } | null>(null);
+  const playerBox = useRef<HTMLDivElement>(null);
+  const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [stage, setStage] = useState("");
+  const scanning = scanStatus?.phase === "Scanning";
   const [notice, setNotice] = useState("");
 
   const safePage =
     !open || window.isSecureContext || ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
+  const cleanup = useRef<null | (() => Promise<void>)>(null);
+  const closing = useRef(Promise.resolve());
+  useEffect(
+    () => () => {
+      void cleanup.current?.();
+    },
+    [],
+  );
+  function closePlayer() {
+    setPlayer(null);
+    if (cleanup.current) {
+      closing.current = cleanup.current();
+      cleanup.current = null;
+    }
+    return closing.current;
+  }
+
   function clearSelection() {
+    void closePlayer();
+    controller.current?.abort();
+    controller.current = null;
+    setScanStatus(null);
+    setStage("");
     setSelected(null);
     setPage(null);
     setFilter(initialFilter);
@@ -42,8 +82,8 @@ export default function ExternalStorage() {
     setReview(null);
   }
 
-  async function request(path = "", method = "GET", body?: unknown, art = false) {
-    const base = new URL(getApiUrl(), window.location.href);
+  async function request(path = "", method = "GET", body?: unknown, art = false, signal?: AbortSignal) {
+    const base = externalBase();
     if (!["localhost", "127.0.0.1"].includes(base.hostname) && base.protocol !== "https:") {
       throw new Error("Use an SSH tunnel to localhost for private administration.");
     }
@@ -51,13 +91,13 @@ export default function ExternalStorage() {
       method,
       cache: "no-store",
       redirect: "error",
-      credentials: "omit",
+      credentials: path.endsWith("/stream") ? "include" : "omit",
       headers: {
         Authorization: "Bearer " + token.trim(),
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(20000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
     });
     if (!response.ok) {
       const message = (await response.json().catch(() => null))?.error;
@@ -109,18 +149,51 @@ export default function ExternalStorage() {
 
   async function submit(approve: boolean, raw = input) {
     if (!selected) return;
-    const value = raw.trim();
-    const batch = value.startsWith("/") ? { manifest: value } : { entries: JSON.parse(value) };
-    const result: Review = await request("/" + selected.id + (approve ? "/import" : "/review"), "POST", {
-      ...batch,
-      approval: approve ? review?.digest : undefined,
-    });
-    if (!approve) {
-      setReview(result);
-      return;
+    setStage(approve ? "Importing" : "Reviewing");
+    try {
+      const value = raw.trim();
+      const batch = value.startsWith("/") ? { manifest: value } : { entries: JSON.parse(value) };
+      const result: Review = await request("/" + selected.id + (approve ? "/import" : "/review"), "POST", {
+        ...batch,
+        approval: approve ? review?.digest : undefined,
+      });
+      if (!approve) {
+        setStage(result.new.length ? "Awaiting approval" : "No new entries");
+        setReview(result);
+        return;
+      }
+      await browse(selected, initialFilter, 1);
+      setReview(null);
+      setInput("");
+      setStage("Imported");
+      setNotice("Added " + result.new.length + " external entries. Local library unchanged.");
+    } catch (e) {
+      setStage("Failed");
+      throw e;
     }
-    await inspect(selected);
-    setNotice("Added " + result.new.length + " external entries. Local library unchanged.");
+  }
+
+  async function play(selection: Selection) {
+    if (!selected) return;
+    await closePlayer();
+    const root = "/" + selected.id + "/items/" + selection.item.id;
+    const path = root + "/stream";
+    await request(path, "POST");
+    cleanup.current = async () => {
+      try {
+        await request(path, "DELETE");
+      } catch {
+        /* Cookie expires independently. */
+      }
+    };
+    setPlayer({
+      selection,
+      playback: {
+        url: externalBase().origin + "/api/admin/external" + path,
+        caption: (i) => request(root + "/subtitles?track=" + i, "GET", undefined, true),
+      },
+    });
+    requestAnimationFrame(() => playerBox.current?.scrollIntoView({ block: "nearest" }));
   }
 
   function prepare(entries: Entry[]) {
@@ -172,9 +245,8 @@ export default function ExternalStorage() {
           ) : !sources ? (
             <>
               <p className="text-white/60">
-                Off by default. Set HOMEFLIX_EXTERNAL_ADMIN_TOKEN on the server to a random value of at least
-                32 characters and HOMEFLIX_EXTERNAL_DIR to a dedicated absolute directory. Restart the
-                backend. Use localhost over SSH. External entries are saved in a separate SQLite file.
+                The ISP build includes DhakaMovie as a disabled preset. Use the administrator token from
+                backend/.env.isp.local or your backend environment. The catalog uses a separate SQLite file.
               </p>
               <Field label="Administrator token">
                 <input
@@ -217,10 +289,11 @@ export default function ExternalStorage() {
                       run(async () => {
                         await request("/" + source.id, "PUT", { enabled: !source.enabled });
                         await load();
+                        if (!source.enabled) await inspect({ ...source, enabled: true });
                       })
                     }
                   >
-                    {source.enabled ? "Disable" : "Enable"}
+                    {source.enabled ? "Disable" : "Test & enable"}
                   </Button>
                   <Button
                     size="sm"
@@ -242,112 +315,145 @@ export default function ExternalStorage() {
                   {selected?.id === source.id && (
                     <div className="w-full min-w-0 space-y-3 rounded-xl bg-white/5 p-3">
                       <strong>ISP overview · {selected.name}</strong>
-                      {page && (
-                        <ExternalCatalog
-                          key={selected.id + "-" + page.source.preference}
-                          page={page}
-                          filter={filter}
-                          enabled={selected.enabled}
-                          browse={(f, n) => run(() => browse(selected, f, n))}
-                          refresh={(id) =>
-                            run(async () => {
-                              await request("/" + selected.id + "/items/" + id + "/metadata", "POST");
-                              await browse(selected, filter, page.page);
-                              setNotice("TMDB details saved in the external catalog.");
-                            })
-                          }
-                          preference={(value) =>
-                            run(async () => {
-                              await request("/" + selected.id, "PUT", { preference: value });
-                              setReview(null);
-                              await browse(selected, initialFilter, 1);
-                            })
-                          }
-                          artwork={(id, asset) =>
-                            request(
-                              "/" + selected.id + "/items/" + id + "/art/" + asset,
-                              "GET",
-                              undefined,
-                              true,
-                            )
-                          }
-                          probe={(id, title) =>
-                            run(async () => {
-                              const result = await request(
-                                "/" + selected.id + "/items/" + id + "/probe",
-                                "POST",
-                              );
-                              await browse(selected, filter, page.page);
-                              setNotice(
-                                title +
-                                  (result.passed
-                                    ? " returned all 1,024 requested bytes."
-                                    : " failed the byte-range test."),
-                              );
-                            })
-                          }
-                        />
-                      )}
+                      <ISPScanStatus
+                        enabled={selected.enabled}
+                        status={scanStatus}
+                        onStop={() => controller.current?.abort()}
+                        stage={stage}
+                        imported={page?.source.last_import}
+                      />
+                      <div ref={playerBox}>
+                        {player && (
+                          <ExternalPlayer
+                            selection={player.selection}
+                            playback={player.playback}
+                            onClose={() => void closePlayer()}
+                          />
+                        )}
+                      </div>
+                      <fieldset disabled={scanning} className="min-w-0">
+                        {page && (
+                          <ExternalCatalog
+                            key={selected.id + "-" + page.source.preference}
+                            page={page}
+                            play={(selection) => run(() => play(selection))}
+                            filter={filter}
+                            enabled={selected.enabled}
+                            browse={(f, n) => run(() => browse(selected, f, n))}
+                            refresh={(id) =>
+                              run(async () => {
+                                await request("/" + selected.id + "/items/" + id + "/metadata", "POST");
+                                await browse(selected, filter, page.page);
+                                setNotice("TMDB details saved in the external catalog.");
+                              })
+                            }
+                            preference={(value) =>
+                              run(async () => {
+                                await request("/" + selected.id, "PUT", { preference: value });
+                                setReview(null);
+                                await browse(selected, initialFilter, 1);
+                              })
+                            }
+                            artwork={(id, asset) =>
+                              request(
+                                "/" + selected.id + "/items/" + id + "/art/" + asset,
+                                "GET",
+                                undefined,
+                                true,
+                              )
+                            }
+                            probe={(id, title) =>
+                              run(async () => {
+                                const result = await request(
+                                  "/" + selected.id + "/items/" + id + "/probe",
+                                  "POST",
+                                );
+                                await browse(selected, filter, page.page);
+                                setNotice(
+                                  title +
+                                    (result.passed
+                                      ? " returned all 1,024 requested bytes."
+                                      : " failed the byte-range test."),
+                                );
+                              })
+                            }
+                          />
+                        )}
+                      </fieldset>
                       {selected.enabled && (
                         <>
                           <h4 className="pt-3 font-medium">Scan and import</h4>
                           <ExternalDiscovery
-                            scan={async (path) => {
-                              setBusy(true);
+                            progress={(status, ctrl) => {
+                              controller.current = ctrl;
+                              setScanStatus(status);
+                              setStage("");
+                            }}
+                            scan={async (path, signal) => {
                               setReview(null);
                               setNotice("");
-                              try {
-                                return await request("/" + selected.id + "/discover", "POST", { page: path });
-                              } finally {
-                                setBusy(false);
-                              }
+                              return request(
+                                "/" + selected.id + "/discover",
+                                "POST",
+                                { page: path },
+                                false,
+                                signal,
+                              );
                             }}
                             review={prepare}
                           />
-                          <ManualEntry review={(entry) => prepare([entry])} />
-                          <Field
-                            label="Catalog JSON or same-server manifest path"
-                            hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
-                          >
-                            <textarea
-                              className={inputClass}
-                              rows={3}
-                              value={input}
-                              placeholder={'[{"title":"Sample","path":"/media/sample.mp4"}]'}
-                              onChange={(e) => {
-                                setInput(e.target.value);
-                                setReview(null);
-                              }}
-                            />
-                          </Field>
-                          <Button disabled={!input.trim()} onClick={() => run(() => submit(false))}>
-                            Scan & review entries
-                          </Button>
-                          {review && (
-                            <div className="space-y-2">
-                              <p>
-                                {review.new.length} new · {review.skipped} repeated paths ·{" "}
-                                {review.local_movies} local movie matches
-                              </p>
-                              <ul className="max-h-44 overflow-auto break-all text-xs text-white/65">
-                                {review.new.map((e) => (
-                                  <li key={e.path}>
-                                    {e.title} {e.episode ? "S" + e.season + " E" + e.episode : ""} {e.quality}{" "}
-                                    {e.tmdb_id ? " · TMDB " + e.tmdb_id : ""} · {e.path}
-                                    {e.poster_path && <div>Poster · {e.poster_path}</div>}
-                                    {e.banner_path && <div>Banner · {e.banner_path}</div>}
-                                  </li>
-                                ))}
-                              </ul>
-                              <Button
-                                variant="primary"
-                                disabled={!review.new.length}
-                                onClick={() => run(() => submit(true))}
-                              >
-                                Add reviewed entries to external catalog
-                              </Button>
-                            </div>
-                          )}
+                          <fieldset disabled={scanning} className="space-y-3">
+                            <ManualEntry review={(entry) => prepare([entry])} />
+                            <Field
+                              label="Catalog JSON or same-server manifest path"
+                              hint="Up to 500 entries per batch. Use an authorized feed or enter titles manually."
+                            >
+                              <textarea
+                                className={inputClass}
+                                rows={3}
+                                value={input}
+                                placeholder={'[{"title":"Sample","path":"/media/sample.mp4"}]'}
+                                onChange={(e) => {
+                                  setStage("");
+                                  setInput(e.target.value);
+                                  setReview(null);
+                                }}
+                              />
+                            </Field>
+                            <Button disabled={!input.trim()} onClick={() => run(() => submit(false))}>
+                              Scan & review entries
+                            </Button>
+                            {review && (
+                              <div className="space-y-2">
+                                <p>
+                                  {review.new.length} new · {review.skipped} repeated paths ·{" "}
+                                  {review.local_movies} local movie matches
+                                </p>
+                                <ul className="max-h-44 overflow-auto break-all text-xs text-white/65">
+                                  {review.new.map((e) => (
+                                    <li key={e.path}>
+                                      {e.title} {e.episode ? "S" + e.season + " E" + e.episode : ""}{" "}
+                                      {e.quality} {e.tmdb_id ? " · TMDB " + e.tmdb_id : ""} · {e.path}
+                                      {e.captions?.map((t, i) => (
+                                        <div key={i}>
+                                          Subtitles · {t.language} · {t.path}
+                                        </div>
+                                      ))}
+                                      {e.poster_path && <div>Poster · {e.poster_path}</div>}
+                                      {e.banner_path && <div>Banner · {e.banner_path}</div>}
+                                    </li>
+                                  ))}
+                                </ul>
+                                <Button
+                                  variant="primary"
+                                  disabled={!review.new.length}
+                                  onClick={() => run(() => submit(true))}
+                                >
+                                  Add reviewed entries to external catalog
+                                </Button>
+                              </div>
+                            )}
+                          </fieldset>
                         </>
                       )}
                     </div>

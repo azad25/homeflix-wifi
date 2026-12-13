@@ -6,7 +6,15 @@ This first server release adds a separate administrator catalog below Cloud Stor
 
 Source settings, entries and TMDB details live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. The only library access is a SELECT for movie TMDB matches when IDs are supplied. The external service receives a lookup function, not a HomeFlix database handle. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
 
-## Enable privately
+## Build the ISP branch on Ubuntu
+
+In a separate checkout of `release/v5.5.1-isp`, run `bash scripts/build-isp.sh` as the HomeFlix service user. This tests the external package and builds the backend and web app. It leaves running services and network routes alone. With no external settings already supplied, it creates a private `backend/.env.isp.local` (mode 600) with a random token and a separate catalog directory under `${XDG_DATA_HOME:-$HOME/.local/share}/homeflix/external`. Rebuilds preserve the file.
+
+Start `./homeflix-server` from `backend/` and `npm start` from `frontend/` when their ports are available. For a test installation, keep the main HomeFlix data and configuration separate from production. Follow steps 2 and 3 below using the generated token. Select **Test & enable** beside DhakaMovie and open **ISP overview**.
+
+On first configured startup the external catalog gets a disabled preset for `https://dhakamovie.com` at `172.17.50.240`. It makes no connection until requested. Removing it persists across restarts. Set `HOMEFLIX_EXTERNAL_PRESET=off` before first startup to skip it. The backend needs a working ISP route even after reboots.
+
+## Manual configuration and private access
 
 1. Generate a private secret with `openssl rand -hex 32`. Set it as `HOMEFLIX_EXTERNAL_ADMIN_TOKEN` in the backend service environment (production Compose reads `config/backend.env`). Keep it out of Git, logs and frontend environment variables. Set `HOMEFLIX_EXTERNAL_DIR` to a dedicated absolute directory outside media and cleanup paths, writable by the backend process. For example, use `/var/lib/homeflix-external` and, in Docker, mount a separate persistent volume there. Do not set it to a database file or reuse a library directory. Restart the backend with both settings. Use a separate secret per installation.
 2. For plain HTTP servers, forward both ports from your computer with `ssh -N -L 3008:127.0.0.1:3008 -L 8252:127.0.0.1:8252 user@server`. Open http://localhost:3008/settings?tab=storage and select **Manage**. The direct API must be reachable on localhost:8252. Keep the admin path out of public proxies and tunnels. Requests from non-private peers or with common proxy headers are rejected. This is defense in depth, not a substitute for firewall rules. If a proxy strips all forwarding headers, the application may see only its local address.
@@ -35,6 +43,8 @@ Under **ISP overview → Scan and import**, enter a catalog, detail or player pa
 
 ## ISP overview
 
+**ISP scan status** shows the current page, elapsed time, pages checked, videos found, failures and remaining links. Start with **Scan page**. For a batch, choose **Scan linked pages** and then **Scan up to 10 linked pages**. A batch stops at three failures or 100 unique videos. **Stop scan** cancels the active request and retains earlier results for review. Completed refers to the requested batch only. Partial indicates incomplete checks. Review and approval have their own status. Keep the overview open during discovery. Only approved imports and their summary persist across sessions.
+
 Expand a server to see **Content status**, **Scanned library** and **Scan and import** together. Each overview counts all approved imports for that source, including when the current search is filtered. Movies and episodes count grouped titles. Versions count individual video paths. The setup timestamp reflects the initial HTTPS test only. The last approved scan reflects one manual batch, not a provider-wide crawl. Overview totals for artwork count references, not verified images.
 
 Choose a metadata preference per source.
@@ -51,10 +61,16 @@ Search the full source by imported title or loaded TMDB name. The panel returns 
 
 Expand **Details** and choose **Load TMDB details** to fetch metadata for a title using the configured server integration. This sends the ID (and episode numbers where relevant) to TMDB. The separate catalog keeps the synopsis, language, genre, rating, runtime, release date and artwork references. The browser loads selected TMDB artwork directly from image.tmdb.org. Failed refreshes preserve the last successful response. Importing a catalog makes no TMDB requests.
 
-**Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback. There is no unattended site crawl, background synchronization, client player integration, subtitle processing or external preview generation in this phase.
+**Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback.
 
-Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Unset the token and restart to disable the feature without deleting external data.
+Use **Play** on the desired version to stream the original video with browser-native decoding and seeking. **Preview** plays a short muted segment from the stream. Neither action generates a video file. Playback uses a time-limited HttpOnly cookie. Browser codec support determines which versions play. The Android TV app and main library are unchanged.
+
+Static HTML tracks or a manifest field such as `"captions":[{"language":"bn","path":"/film.bn.srt"}]` can supply up to 12 same-server UTF-8 SRT or WebVTT tracks. Each is limited to 2 MiB.
+
+Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Move any generated credentials file outside the checkout, unset the token in the service and backend environment, and restart to disable the feature without deleting external data.
 
 ## Verification
 
 Run `go test ./internal/external ./internal/api/...` from backend. The tests use temporary on-disk SQLite databases and a fake provider. From frontend run `npx tsc --noEmit` and `npx eslint src/components/settings/sections/External{Storage,Catalog}.tsx`.
+
+Run `node --test frontend/tests/ispScan.test.mjs` from the repository root for scan progress and cancellation tests. With FFmpeg installed, run `go test -tags integration ./internal/external` from the backend for synthetic streaming and seeking.

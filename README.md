@@ -88,6 +88,8 @@ from the repository folder.
 
 ## Configuration
 
+See [Optional ISP storage](docs/external-media.md) for the separate build, private setup, scan status and streaming controls.
+
 Put these in `backend/.env` or in the service's environment:
 
 | Variable | Purpose |

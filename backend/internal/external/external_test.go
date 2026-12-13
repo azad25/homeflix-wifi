@@ -78,8 +78,9 @@ func TestExternalLifecycle(t *testing.T) {
 	}
 	token := strings.Repeat("x", 40)
 	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", token)
+	t.Setenv("HOMEFLIX_EXTERNAL_PRESET", "off")
 	calls := 0
-	feed := `[{"title":"Film","tmdb_id":123,"description":"Sample overview","banner_path":"/cover.jpg","poster_path":"/bad.svg","path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
+	feed := `[{"title":"Film","captions":[{"path":"/film.srt","language":"bn"}],"tmdb_id":123,"description":"Sample overview","banner_path":"/cover.jpg","poster_path":"/bad.svg","path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
 	register(router.Group("/api"), lookup, func(ctx context.Context, o Origin, method, path, r string) (*http.Response, error) {
 		calls++
 		res := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(feed))}
@@ -103,6 +104,8 @@ func TestExternalLifecycle(t *testing.T) {
 			res.Body = io.NopCloser(strings.NewReader("<svg></svg>"))
 		case "/4K.mp4":
 			res.StatusCode = 200
+		case "/film.srt":
+			res.Body = io.NopCloser(strings.NewReader("1\n00:00:01,000 --> 00:00:02,500\nবাংলা\n"))
 		case "/film.mp4":
 			if r == "bytes=0-1023" {
 				res.StatusCode = 206
@@ -252,6 +255,24 @@ func TestExternalLifecycle(t *testing.T) {
 		t.Fatal("previous TMDB details lost")
 	}
 	stream := "/1/items/1/stream"
+	grant := call("POST", stream, "", 204).Result().Cookies()[0]
+	if !grant.HttpOnly || grant.Path != "/api/admin/external"+stream || strings.Contains(grant.Value, token) {
+		t.Fatal("unsafe playback cookie")
+	}
+	creds := grant.Name + "=" + grant.Value
+	call("GET", stream, "", 206, "Authorization", "", "Cookie", creds, "Range", "bytes=1-2")
+	call("GET", "/1/items/2/stream", "", 401, "Authorization", "", "Cookie", creds)
+	call("GET", "/1/browse", "", 401, "Authorization", "", "Cookie", creds)
+	call("POST", stream, "", 401, "Authorization", "", "Cookie", creds)
+	call("GET", stream, "", 403, "Authorization", "", "Cookie", creds, "X-Forwarded-For", "192.168.1.10")
+	if call("DELETE", stream, "", 204).Result().Cookies()[0].MaxAge >= 0 {
+		t.Fatal("cookie not removed")
+	}
+	if got := call("GET", "/1/items/1/subtitles?track=0", "", 200).Body.String(); !strings.Contains(got, "বাংলা") {
+		t.Fatal(got)
+	}
+	call("GET", "/1/items/1/subtitles?track=1", "", 404)
+
 	call("GET", stream, "", 416, "Range", "bytes=1-2,5-6")
 	w := call("GET", stream, "", 206, "Range", "bytes=1-2")
 	if w.Body.String() != "ab" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Content-Range") != "bytes 1-2/10" {

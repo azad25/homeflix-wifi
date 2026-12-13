@@ -27,20 +27,21 @@ type Source struct {
 func (Source) TableName() string { return "external_sources" }
 
 type Entry struct {
-	Runtime     int     `json:"runtime,omitempty"`
-	Rating      float64 `json:"rating,omitempty"`
-	Genres      string  `json:"genres,omitempty"`
-	Language    string  `json:"language,omitempty"`
-	Description string  `json:"description,omitempty"`
-	PosterPath  string  `json:"poster_path,omitempty"`
-	BannerPath  string  `json:"banner_path,omitempty"`
-	Title       string  `json:"title"`
-	Path        string  `json:"path" gorm:"uniqueIndex:idx_external_path"`
-	Year        int     `json:"year,omitempty"`
-	TMDB        int     `json:"tmdb_id,omitempty"`
-	Season      *int    `json:"season,omitempty"`
-	Episode     *int    `json:"episode,omitempty"`
-	Quality     string  `json:"quality,omitempty"`
+	Captions    []Caption `json:"captions,omitempty" gorm:"serializer:json"`
+	Runtime     int       `json:"runtime,omitempty"`
+	Rating      float64   `json:"rating,omitempty"`
+	Genres      string    `json:"genres,omitempty"`
+	Language    string    `json:"language,omitempty"`
+	Description string    `json:"description,omitempty"`
+	PosterPath  string    `json:"poster_path,omitempty"`
+	BannerPath  string    `json:"banner_path,omitempty"`
+	Title       string    `json:"title"`
+	Path        string    `json:"path" gorm:"uniqueIndex:idx_external_path"`
+	Year        int       `json:"year,omitempty"`
+	TMDB        int       `json:"tmdb_id,omitempty"`
+	Season      *int      `json:"season,omitempty"`
+	Episode     *int      `json:"episode,omitempty"`
+	Quality     string    `json:"quality,omitempty"`
 }
 type Item struct {
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
@@ -95,6 +96,14 @@ func (s *service) review(src Source, entries []Entry) (Review, error) {
 	tmdb := []int{}
 	for i := range entries {
 		e := &entries[i]
+		if len(e.Captions) > 12 {
+			return r, fmt.Errorf("too many captions for entry %d", i+1)
+		}
+		for _, track := range e.Captions {
+			if !validCaption(track) {
+				return r, fmt.Errorf("invalid caption for entry %d", i+1)
+			}
+		}
 		e.Title = strings.TrimSpace(e.Title)
 		e.Description = strings.TrimSpace(e.Description)
 		for _, asset := range []string{e.PosterPath, e.BannerPath} {

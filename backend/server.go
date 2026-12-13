@@ -20,6 +20,7 @@ import (
 	"homeflix-backend/internal/api"
 	"homeflix-backend/internal/config"
 	"homeflix-backend/internal/database"
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/music"
 	"homeflix-backend/internal/scanner"
@@ -313,7 +314,7 @@ func main() {
 		// disconnects still cancel the request context.
 		// Long-lived cast connections (TV WebSocket, status SSE) too.
 		// TV app update downloads/uploads can be slow on weak Wi-Fi.
-		if strings.HasPrefix(c.Request.URL.Path, "/api/stream/") || strings.HasPrefix(c.Request.URL.Path, "/api/cast/") ||
+		if external.IsVideoRequest(c.Request) || strings.HasPrefix(c.Request.URL.Path, "/api/stream/") || strings.HasPrefix(c.Request.URL.Path, "/api/cast/") ||
 			strings.HasPrefix(c.Request.URL.Path, "/api/app/tv/download/") || c.Request.URL.Path == "/api/admin/app/tv/upload" ||
 			c.Request.URL.Path == "/api/admin/app/tv/fetch" ||
 			strings.HasPrefix(c.Request.URL.Path, "/api/livetv/p/") ||
@@ -331,7 +332,7 @@ func main() {
 	// Playback activity for the governor: direct play, HLS and Live TV.
 	r.Use(func(c *gin.Context) {
 		p := c.Request.URL.Path
-		isStream := (strings.HasPrefix(p, "/api/stream/") && !strings.HasSuffix(p, "/info") && c.Request.Method == http.MethodGet) ||
+		isStream := external.IsVideoRequest(c.Request) || (strings.HasPrefix(p, "/api/stream/") && !strings.HasSuffix(p, "/info") && c.Request.Method == http.MethodGet) ||
 			strings.HasPrefix(p, "/api/livetv/p/")
 		if !isStream {
 			c.Next()
@@ -350,14 +351,14 @@ func main() {
 	r.Use(api.Gzip())
 
 	// CORS middleware with optimizations
-	r.Use(cors.New(cors.Config{
+	r.Use(external.PlayerCORS(cors.New(cors.Config{
 		AllowOrigins:     []string{"*"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-User-ID", "x-user-id", "X-Session-ID", "x-session-id", "Range", "Cache-Control", "Pragma", "Expires", "X-Cast-Sender"},
 		ExposeHeaders:    []string{"Content-Length", "Content-Range", "Accept-Ranges", "Content-Type", "X-Cache", "Connection"},
 		AllowCredentials: false,          // Set to false when using wildcard origin
 		MaxAge:           12 * time.Hour, // Cache preflight for 12 hours
-	}))
+	})))
 
 	// Start news service
 	newsService.Start()

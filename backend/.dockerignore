@@ -19,3 +19,5 @@ optimized/
 backdrops/
 logos/
 alac_audio/
+
+.env.isp.local
