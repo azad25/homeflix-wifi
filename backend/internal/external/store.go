@@ -89,6 +89,7 @@ func openCatalog(dir string) (*gorm.DB, error) {
 		"CREATE INDEX IF NOT EXISTS idx_external_pending ON external_titles(coalesce(auto_after,0),year DESC,id DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_external_series_tmdb ON external_titles(source_id,tmdb,season,episode)",
 		"CREATE INDEX IF NOT EXISTS idx_external_series_title ON external_titles(source_id,lower(trim(title)),coalesce(year,0),season,episode)",
+		"CREATE INDEX IF NOT EXISTS idx_external_metadata_logo ON external_metadata(coalesce(logo,''),date)",
 	} {
 		if err := catalog.Exec(index).Error; err != nil {
 			conn.Close()

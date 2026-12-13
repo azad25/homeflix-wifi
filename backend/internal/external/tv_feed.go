@@ -8,6 +8,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// visibleTo is the source condition for virtual IDs: Android TV needs the
+// "Include in TV feed" switch, the web app only "Show in HomeFlix".
+func visibleTo(tv bool) string {
+	if tv {
+		return "enabled AND published AND tv"
+	}
+	return "enabled AND published"
+}
+
+// The web app shows these local lists as they are. ISP saved titles and
+// unfinished ISP titles join them instead of separate ISP rows.
+func webFeed(path string) bool {
+	switch path {
+	case "mylist", "playback/recently-watched", "playback/recent", "playback/continue":
+		return true
+	}
+	return false
+}
+
 func tvFeed(path string) bool {
 	switch path {
 	case "media", "media/movies", "media/tv-shows", "media/search", "media/genre/:genre", "series", "mylist", "playback/recently-watched", "playback/recent", "playback/continue",
@@ -72,9 +91,19 @@ func (w *tvArray) Write(data []byte) (int, error) {
 	return len(data), err
 }
 
-func (b tvBridge) feed(c *gin.Context, path string) {
+func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
+	saved := path == "mylist"
+	recent := strings.HasPrefix(path, "playback/")
+	// Web Continue Watching follows the source's Home screen switch.
+	scope := "s.tv"
+	if !tv {
+		scope = "s.published"
+		if recent {
+			scope = "s.home"
+		}
+	}
 	var sources []Source
-	if b.db.Where("enabled AND published AND tv AND coalesce(offline,0)=0").Find(&sources).Error != nil || len(sources) == 0 {
+	if b.db.Table("external_sources s").Where("s.enabled AND s.published AND coalesce(s.offline,0)=0 AND "+scope).Find(&sources).Error != nil || len(sources) == 0 {
 		return
 	}
 	src := map[uint]Source{}
@@ -89,10 +118,8 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 	if offset < 0 || offset > 1000000 {
 		return
 	}
-	db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON t.source_id=s.id AND "+activeSources+" AND s.tv").Joins(autoJoin).Where("t.id<=?", tvMaxItem)
+	db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON t.source_id=s.id AND "+activeSources+" AND "+scope).Joins(autoJoin).Where("t.id<=?", tvMaxItem)
 	series := path == "series" || path == "media/tv-shows"
-	saved := path == "mylist"
-	recent := strings.HasPrefix(path, "playback/")
 	if path == "media" {
 		switch c.Query("type") {
 		case "", "movie":
@@ -220,7 +247,7 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 	}
 	extra := make([]gin.H, 0, len(rows))
 	for i, v := range views {
-		if !src[v.SourceID].Visibility.TV {
+		if _, ok := src[v.SourceID]; !ok {
 			continue
 		}
 		sid := tvID(v.ID) + 1
@@ -250,7 +277,14 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 		if saved {
 			m = gin.H{"id": id, "media_id": id, "media_type": m["type"], "user_id": 1, "added_at": tvTime(v.SavedAt), "media": m}
 		} else if recent {
-			m = gin.H{"id": id, "media_id": id, "user_id": "1", "last_watched_at": tvTime(v.Played), "progress_seconds": v.Position, "duration_seconds": v.Duration, "media": m}
+			// Fields for both the recently-watched shape and the web Continue Watching shape.
+			pct := 0.0
+			if v.Duration > 0 {
+				pct = float64(v.Position) * 100 / float64(v.Duration)
+			}
+			at := tvTime(v.Played)
+			m = gin.H{"id": id, "media_id": id, "user_id": "1", "last_watched_at": at, "progress_seconds": v.Position, "duration_seconds": v.Duration,
+				"last_watched": at, "position": v.Position, "duration": v.Duration, "progress": pct, "completed": false, "media": m}
 		}
 		extra = append(extra, m)
 	}

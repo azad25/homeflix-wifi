@@ -29,6 +29,8 @@ type Metadata struct {
 	Genres    string  `json:"genres"`
 	Language  string  `json:"language"`
 	Date      string  `json:"date"`
+	// TMDB title logo path, or "-" when TMDB has none. Filled in the background.
+	Logo string `json:"-"`
 }
 
 func (Metadata) TableName() string { return "external_metadata" }

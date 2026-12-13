@@ -29,7 +29,20 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 	api := r.Group("/api")
 	{
 		// The external catalog never receives the library's writable DB handle.
-		suggestions := external.RegisterTV(api, tvLocalCatalog(db), func(ids []int) ([]int, error) {
+		catalog := tvLocalCatalog(db)
+		catalog.Logo = tmdbLogo(tmdbService)
+		// ISP versions use the same stream decision and HLS pipeline as local
+		// files; ffmpeg reads them back through this server's on-demand proxy.
+		play := &external.PlayHook{}
+		catalog.Play = play
+		handlers.RemoteMedia = func(c *gin.Context, id uint64) (string, string, bool) {
+			if play.Find == nil {
+				return "", "", false
+			}
+			p, ok := play.Find(c, id)
+			return p.Title, loopbackBase() + p.Path, ok
+		}
+		suggestions := external.RegisterTV(api, catalog, func(ids []int) ([]int, error) {
 			var matches []int
 			err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
 			return matches, err

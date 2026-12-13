@@ -2,11 +2,15 @@ package external
 
 import (
 	"io"
+	"log"
 	"mime"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -74,20 +78,32 @@ func (s *service) stream(c *gin.Context) {
 	}
 	res, err := s.get(c.Request.Context(), src.Origin, http.MethodGet, item.Path, r)
 	if err != nil {
-		c.Status(502)
+		if c.Request.Context().Err() == nil {
+			streamFail(c, item, err.Error())
+		}
 		return
 	}
 	defer res.Body.Close()
-	kind, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || !strings.HasPrefix(kind, "video/") || (r == "" && res.StatusCode != 200) {
-		c.Status(502)
+	kind, ok := videoType(res.Header.Get("Content-Type"), item.Path)
+	if !ok {
+		streamFail(c, item, "not a video response ("+res.Header.Get("Content-Type")+")")
+		return
+	}
+	if r == "bytes=0-" && res.StatusCode == 200 {
+		// The provider ignored Range for a whole-file request: relay it as a
+		// plain 200, which players accept. Never for a later offset, since that
+		// would mean pulling the skipped part of the file through the server.
+		r = ""
+	}
+	if r == "" && res.StatusCode != 200 {
+		streamFail(c, item, "unexpected status "+strconv.Itoa(res.StatusCode))
 		return
 	}
 	var body io.Reader = res.Body
 	if r != "" {
 		n := rangeLength(r, res.Header.Get("Content-Range"))
 		if res.StatusCode != 206 || n < 1 || (res.ContentLength > 0 && res.ContentLength != n) {
-			c.Status(502)
+			streamFail(c, item, "provider ignored or changed the byte range ("+strconv.Itoa(res.StatusCode)+")")
 			return
 		}
 		body = io.LimitReader(res.Body, n)
@@ -102,5 +118,51 @@ func (s *service) stream(c *gin.Context) {
 		c.Header("Accept-Ranges", "bytes")
 	}
 	c.Status(res.StatusCode)
-	_, _ = io.Copy(c.Writer, body)
+	buf := copyBuffers.Get().(*[]byte)
+	defer copyBuffers.Put(buf)
+	_, _ = io.CopyBuffer(c.Writer, body, *buf)
+}
+
+// Larger copy chunks cut per-write overhead on long video streams. Memory only.
+var copyBuffers = sync.Pool{New: func() any { b := make([]byte, 256<<10); return &b }}
+
+// Some file servers label video as a download. Accept that only for a known
+// video file extension, and never relay HTML or other active content.
+func videoType(header, filePath string) (string, bool) {
+	kind, _, err := mime.ParseMediaType(header)
+	if err == nil && strings.HasPrefix(kind, "video/") {
+		return kind, true
+	}
+	if header != "" && err != nil {
+		return "", false
+	}
+	switch kind {
+	case "", "application/octet-stream", "binary/octet-stream", "application/x-matroska", "application/mp4", "application/force-download", "application/download":
+	default:
+		return "", false
+	}
+	switch strings.ToLower(path.Ext(filePath)) {
+	case ".mp4", ".m4v":
+		return "video/mp4", true
+	case ".mkv":
+		return "video/x-matroska", true
+	case ".webm":
+		return "video/webm", true
+	case ".mov":
+		return "video/quicktime", true
+	}
+	return "", false
+}
+
+var lastStreamLog sync.Map
+
+// Say why a provider file could not be relayed, at most once a minute per item,
+// so the server log explains titles that list but do not play.
+func streamFail(c *gin.Context, item Item, reason string) {
+	now := time.Now()
+	if t, ok := lastStreamLog.Load(item.ID); !ok || now.Sub(t.(time.Time)) > time.Minute {
+		lastStreamLog.Store(item.ID, now)
+		log.Printf("isp stream: item %d (%s): %s", item.ID, path.Base(item.Path), reason)
+	}
+	c.Status(502)
 }

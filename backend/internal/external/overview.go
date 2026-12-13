@@ -3,10 +3,8 @@ package external
 import (
 	"context"
 	"io"
-	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -63,8 +61,8 @@ func (s *service) probe(c *gin.Context) {
 	res, err := s.get(ctx, src.Origin, "GET", item.Path, "bytes=0-1023")
 	if err == nil {
 		defer res.Body.Close()
-		kind, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-		if res.StatusCode == 206 && strings.HasPrefix(kind, "video/") && rangeLength("bytes=0-1023", res.Header.Get("Content-Range")) == 1024 {
+		_, video := videoType(res.Header.Get("Content-Type"), item.Path)
+		if res.StatusCode == 206 && video && rangeLength("bytes=0-1023", res.Header.Get("Content-Range")) == 1024 {
 			n, err := io.CopyN(io.Discard, res.Body, 1024)
 			passed = err == nil && n == 1024
 		}

@@ -73,21 +73,27 @@ func GetStreamInfo(profileService *services.StreamProfileService, hlsService *se
 			return
 		}
 
-		media, err := mediaService.GetMediaByID(uint(id))
+		media, remote, err := playbackMedia(c, mediaService, profileService, id)
+		if remote && media == nil {
+			remoteUnavailable(c)
+			return
+		}
+		if !remote {
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Media not found"})
+				return
+			}
+			if media.FilePath == "" {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Media file path not available"})
+				return
+			}
+			if _, err := os.Stat(media.FilePath); os.IsNotExist(err) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found on disk"})
+				return
+			}
+			err = profileService.EnsureProfile(media)
+		}
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Media not found"})
-			return
-		}
-		if media.FilePath == "" {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Media file path not available"})
-			return
-		}
-		if _, err := os.Stat(media.FilePath); os.IsNotExist(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Media file not found on disk"})
-			return
-		}
-
-		if err := profileService.EnsureProfile(media); err != nil {
 			// Probe failed - let the player fall back to the legacy direct URL
 			c.JSON(http.StatusOK, gin.H{
 				"strategy": "direct",
@@ -148,12 +154,19 @@ func GetHLSPlaylist(profileService *services.StreamProfileService, hlsService *s
 			return
 		}
 
-		media, err := mediaService.GetMediaByID(uint(id))
-		if err != nil {
+		media, remote, err := playbackMedia(c, mediaService, profileService, id)
+		if remote && media == nil {
+			remoteUnavailable(c)
+			return
+		}
+		if !remote && err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Media not found"})
 			return
 		}
-		if err := profileService.EnsureProfile(media); err != nil {
+		if !remote {
+			err = profileService.EnsureProfile(media)
+		}
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to probe media: " + err.Error()})
 			return
 		}
@@ -221,12 +234,19 @@ func GetHLSSegment(profileService *services.StreamProfileService, hlsService *se
 			contentType = "video/mp4"
 		}
 
-		media, err := mediaService.GetMediaByID(uint(id))
-		if err != nil {
+		media, remote, err := playbackMedia(c, mediaService, profileService, id)
+		if remote && media == nil {
+			remoteUnavailable(c)
+			return
+		}
+		if !remote && err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Media not found"})
 			return
 		}
-		if err := profileService.EnsureProfile(media); err != nil {
+		if !remote {
+			err = profileService.EnsureProfile(media)
+		}
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to probe media: " + err.Error()})
 			return
 		}

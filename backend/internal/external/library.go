@@ -89,33 +89,37 @@ func (s *service) libraryRoutes(api *gin.RouterGroup) {
 }
 
 type viewerItem struct {
-	Actors      string   `json:"actors,omitempty"`
-	Directors   string   `json:"directors,omitempty"`
-	Date        string   `json:"release_date,omitempty"`
-	Added       int64    `json:"added,omitempty"`
-	TMDB        int      `json:"-"`
-	ID          uint     `json:"id"`
-	SourceID    uint     `json:"source_id"`
-	Provider    string   `json:"provider"`
-	Title       string   `json:"title"`
-	Year        int      `json:"year"`
-	Season      *int     `json:"season,omitempty"`
-	Episode     *int     `json:"episode,omitempty"`
-	Quality     string   `json:"quality,omitempty"`
-	Format      string   `json:"format,omitempty"`
-	Rating      float64  `json:"rating,omitempty"`
-	Genres      string   `json:"genres,omitempty"`
-	Runtime     int      `json:"runtime,omitempty"`
-	Language    string   `json:"language,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Poster      string   `json:"poster,omitempty"`
-	Banner      string   `json:"banner,omitempty"`
-	Captions    []string `json:"captions,omitempty"`
-	Saved       bool     `json:"saved"`
-	SavedAt     int64    `json:"-"`
-	Position    int      `json:"position"`
-	Duration    int      `json:"duration"`
-	Played      int64    `json:"played"`
+	Actors      string  `json:"actors,omitempty"`
+	Directors   string  `json:"directors,omitempty"`
+	Date        string  `json:"release_date,omitempty"`
+	Added       int64   `json:"added,omitempty"`
+	TMDB        int     `json:"-"`
+	ID          uint    `json:"id"`
+	SourceID    uint    `json:"source_id"`
+	Provider    string  `json:"provider"`
+	Title       string  `json:"title"`
+	Year        int     `json:"year"`
+	Season      *int    `json:"season,omitempty"`
+	Episode     *int    `json:"episode,omitempty"`
+	Quality     string  `json:"quality,omitempty"`
+	Format      string  `json:"format,omitempty"`
+	Rating      float64 `json:"rating,omitempty"`
+	Genres      string  `json:"genres,omitempty"`
+	Runtime     int     `json:"runtime,omitempty"`
+	Language    string  `json:"language,omitempty"`
+	Description string  `json:"description,omitempty"`
+	Poster      string  `json:"poster,omitempty"`
+	Banner      string  `json:"banner,omitempty"`
+	Logo        string  `json:"logo,omitempty"`
+	// The HomeFlix page that opens this title: /movie/<id> or /tv-series/<id>
+	// through virtual IDs, or the standalone ISP page when those are unavailable.
+	Href     string   `json:"href,omitempty"`
+	Captions []string `json:"captions,omitempty"`
+	Saved    bool     `json:"saved"`
+	SavedAt  int64    `json:"-"`
+	Position int      `json:"position"`
+	Duration int      `json:"duration"`
+	Played   int64    `json:"played"`
 }
 
 func present(i Item, src Source, m Metadata, a activity) viewerItem {
@@ -160,6 +164,9 @@ func present(i Item, src Source, m Metadata, a activity) viewerItem {
 		}
 		if artwork(m.Backdrop) != "" && (prefer || v.Banner == "") {
 			v.Banner = "https://image.tmdb.org/t/p/w780" + m.Backdrop
+		}
+		if artwork(m.Logo) != "" {
+			v.Logo = "https://image.tmdb.org/t/p/w500" + m.Logo
 		}
 	}
 	return v
@@ -359,6 +366,7 @@ func (s *service) titles(c *gin.Context) {
 		failed(c)
 		return
 	}
+	s.link(items, result)
 	c.JSON(200, gin.H{"items": result, "more": more})
 }
 
@@ -384,7 +392,12 @@ func (s *service) title(c *gin.Context) {
 		}
 		local = s.local(item.Entry)
 	}
-	c.JSON(200, gin.H{"versions": views, "local": local, "prefer_local": src.Visibility.PreferLocal})
+	href := ""
+	if len(views) > 0 {
+		s.link([]Item{item}, views[:1])
+		href = views[0].Href
+	}
+	c.JSON(200, gin.H{"versions": views, "local": local, "prefer_local": src.Visibility.PreferLocal, "href": href})
 }
 
 func (s *service) versionQuery(item Item) *gorm.DB {

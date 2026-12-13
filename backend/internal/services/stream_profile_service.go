@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"homeflix-backend/internal/models"
 
@@ -182,7 +184,26 @@ func (s *StreamProfileService) ProbeFile(filePath string) (*StreamProbe, error) 
 	if err != nil {
 		return nil, fmt.Errorf("ffprobe failed for %s: %v", filepath.Base(filePath), err)
 	}
+	return parseProbe(output)
+}
 
+// ProbeRemote probes a stream served over HTTP by this server (ISP versions
+// through the on-demand proxy). ffprobe reads only the container headers it
+// needs with Range requests; nothing is downloaded or stored.
+func (s *StreamProfileService) ProbeRemote(ctx context.Context, url string) (*StreamProbe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "ffprobe",
+		"-v", "quiet", "-rw_timeout", "20000000",
+		"-print_format", "json", "-show_streams", "-show_format",
+		url).Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe failed for remote stream: %v", err)
+	}
+	return parseProbe(output)
+}
+
+func parseProbe(output []byte) (*StreamProbe, error) {
 	var probe struct {
 		Streams []struct {
 			CodecType   string `json:"codec_type"`

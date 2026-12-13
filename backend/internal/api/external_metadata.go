@@ -142,3 +142,63 @@ func sameTitle(a, b string) bool {
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	return b != "" && strings.EqualFold(norm(a), norm(b))
 }
+
+// tmdbLogo picks a title logo: English first, then language-neutral, then any,
+// PNG before other formats, then the highest TMDB vote.
+func tmdbLogo(tmdb *services.TMDBService) external.LogoLookup {
+	if tmdb == nil || strings.TrimSpace(os.Getenv("TMDB_API_KEY")) == "" {
+		return nil
+	}
+	return func(id int, series bool) (string, error) {
+		var images *services.TMDBImagesResponse
+		var err error
+		if series {
+			images, err = tmdb.GetTVImages(id)
+		} else {
+			images, err = tmdb.GetMovieImages(id)
+		}
+		if err != nil || images == nil {
+			return "", err
+		}
+		return bestLogo(images.Logos), nil
+	}
+}
+
+func bestLogo(logos []services.TMDBImage) string {
+	rank := func(l services.TMDBImage) int {
+		r := 0
+		switch l.ISO6391 {
+		case "en":
+			r = 2
+		case "":
+			r = 1
+		}
+		r *= 2
+		if strings.HasSuffix(strings.ToLower(l.FilePath), ".png") {
+			r++
+		}
+		return r
+	}
+	best := -1
+	for i, l := range logos {
+		if l.FilePath == "" {
+			continue
+		}
+		if best < 0 || rank(l) > rank(logos[best]) || rank(l) == rank(logos[best]) && l.VoteAverage > logos[best].VoteAverage {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return logos[best].FilePath
+}
+
+// loopbackBase is this server's own address for ffmpeg reading ISP streams.
+func loopbackBase() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8252"
+	}
+	return "http://127.0.0.1:" + port
+}

@@ -25,6 +25,11 @@ type TVCatalog struct {
 	Occupied func() (bool, error)
 	Exists   func(uint) (bool, error)
 	Movies   func([]Item) map[uint]uint
+	// Optional. Looks up TMDB title logos for matched titles.
+	Logo LogoLookup
+	// Optional. When set, stream decisions and HLS for ISP versions go
+	// through the regular player pipeline instead of always direct play.
+	Play *PlayHook
 }
 type tvBridge struct {
 	*service
@@ -36,10 +41,17 @@ func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enr
 	// Keep stale virtual IDs away from local history even if ISP storage is offline.
 	b := tvBridge{s, catalog}
 	if s != nil {
+		s.catalog = &b.localCatalog
+		if catalog.Logo != nil {
+			go s.runLogos(catalog.Logo)
+		}
 		_, key, _ := settingsConfig()
 		api.GET("/admin/external/:id/discovery", guard(key), func(c *gin.Context) { s.discoveryStatus(c, auto != nil) })
 		go s.runEnrichment(auto)
 		go s.monitor()
+	}
+	if catalog.Play != nil && s != nil {
+		catalog.Play.Find = b.playable
 	}
 	api.Use(b.handle)
 	return b.suggestions
@@ -82,11 +94,19 @@ func (b tvBridge) available(c *gin.Context, id uint) bool {
 	return true
 }
 
+// Browsers on the HomeFlix network fetch the API from the web app's host
+// (same-site) or through its rewrites (same-origin).
+func sameSite(c *gin.Context) bool {
+	site := c.GetHeader("Sec-Fetch-Site")
+	return site == "same-origin" || site == "same-site"
+}
+
 func (b tvBridge) handle(c *gin.Context) {
 	path := strings.TrimPrefix(c.FullPath(), "/api/")
-	if tvClient(c) && c.Request.Method == "GET" && tvFeed(path) {
+	tv := tvClient(c)
+	if c.Request.Method == "GET" && (tv && tvFeed(path) || !tv && webFeed(path)) {
 		if b.service != nil && b.available(c, 0) {
-			b.feed(c, path)
+			b.feed(c, path, tv)
 		}
 		return
 	}
@@ -111,6 +131,9 @@ func (b tvBridge) handle(c *gin.Context) {
 	if id < TVBase || id > 2147483647 {
 		return
 	}
+	if b.localCatalog.Play != nil && b.localCatalog.Play.Find != nil && localPlayback(path) {
+		return // the local handlers validate the version through PlayHook
+	}
 	switch path {
 	case "media/:id", "series/:id", "series/:id/seasons", "series/:id/seasons/:season/episodes", "series/:id/poster", "series/:id/backdrop", "series/:id/logo", "series/:id/cast-images",
 		"stream/:id", "stream/:id/info", "stream/:id/hls", "stream/:id/hls/release", "media/:id/audio", "media/:id/subtitles", "media/:id/subtitles/:trackId/file", "media/:id/next-episode", "media/:id/cast-images",
@@ -128,7 +151,7 @@ func (b tvBridge) handle(c *gin.Context) {
 		c.Status(403)
 		return
 	}
-	if c.Request.Method != "GET" && !tvClient(c) {
+	if c.Request.Method != "GET" && !tv && !sameSite(c) {
 		c.Status(403)
 		return
 	}
@@ -136,7 +159,7 @@ func (b tvBridge) handle(c *gin.Context) {
 	var src Source
 	row := (id - TVBase) / 2
 	series := id%2 == 1
-	if row == 0 || row > tvMaxItem || b.db.First(&item, row).Error != nil || b.db.Where("enabled AND published AND tv").First(&src, item.SourceID).Error != nil || series && item.Season == nil {
+	if row == 0 || row > tvMaxItem || b.db.First(&item, row).Error != nil || b.db.Where(visibleTo(tv)).First(&src, item.SourceID).Error != nil || series && item.Season == nil {
 		c.Status(404)
 		return
 	}
@@ -161,6 +184,13 @@ func (b tvBridge) handle(c *gin.Context) {
 		}
 		c.Params = append(c.Params, gin.Param{Key: "asset", Value: asset})
 		b.art(c)
+	case "series/:id/logo":
+		views, err := b.presentItems([]Item{item})
+		if err != nil || len(views) == 0 || views[0].Logo == "" {
+			c.Status(404)
+			return
+		}
+		c.Redirect(http.StatusFound, views[0].Logo)
 	case "media/:id/audio", "recommendations/similar/:id", "series/:id/cast-images", "media/:id/cast-images":
 		c.JSON(200, []string{})
 	case "media/:id/subtitles":
@@ -219,12 +249,18 @@ func (b tvBridge) activityRequest(c *gin.Context, path string, item Item, id uin
 				c.Status(400)
 				return
 			}
+			// The web app posts 0/1 to "initialize" progress when it opens a
+			// title. Recording it would mark the title as fully watched.
+			if req.Position < 1 {
+				c.Status(204)
+				return
+			}
 			payload = gin.H{"position": int(min(req.Position, req.Duration)), "duration": int(req.Duration)}
 		}
 		data, _ := json.Marshal(payload)
 		c.Request.Body = io.NopCloser(bytes.NewReader(data))
 		c.Request.Header.Set("X-HomeFlix-Viewer", "1")
-		c.Set("ispTV", true)
+		c.Set("ispTV", tvClient(c))
 		b.updateActivity(c)
 		return
 	}
@@ -268,6 +304,11 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 	}
 	if strings.HasPrefix(v.Poster, "https://") {
 		m["tmdb_poster_url"] = v.Poster
+	}
+	// Both apps accept an absolute logo_path.
+	if v.Logo != "" {
+		m["logo_path"] = v.Logo
+		m["tmdb_logo_url"] = v.Logo
 	}
 	// Android treats relative banner paths as local admin asset filenames.
 	// Use the thumbnail endpoint for provider backdrops.

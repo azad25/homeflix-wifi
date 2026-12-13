@@ -1,7 +1,6 @@
 package external
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -101,12 +100,13 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 			return nil
 		}
 		for _, v := range views {
-			id, kind := tvID(v.ID), "movie"
+			id, kind, page := tvID(v.ID), "movie", "/movie/"
 			if v.Season != nil {
-				kind = "series"
+				kind, page = "series", "/tv-series/"
 				id++
 			}
-			out = append(out, Suggestion{ID: id, Type: kind, Title: v.Title, Href: fmt.Sprintf("/isp/%d/%d", v.SourceID, v.ID), Poster: v.Poster, Backdrop: v.Banner, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
+			// Open the regular HomeFlix page through the virtual ID.
+			out = append(out, Suggestion{ID: id, Type: kind, Title: v.Title, Href: page + decimal(id), Poster: v.Poster, Backdrop: v.Banner, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
 		}
 	}
 	return out

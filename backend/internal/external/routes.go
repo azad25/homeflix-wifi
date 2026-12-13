@@ -23,6 +23,8 @@ type service struct {
 	get     fetchFunc
 	mu      sync.Mutex
 	workers map[uint]context.CancelFunc
+	// Set by RegisterTV. Virtual IDs need it to rule out local ID collisions.
+	catalog *TVCatalog
 }
 
 func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich, local ...LocalLookup) {

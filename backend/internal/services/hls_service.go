@@ -604,6 +604,11 @@ func (s *HLSService) encoderArgs(sess *hlsSession, startSeg int) []string {
 	if startTime > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", startTime))
 	}
+	if strings.HasPrefix(sess.filePath, "http://") {
+		// ISP versions arrive through this server's on-demand proxy. Seeks
+		// become Range requests; retry briefly instead of failing a session.
+		args = append(args, "-rw_timeout", "20000000", "-reconnect", "1", "-reconnect_delay_max", "4")
+	}
 	args = append(args, "-i", sess.filePath, "-map", "0:v:0")
 	if sess.audioMap != "" {
 		args = append(args, "-map", sess.audioMap)
