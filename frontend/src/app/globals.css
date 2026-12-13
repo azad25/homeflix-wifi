@@ -572,3 +572,21 @@ body {
   .page-widgets .tv-shelf, .page-widgets .tv-gutter { padding-inline: 1rem; }
   .page-widgets .tv-card-group, .page-widgets .tv-card { max-width: 80cqw; }
 }
+
+/* Observe the visible hero, independent of the cropped 16:9 player. */
+.tmdb-trailer { container-type: size; }
+.tmdb-trailer > iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100cqw, 177.78cqh);
+  height: max(100cqh, 56.25cqw);
+  border: 0;
+}
+@media (orientation: portrait) {
+  .tmdb-trailer {
+    bottom: 32%;
+    mask-image: linear-gradient(black 70%, transparent);
+  }
+}

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTMDBTrailer } from '@/hooks/useTMDBTrailer';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -903,9 +904,6 @@ const TMDBMoviePage: React.FC = () => {
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const videoRef = useRef<HTMLIFrameElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
   const [mediaDetails, setMediaDetails] = useState<UnifiedMediaDetails | null>(null);
   // Movies have release_date, TV shows first_air_date; never render NaN.
   const detailsYear = (() => {
@@ -915,12 +913,9 @@ const TMDBMoviePage: React.FC = () => {
   })();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
   const [showFullCast, setShowFullCast] = useState(false);
-  const [isVideoLoaded, setIsVideoLoaded] = useState(false);
-  const [showControls, setShowControls] = useState(true);
+  const trailer = useTMDBTrailer(loading || error || !mediaDetails ? null : trailerKey);
   const [isInMyList, setIsInMyList] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState<{
     isDownloading: boolean;
@@ -959,35 +954,6 @@ const TMDBMoviePage: React.FC = () => {
     };
   }, [downloadStatus.isDownloading, movieId]);
 
-  // Auto-hide controls after 3 seconds
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowControls(false);
-    }, 3000);
-
-    return () => clearTimeout(timer);
-  }, [showControls]);
-
-  // Handle video loading and sound initialization
-  useEffect(() => {
-    if (isPlaying && videoRef.current && !isMuted) {
-      // Ensure video plays with sound after a short delay
-      const timer = setTimeout(() => {
-        videoRef.current?.contentWindow?.postMessage('{"event":"command","func":"unMute","args":""}', '*');
-        videoRef.current?.contentWindow?.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-      }, 1000);
-
-      return () => clearTimeout(timer);
-    }
-  }, [isPlaying, isMuted]);
-
-  // Auto-start trailer when trailer key becomes available
-  useEffect(() => {
-    if (trailerKey && !isPlaying) {
-      setIsPlaying(true);
-    }
-  }, [trailerKey]);
-
   const fetchMovieDetails = async () => {
     try {
       setLoading(true);
@@ -1025,11 +991,6 @@ const TMDBMoviePage: React.FC = () => {
       // Find the best trailer and auto-play it
       const trailer = findBestTrailer(unifiedData.videos?.results || []);
       setTrailerKey(trailer?.key || null);
-
-      // Auto-play trailer if available
-      if (trailer?.key) {
-        setIsPlaying(true);
-      }
 
       setError(null);
 
@@ -1099,7 +1060,7 @@ const TMDBMoviePage: React.FC = () => {
   };
 
   const findBestTrailer = (videos: any[]) => {
-    const trailers = videos.filter(v => v.site === 'YouTube');
+    const trailers = videos.filter(v => v.site === 'YouTube' && /^[\w-]{11}$/.test(v.key || ''));
 
     // Priority: Official trailers > Trailers > Teasers > Clips
     let trailer = trailers.find(v => v.official && v.type === 'Trailer');
@@ -1246,42 +1207,6 @@ const TMDBMoviePage: React.FC = () => {
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
     }).format(amount);
-  };
-
-  const togglePlayPause = () => {
-    if (isPlaying && videoRef.current) {
-      const iframe = videoRef.current;
-      iframe.contentWindow?.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
-    }
-    setIsPlaying(!isPlaying);
-    setShowControls(true);
-
-    // When starting to play, ensure sound is enabled after iframe loads
-    if (!isPlaying) {
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.contentWindow?.postMessage('{"event":"command","func":"unMute","args":""}', '*');
-          videoRef.current.contentWindow?.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-        }
-      }, 1500);
-    }
-  };
-
-  const toggleMute = () => {
-    if (videoRef.current && isPlaying) {
-      const iframe = videoRef.current;
-      if (isMuted) {
-        iframe.contentWindow?.postMessage('{"event":"command","func":"unMute","args":""}', '*');
-      } else {
-        iframe.contentWindow?.postMessage('{"event":"command","func":"mute","args":""}', '*');
-      }
-    }
-    setIsMuted(!isMuted);
-    setShowControls(true);
-  };
-
-  const handleMouseMove = () => {
-    setShowControls(true);
   };
 
   const checkMyList = async () => {
@@ -1516,13 +1441,9 @@ const TMDBMoviePage: React.FC = () => {
       {/* Hero Section with HD Trailer */}
       <div
         className="relative h-screen overflow-hidden"
-        onMouseMove={handleMouseMove}
-        ref={containerRef}
       >
-        {/* Backdrop Background Image - Shows when video not playing */}
         <div
-          className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${trailerKey && isPlaying ? 'opacity-0' : 'opacity-100'
-            }`}
+          className="absolute inset-0 pointer-events-none"
           style={{ zIndex: 1 }}
         >
           <img
@@ -1544,37 +1465,11 @@ const TMDBMoviePage: React.FC = () => {
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-black/20" />
         </div>
 
-        {/* HD Trailer Video - Only show when playing */}
-        {trailerKey && isPlaying && (
-          <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 2 }}>
-            <iframe
-              ref={videoRef}
-              src={`https://www.youtube.com/embed/${trailerKey}?autoplay=1&mute=0&controls=0&showinfo=0&rel=0&iv_load_policy=3&modestbranding=1&enablejsapi=1&loop=1&playlist=${trailerKey}&disablekb=1&fs=0&cc_load_policy=0&start=5&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&vq=hd1080&hd=1&quality=hd1080`}
-              className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"
-              allow="autoplay; encrypted-media"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
-              style={{
-                width: '120vw',
-                height: '120vh',
-                minWidth: '200vh',
-                minHeight: '70vw',
-                pointerEvents: 'none',
-                border: 'none',
-                outline: 'none'
-              }}
-              onLoad={() => setIsVideoLoaded(true)}
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-transparent to-transparent pointer-events-none" />
-            <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />
-          </div>
+        {/* Crossfade only after YouTube reports actual playback. */}
+        {trailerKey && (
+          <div aria-hidden="true" ref={trailer.host}
+            className={`tmdb-trailer pointer-events-none absolute inset-0 z-[2] overflow-hidden transition-opacity duration-700 ${trailer.playing ? "opacity-100" : "opacity-0"}`} />
         )}
-
-
-
-
-
-        {/* Navigation and Controls removed logic per request */}
 
         {/* Gradient overlay for text readability */}
         <div className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black via-black/80 to-transparent z-[10] pointer-events-none" />
@@ -1690,7 +1585,7 @@ const TMDBMoviePage: React.FC = () => {
               </motion.div>
               {/* Action Buttons */}
               <motion.div
-                className="flex items-center gap-2 mt-1"
+                className="flex flex-wrap items-center gap-2 mt-1"
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.8, duration: 0.4 }}
@@ -1772,18 +1667,22 @@ const TMDBMoviePage: React.FC = () => {
                 {trailerKey && (
                   <>
                     <button
-                      onClick={togglePlayPause}
+                      onClick={trailer.playPause}
+                      disabled={!trailer.ready && !trailer.failed}
+                      aria-label={trailer.failed ? "Retry trailer" : trailer.playing ? "Pause Video" : "Play Video"}
                       className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 ml-2 md:ml-4 border border-white/30 bg-black/40 hover:bg-black/60 text-white rounded-full backdrop-blur-md shadow-lg transition-all duration-200 hover:scale-110"
-                      title={isPlaying ? "Pause Video" : "Play Video"}
+                      title={trailer.playing ? "Pause Video" : "Play Video"}
                     >
-                      {isPlaying ? <Pause className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Play className="w-3.5 h-3.5 md:w-4 md:h-4" />}
+                      {trailer.playing ? <Pause className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Play className="w-3.5 h-3.5 md:w-4 md:h-4" />}
                     </button>
                     <button
-                      onClick={toggleMute}
+                      onClick={trailer.sound}
+                      disabled={!trailer.ready}
+                      aria-label={trailer.muted ? "Unmute" : "Mute"}
                       className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 border border-white/30 bg-black/40 hover:bg-black/60 text-white rounded-full backdrop-blur-md shadow-lg transition-all duration-200 hover:scale-110"
-                      title={isMuted ? "Unmute" : "Mute"}
+                      title={trailer.muted ? "Unmute" : "Mute"}
                     >
-                      {isMuted ? <VolumeX className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Volume2 className="w-3.5 h-3.5 md:w-4 md:h-4" />}
+                      {trailer.muted ? <VolumeX className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Volume2 className="w-3.5 h-3.5 md:w-4 md:h-4" />}
                     </button>
                   </>
                 )}
