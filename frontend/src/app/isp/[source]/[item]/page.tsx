@@ -140,11 +140,14 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
 }
 
 export default function ISPTitlePage() {
-  const {source,item} = useParams<{source:string;item:string}>();
+  const params = useParams<{source:string;item:string}>();
+  const source = params?.source;
+  const item = params?.item;
   const [result,setResult] = useState<ISPDetails|null>();
   useEffect(()=>{
-    const controller=new AbortController();
     setResult(undefined);
+    if (source == null || item == null) return;
+    const controller=new AbortController();
     if (!/^\d+$/.test(source)||!/^\d+$/.test(item)) {setResult(null);return;}
     ispData<ISPDetails>(source+"/items/"+item,controller.signal)
       .then(data=>{if(!controller.signal.aborted)setResult(data.versions.length ? data : null);})

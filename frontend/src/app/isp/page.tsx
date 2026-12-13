@@ -12,7 +12,7 @@ function Catalog() {
   const params = useSearchParams();
   const router = useRouter();
   const [sources, setSources] = useState<{ id: number; name: string }[]>([]);
-  const query: ISPQuery = Object.fromEntries(params.entries());
+  const query: ISPQuery = params ? Object.fromEntries(params.entries()) : {};
   const page = Math.max(1, Number(query.page) || 1);
   const result = useISP(query);
   const [search, setSearch] = useState(query.q || "");
