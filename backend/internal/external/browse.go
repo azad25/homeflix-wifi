@@ -107,7 +107,7 @@ func (s *service) browse(c *gin.Context) {
 			matches = matches.Joins("LEFT JOIN external_metadata AS m ON m.source_id=t.source_id AND m.identity IN (("+key+"),t.auto_key)").
 				Where("(instr(lower(t.title),lower(?))>0 OR instr(lower(m.name),lower(?))>0)", q, q)
 		}
-		groups := matches.Select(key + " AS identity, MAX(t.id) AS newest").Group(key)
+		groups := matches.Select(key + " AS identity, MAX(t.year) AS release_year, MAX(t.id) AS newest").Group(key)
 		var count int64
 		if err := db.Table("(?) AS grouped", groups).Count(&count).Error; err != nil {
 			return err
@@ -115,7 +115,7 @@ func (s *service) browse(c *gin.Context) {
 		result.Total = int(count)
 		result.Pages = (result.Total + pageSize - 1) / pageSize
 		var keys []string
-		if err := db.Table("(?) AS grouped", groups).Order("newest DESC").Offset((page-1)*pageSize).Limit(pageSize).Pluck("identity", &keys).Error; err != nil {
+		if err := db.Table("(?) AS grouped", groups).Order("release_year DESC, newest DESC").Offset((page-1)*pageSize).Limit(pageSize).Pluck("identity", &keys).Error; err != nil {
 			return err
 		}
 		if len(keys) == 0 {

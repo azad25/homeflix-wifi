@@ -128,8 +128,10 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 		if strings.HasPrefix(path, "recommendations/") {
 			db = db.Where("s.recommendations").Order(ratingField + " DESC")
 		}
-		if series || path == "recommendations/recent" {
-			db = db.Order("MAX(t.id) DESC")
+		if path == "recommendations/recent" {
+			db = db.Order(recentBatchOrder)
+		} else if series {
+			db = db.Order("MAX(t.year) DESC, MAX(t.id) DESC")
 		} else {
 			db = db.Order(releaseField + " DESC,t.id DESC")
 		}

@@ -20,6 +20,9 @@ const genreField = "coalesce(t.genres,'')||','||coalesce(d.genres,'')"
 const ratingField = "CASE WHEN s.preference='tmdb' AND d.rating>0 THEN d.rating ELSE coalesce(nullif(t.rating,0),d.rating,0) END"
 const releaseField = "coalesce(nullif(d.date,''),printf('%04d-00-00',t.year))"
 
+// Keep daily imports together and show newer releases first within a day.
+const recentBatchOrder = "MAX(coalesce(t.added_at,0))/86400 DESC, MAX(t.year) DESC, MAX(t.id) DESC"
+
 func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 	var row Item
 	q := s.db.Table("external_titles t").Select("t.*").Joins("JOIN external_sources s ON s.id=t.source_id").

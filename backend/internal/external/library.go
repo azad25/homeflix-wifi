@@ -242,16 +242,23 @@ func (s *service) titles(c *gin.Context) {
 		return
 	}
 	db := s.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND " + activeSources).Joins(autoJoin)
-	order := "MIN(t.id) DESC"
+	// A full import can finish with the oldest films. Browse (sort=recent)
+	// and the unfiltered catalog should both lead with recent releases.
+	const newestYear = "MAX(t.year) DESC, MIN(t.id) DESC"
+	order := newestYear
 	switch c.Query("surface") {
 	case "latest":
 		db = db.Where("s.home")
 		order = "MAX(" + releaseField + ") DESC, MIN(t.id) DESC"
 	case "episodes":
 		db = db.Where("s.home AND t.season IS NOT NULL")
-		order = "MAX(t.id) DESC"
+		order = recentBatchOrder
 	case "home":
 		db = db.Where("s.home")
+		if c.Query("kind") != "tv" {
+			// Recently added movies retain day priority across daily scans.
+			order = recentBatchOrder
+		}
 	case "search":
 		db = db.Where("s.search")
 	case "tv":
@@ -263,6 +270,7 @@ func (s *service) titles(c *gin.Context) {
 		db = db.Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id")
 		if c.Query("surface") == "saved" {
 			db = db.Where("a.saved")
+			order = "MIN(t.id) DESC"
 		} else {
 			db = db.Where("s.home AND a.position>0 AND a.duration>a.position")
 			order = "MAX(a.played) DESC, MIN(t.id) DESC"
@@ -307,7 +315,7 @@ func (s *service) titles(c *gin.Context) {
 			db = db.Where("instr(lower("+col+"),lower(?))>0", v)
 		}
 	}
-	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": "MAX(t.year) DESC, MIN(t.id) DESC", "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
+	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": newestYear, "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
 		order = sort
 	}
 	var ids []uint

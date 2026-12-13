@@ -28,6 +28,9 @@ func TestPublishedLibrary(t *testing.T) {
 	n := 1
 	for i := 1; i <= 30; i++ {
 		e := Entry{Title: fmt.Sprintf("Film %02d", i), Year: 2023, Rating: 8, PosterPath: "/secret.jpg", Path: fmt.Sprintf("/secret/%d.mp4", i)}
+		if i == 3 {
+			e.Year = 2026 // imported before older films
+		}
 		if i == 2 {
 			e.Title = "Film 01"
 		}
@@ -39,7 +42,7 @@ func TestPublishedLibrary(t *testing.T) {
 			e.Episode = &ep
 			e.Captions = []Caption{{Path: "/secret.vtt", Language: "bn"}}
 		}
-		if err = db.Create(&Item{SourceID: src.ID, Entry: e}).Error; err != nil {
+		if err = db.Create(&Item{SourceID: src.ID, Entry: e, AddedAt: 1700000000 + int64(i)}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,7 +84,14 @@ func TestPublishedLibrary(t *testing.T) {
 	list("", 0)
 	request("GET", "isp/1/items/1/stream", "", 404)
 	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"prefer_local":true}}`, 204)
-	list("surface=home", 24)
+	for _, query := range []string{"", "sort=recent", "kind=movie", "surface=home&kind=movie", "sort=year"} {
+		if first := list(query, 24)[0]; first.Year != 2026 {
+			t.Fatalf("%q led with %s (%d)", query, first.Title, first.Year)
+		}
+	}
+	if first := list("sort=title", 24)[0]; first.Title != "Film 01" {
+		t.Fatalf("alphabetical order lost: %s", first.Title)
+	}
 	list("page=2", 4)
 	list("kind=tv", 1)
 	list("surface=search&q=film", 0)
