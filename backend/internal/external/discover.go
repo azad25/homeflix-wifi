@@ -80,6 +80,14 @@ func (s *service) discover(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
+	if preview, handled, err := s.providerPreview(ctx, src, p); handled {
+		if err != nil {
+			c.JSON(502, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, preview)
+		return
+	}
 	method := http.MethodGet
 	if isVideoPath(strings.SplitN(p, "?", 2)[0]) {
 		if !validPath(p) {

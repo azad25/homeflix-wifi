@@ -6,6 +6,7 @@ import { getApiUrl } from "@/lib/api";
 import { Button, Field, Group, inputClass } from "../ui";
 
 import ExternalPlayer, { type Selection, type Playback } from "./ExternalPlayer";
+import ProviderIndex from "./ProviderIndex";
 import ISPScanStatus from "./ISPScanStatus";
 import type { ScanStatus } from "@/lib/ispScan";
 import ExternalDiscovery from "./ExternalDiscovery";
@@ -46,6 +47,7 @@ export default function ExternalStorage() {
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const controller = useRef<AbortController | null>(null);
   const [stage, setStage] = useState("");
+  const automatic = selected?.enabled && selected.address === "https://dhakamovie.com";
   const scanning = scanStatus?.phase === "Scanning";
   const [notice, setNotice] = useState("");
 
@@ -69,7 +71,9 @@ export default function ExternalStorage() {
     return closing.current;
   }
 
+  const browseVersion = useRef(0);
   function clearSelection() {
+    browseVersion.current++;
     void closePlayer();
     controller.current?.abort();
     controller.current = null;
@@ -135,8 +139,10 @@ export default function ExternalStorage() {
   }
 
   async function browse(source: Source, filters: Filter, n: number) {
+    const version = ++browseVersion.current;
     const params = new URLSearchParams({ ...filters, page: String(n) });
     const data = await request("/" + source.id + "/browse?" + params);
+    if (version !== browseVersion.current) return;
     setPage(data);
     setFilter(filters);
   }
@@ -315,6 +321,13 @@ export default function ExternalStorage() {
                   {selected?.id === source.id && (
                     <div className="w-full min-w-0 space-y-3 rounded-xl bg-white/5 p-3">
                       <strong>ISP overview · {selected.name}</strong>
+                      {automatic ? (
+                        <ProviderIndex
+                          key={selected.id}
+                          request={(method) => request("/" + selected.id + "/index", method)}
+                          refresh={() => browse(selected, filter, page?.page ?? 1)}
+                        />
+                      ) : (
                       <ISPScanStatus
                         enabled={selected.enabled}
                         status={scanStatus}
@@ -322,6 +335,7 @@ export default function ExternalStorage() {
                         stage={stage}
                         imported={page?.source.last_import}
                       />
+                      )}
                       <div ref={playerBox}>
                         {player && (
                           <ExternalPlayer
@@ -382,7 +396,11 @@ export default function ExternalStorage() {
                       </fieldset>
                       {selected.enabled && (
                         <>
-                          <h4 className="pt-3 font-medium">Scan and import</h4>
+                          <details open={!automatic}>
+                          <summary className="cursor-pointer pt-3 font-medium">{automatic ? "Manual discovery and import" : "Scan and import"}</summary>
+                          {automatic && (scanStatus || stage) && (
+                            <ISPScanStatus enabled status={scanStatus} stage={stage} onStop={() => controller.current?.abort()} />
+                          )}
                           <ExternalDiscovery
                             progress={(status, ctrl) => {
                               controller.current = ctrl;
@@ -454,6 +472,7 @@ export default function ExternalStorage() {
                               </div>
                             )}
                           </fieldset>
+                          </details>
                         </>
                       )}
                     </div>

@@ -159,6 +159,7 @@ func TestBuildConfigurationAndPresetActivation(t *testing.T) {
 		t.Fatal("disabled provider contacted")
 	}
 	request("PUT", "/1", `{"enabled":true}`, 204)
+	request("DELETE", "/1/index", "", 200)
 	if count != 1 || !strings.Contains(request("GET", "", "", 200), `"enabled":true`) {
 		t.Fatal("activation failed")
 	}

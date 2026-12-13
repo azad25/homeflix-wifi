@@ -32,20 +32,28 @@ On first configured startup the external catalog gets a disabled preset for `htt
 
 Use root-relative paths without query strings, credentials or fragments. Optional numeric `tmdb_id` identifies a movie or the parent TV series. Episodes require both `season` (0 for specials) and `episode` (1 or higher). Each batch accepts 1–500 entries, up to 1 MiB. Review before adding. Remote feeds are fetched again at approval. A changed review requires fresh approval. Repeated paths within one source are skipped. Each video path remains independently available. Imports are append-only.
 
-## Discover videos
+## Automatic DhakaMovie discovery
 
-Under **ISP overview → Scan and import**, enter a catalog, detail or player page on the approved origin. You can also paste a direct video URL. The movies and TV series shortcuts simply select common paths. Scans run from the backend, and only when you request one.
+**Test & enable** starts indexing. An already enabled DhakaMovie source starts its first scan on backend startup after upgrading. Credentials and the configured IP remain unchanged. No browser tab or tunnel needs to stay open for indexing. Use the private tunnel to view **ISP overview → ISP scan status**.
 
-- An HTML scan inspects a single response (up to 2 MiB). It looks for video sources, direct video links, Open Graph video tags and top-level VideoObject JSON-LD. The panel lists up to 100 candidate paths and 100 links under /movies or /tv-series. Choose a linked page to inspect it. Nothing is crawled in the background.
+HomeFlix requests the provider's paginated movie and series listings and expands individual series into episodes. It waits at least one second between requests. Expect a large catalog to take an hour or more. Video paths, titles and available metadata go directly into the separate ISP scanned library. No review step is required for this provider index. The scan never fetches video bodies. Playability and codec support still need a stream check. The movie list supplies basic metadata and posters. Series details may include TMDB identifiers, descriptions, banners and episode runtimes.
+
+The server commits progress with each batch. Existing paths are skipped, and missing titles are never deleted. **Stop scan** preserves progress. **Resume scan** continues a stopped or failed scan. An interrupted running scan resumes on restart. **Rescan catalog** starts another pass after completion. There is no recurring schedule. Partial results indicate unsupported records or failed requests. A provider outage or unexpected feed format can pause the scan after retries. Disabling the source stops the worker.
+
+## Manual discovery
+
+Under **ISP overview → Scan and import** (or **Manual discovery and import** for DhakaMovie), enter a catalog, detail or player page on the approved origin. You can also paste a direct video URL. The movies and TV series shortcuts simply select common paths. Scans run from the backend, and only when you request one.
+
+- An HTML scan inspects a single response (up to 2 MiB). It looks for video sources, direct video links, Open Graph video tags and top-level VideoObject JSON-LD. The panel lists up to 100 candidate paths and 100 links under /movies or /tv-series. Choose a linked page to inspect it. The generic HTML scanner only follows links on request.
 - Direct MP4, WebM, MKV, M4V and MOV addresses get a HEAD check for a video response. No video body is requested for these checks. Filename quality and episode labels such as S05E06 are suggestions. Check the title, season, episode and quality before approval.
 - HTML navigation accepts numeric page, season and episode parameters. Saved media and artwork use query-free same-server paths. The scanner does not execute JavaScript, follow redirects or use browser cookies. A page with no direct links may need a provider manifest or manual entry.
 - Select the candidates to review. The editable JSON field receives a snapshot of those candidates. Correct it if necessary, then scan and review again. Only **Add reviewed entries to external catalog** writes the approved batch. This is distinct from importing a JSON manifest path, which is re-fetched on approval.
 
 ## ISP overview
 
-**ISP scan status** shows the current page, elapsed time, pages checked, videos found, failures and remaining links. Start with **Scan page**. For a batch, choose **Scan linked pages** and then **Scan up to 10 linked pages**. A batch stops at three failures or 100 unique videos. **Stop scan** cancels the active request and retains earlier results for review. Completed refers to the requested batch only. Partial indicates incomplete checks. Review and approval have their own status. Keep the overview open during discovery. Only approved imports and their summary persist across sessions.
+For manual scans, **ISP scan status** shows the current page, elapsed time, pages checked, videos found, failures and remaining links. Start with **Scan page**. For a batch, choose **Scan linked pages** and then **Scan up to 10 linked pages**. A batch stops at three failures or 100 unique videos. **Stop scan** cancels the active request and retains earlier results for review. Completed refers to the requested batch only. Partial indicates incomplete checks. Review and approval have their own status. Keep the overview open during discovery. Only approved imports and their summary persist across sessions.
 
-Expand a server to see **Content status**, **Scanned library** and **Scan and import** together. Each overview counts all approved imports for that source, including when the current search is filtered. Movies and episodes count grouped titles. Versions count individual video paths. The setup timestamp reflects the initial HTTPS test only. The last approved scan reflects one manual batch, not a provider-wide crawl. Overview totals for artwork count references, not verified images.
+Expand a server to see **Content status**, **Scanned library** and **Scan and import** together. Each overview counts automatically indexed entries and approved imports for that source, including when the current search is filtered. Movies and episodes count grouped titles. Versions count individual video paths. The setup timestamp reflects the initial HTTPS test only. The last approved scan reflects one manual batch, not a provider-wide crawl. Overview totals for artwork count references, not verified images.
 
 Choose a metadata preference per source.
 

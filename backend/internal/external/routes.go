@@ -20,12 +20,13 @@ import (
 type MovieLookup func([]int) ([]int, error)
 
 type service struct {
-	lookup MovieLookup
-	enrich Enrich
-	slots  chan struct{}
-	db     *gorm.DB
-	get    fetchFunc
-	mu     sync.Mutex
+	lookup  MovieLookup
+	enrich  Enrich
+	slots   chan struct{}
+	db      *gorm.DB
+	get     fetchFunc
+	mu      sync.Mutex
+	workers map[uint]context.CancelFunc
 }
 
 func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich) {
@@ -81,6 +82,17 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.PUT("/:id", s.change)
 	g.GET("/:id/browse", s.browse)
 	g.POST("/:id/discover", s.discover)
+	g.GET("/:id/index", s.indexRoute)
+	g.POST("/:id/index", s.indexRoute)
+	g.DELETE("/:id/index", s.indexRoute)
+	var enabled Source
+	if db.Where("address=? AND enabled=?", dhakaOrigin, true).First(&enabled).Error == nil {
+		s.mu.Lock()
+		if err := s.startIndex(enabled, false); err != nil {
+			log.Printf("External scan startup failed: %v", err)
+		}
+		s.mu.Unlock()
+	}
 	g.POST("/:id/items/:item/probe", s.probe)
 	g.GET("/:id/items/:item/art/:asset", s.art)
 	g.POST("/:id/items/:item/metadata", s.refresh)
@@ -154,8 +166,16 @@ func (s *service) connect(save bool) gin.HandlerFunc {
 		res.Body.Close()
 		now := time.Now().UTC()
 		src.Connected = &now
+		if save {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+		}
 		if save && s.db.Create(&src).Error != nil {
 			c.JSON(409, gin.H{"error": "could not save server. Check for an existing address"})
+			return
+		}
+		if save && s.startIndex(src, true) != nil {
+			failed(c)
 			return
 		}
 		c.JSON(200, src)
@@ -183,7 +203,14 @@ func (s *service) change(c *gin.Context) {
 	}
 	var err error
 	if c.Request.Method == "DELETE" {
+		if s.stopIndex(src.ID) != nil {
+			failed(c)
+			return
+		}
 		err = s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("source_id=?", src.ID).Delete(&providerIndex{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("source_id = ?", src.ID).Delete(&Metadata{}).Error; err != nil {
 				return err
 			}
@@ -219,6 +246,14 @@ func (s *service) change(c *gin.Context) {
 				err = s.db.Model(&src).Updates(map[string]any{"enabled": true, "connected": time.Now().UTC()}).Error
 			} else {
 				err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
+			}
+			if err == nil {
+				src.Enabled = *body.Enabled
+				if src.Enabled {
+					err = s.startIndex(src, true)
+				} else {
+					err = s.stopIndex(src.ID)
+				}
 			}
 		}
 	}

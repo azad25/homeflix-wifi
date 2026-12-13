@@ -177,14 +177,14 @@ function Status({ page }: { page: Page }) {
       </div>
       <div className="text-xs text-white/65">
         {source.last_import
-          ? "Last approved scan · " +
+          ? "Last manual import · " +
             new Date(source.last_import).toLocaleString() +
             " · " +
             source.last_added +
             " added · " +
             source.last_skipped +
             " skipped"
-          : "No recorded approved scan"}
+          : "No manual imports"}
       </div>
       <h4 className="pt-2 font-medium">Content status</h4>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
