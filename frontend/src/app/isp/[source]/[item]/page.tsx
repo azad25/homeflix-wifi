@@ -53,6 +53,8 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   const localOptions = (local||[]).filter(v=>!tv || (v.season===pick.season && v.episode===pick.episode));
   const selected = version || (prefer_local && localOptions.length ? "local-"+localOptions[0].id : String(group[0].id));
   const item = group.find(v=>String(v.id)===selected) || group[0];
+  const logo = item.logo || versions.find(v => v.logo)?.logo;
+  const [loadedLogo, setLoadedLogo] = useState<string>();
   const trailer = trailerID(item.trailer || versions.find(v => v.trailer)?.trailer);
   const position = progress[item.id] ?? item.position;
   const isLocal = selected.startsWith("local-");
@@ -90,7 +92,13 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
         {item.poster && <img alt="" src={item.poster} className="w-36 rounded-2xl shadow-2xl sm:w-52" />}
         <div className="min-w-0 flex-1 space-y-4">
           <p className="flex items-center gap-2 text-sm text-white/75"><Tv size={16}/>{item.provider} · Stream on demand</p>
-          <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">{item.title}</h1>
+          <h1 className="relative text-4xl font-bold tracking-tight sm:text-6xl">
+            <span className={logo && loadedLogo === logo ? "sr-only" : undefined}>{item.title}</span>
+            {logo && <img key={logo} src={logo} alt="" decoding="async"
+              onLoad={() => setLoadedLogo(logo)}
+              onError={() => setLoadedLogo(undefined)}
+              className={`max-h-24 max-w-full object-contain object-left drop-shadow-lg sm:max-h-32 sm:max-w-[min(100%,26rem)] ${loadedLogo === logo ? "block" : "absolute left-0 top-0 invisible"}`} />}
+          </h1>
           <p className="text-sm text-white/75">{label}</p>
           {([["Genre","genre",item.genres],["Language","language",item.language],["Cast","actor",item.actors],["Director","director",item.directors]] as const).map(([label,key,values]) => values && (
             <div key={key} className="flex flex-wrap gap-2 text-sm">
