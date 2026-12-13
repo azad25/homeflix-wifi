@@ -28,6 +28,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 )
 
@@ -52,6 +53,7 @@ const (
 
 // TasteItem is a compact, UI-ready recommendation.
 type TasteItem struct {
+	ExternalHref    string   `json:"external_href,omitempty"`
 	ID              uint     `json:"id"`
 	Type            string   `json:"type"` // "movie" | "series"
 	Title           string   `json:"title"`
@@ -301,15 +303,20 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 		}
 	}
 
-	// IDF over the whole library.
+	weightFeatures(idx.units)
+	return idx, nil
+}
+
+// Recompute IDF on the request-local set without modifying the shared cache.
+func weightFeatures(units []*tasteUnit) {
 	df := map[string]int{}
-	for _, u := range idx.units {
+	for _, u := range units {
 		for f := range u.raw {
 			df[f]++
 		}
 	}
-	n := float64(len(idx.units))
-	for _, u := range idx.units {
+	n := float64(len(units))
+	for _, u := range units {
 		u.vec = make(map[string]float64, len(u.raw))
 		sum := 0.0
 		for f, w := range u.raw {
@@ -320,7 +327,6 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 		}
 		u.norm = math.Sqrt(sum)
 	}
-	return idx, nil
 }
 
 // collectionPhrase avoids "Part of the The X Collection collection" for
@@ -609,7 +615,8 @@ func toItems(list []scored) []TasteItem {
 // Recommend builds the personalised home rows for a user.
 // RecommendOptions narrows /recommendations/for-you.
 type RecommendOptions struct {
-	PerRow int
+	External []external.Suggestion
+	PerRow   int
 	// Kind limits recommendations to "movie" or "series" (empty = both).
 	Kind string
 	// Unique: every title appears in at most one row (TV pages want no repeats).
@@ -638,6 +645,9 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 		return nil, err
 	}
 
+	if len(opts.External) > 0 {
+		idx, signals = withExternal(idx, signals, opts.External, now)
+	}
 	positives := 0
 	for _, sg := range signals {
 		if sg.weight > 0 {
@@ -866,6 +876,9 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 	}
 	addPersonRows("cast:", "actor", "More with %s", 2, 3)
 	addPersonRows("dir:", "director", "From Director %s", 1, 2)
+	if len(opts.External) > 0 {
+		addPersonRows("lang:", "language", "More in %s", 1, 3)
+	}
 
 	// Highly rated titles few people reach for, matched to their taste.
 	{

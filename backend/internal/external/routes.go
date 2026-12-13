@@ -112,6 +112,8 @@ func (s *service) connect(save bool) gin.HandlerFunc {
 		}
 		src.ID = 0
 		src.Visibility = Visibility{}
+		src.Offline = false
+		src.HealthAt = 0
 		src.LastImport = nil
 		src.LastAdded = 0
 		src.LastSkipped = 0
@@ -205,12 +207,19 @@ func (s *service) change(c *gin.Context) {
 		}
 		if body.Visibility != nil {
 			v := *body.Visibility
+			if src.Preference == "isp_only" {
+				v.Enrich = false
+			}
 			if src.Address != dhakaOrigin {
 				v.Daily = false
 			}
-			err = s.db.Model(&src).Updates(map[string]any{"published": v.Published, "home": v.Home, "search": v.Search, "recommendations": v.Recommendations, "tv": v.TV, "prefer_local": v.PreferLocal, "daily": v.Daily}).Error
+			err = s.db.Model(&src).Updates(map[string]any{"enrich": v.Enrich, "published": v.Published, "home": v.Home, "search": v.Search, "recommendations": v.Recommendations, "tv": v.TV, "prefer_local": v.PreferLocal, "daily": v.Daily}).Error
 		} else if body.Preference == "isp" || body.Preference == "tmdb" || body.Preference == "isp_only" {
-			err = s.db.Model(&src).Update("preference", body.Preference).Error
+			fields := map[string]any{"preference": body.Preference}
+			if body.Preference == "isp_only" {
+				fields["enrich"] = false
+			}
+			err = s.db.Model(&src).Updates(fields).Error
 		} else if body.Enabled == nil {
 			bad(c, "expected enabled flag")
 			return
@@ -224,7 +233,7 @@ func (s *service) change(c *gin.Context) {
 					return
 				}
 				res.Body.Close()
-				err = s.db.Model(&src).Updates(map[string]any{"enabled": true, "connected": time.Now().UTC()}).Error
+				err = s.db.Model(&src).Updates(map[string]any{"enabled": true, "offline": false, "failures": 0, "connected": time.Now().UTC()}).Error
 			} else {
 				err = s.db.Model(&src).Update("enabled", *body.Enabled).Error
 			}

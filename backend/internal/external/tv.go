@@ -31,11 +31,18 @@ type tvBridge struct {
 	localCatalog TVCatalog
 }
 
-func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enrich Enrich, local LocalLookup) {
+func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enrich Enrich, local LocalLookup, auto Enrich) Suggestions {
 	s := register(api, lookup, fetch, enrich, local)
 	// Keep stale virtual IDs away from local history even if ISP storage is offline.
 	b := tvBridge{s, catalog}
+	if s != nil {
+		_, key, _ := settingsConfig()
+		api.GET("/admin/external/:id/discovery", guard(key), func(c *gin.Context) { s.discoveryStatus(c, auto != nil) })
+		go s.runEnrichment(auto)
+		go s.monitor()
+	}
 	api.Use(b.handle)
+	return b.suggestions
 }
 
 func tvClient(c *gin.Context) bool {
@@ -244,12 +251,20 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 		kind = "episode"
 	}
 	m := gin.H{"id": id, "type": kind, "uuid": "isp-" + decimal(id), "title": v.Title, "year": v.Year, "rating": v.Rating, "quality": v.Quality, "description": v.Description, "language": v.Language, "file_path": "", "file_size": 0, "duration": max(v.Duration, v.Runtime*60), "runtime": v.Runtime, "poster_path": v.Poster, "thumbnail_path": v.Banner}
+	if v.Date != "" {
+		m["release_date"] = v.Date
+	}
+	if v.Added > 0 {
+		m["created_at"] = tvTime(v.Added * 1000)
+	}
+	if v.Actors != "" {
+		m["stars"] = strings.Split(v.Actors, ", ")
+	}
+	if v.Directors != "" {
+		m["director"] = strings.Split(v.Directors, ", ")
+	}
 	if v.Genres != "" {
-		names := strings.Split(v.Genres, ",")
-		for i := range names {
-			names[i] = strings.TrimSpace(names[i])
-		}
-		m["genre_names"] = names
+		m["genre_names"] = names(v.Genres)
 	}
 	if strings.HasPrefix(v.Poster, "https://") {
 		m["tmdb_poster_url"] = v.Poster

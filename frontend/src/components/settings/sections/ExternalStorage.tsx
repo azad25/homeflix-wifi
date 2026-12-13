@@ -273,7 +273,9 @@ export default function ExternalStorage() {
                       <strong>ISP overview · {selected.name}</strong>
                       {selected.enabled && (
                         <ISPLibrarySettings
-                          key={source.id}
+                          key={source.id + "-" + page?.source.preference}
+                          source={source.id}
+                          ispOnly={page?.source.preference === "isp_only"}
                           value={source.visibility}
                           automatic={!!automatic}
                           save={(visibility) => run(async () => {
@@ -329,6 +331,7 @@ export default function ExternalStorage() {
                             preference={(value) =>
                               run(async () => {
                                 await request("/" + selected.id, "PUT", { preference: value });
+                                if (value === "isp_only") setSources(list => list?.map(s => s.id === source.id ? {...s, visibility:{...s.visibility, enrich:false}} : s) ?? null);
                                 setReview(null);
                                 await browse(selected, initialFilter, 1);
                               })

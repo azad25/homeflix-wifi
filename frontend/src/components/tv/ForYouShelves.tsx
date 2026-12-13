@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
 import TVShelf from "./TVShelf";
 import TVArtworkCard from "./TVArtworkCard";
-import { apiCall, getApiUrl } from "@/lib/api";
+import { getApiUrl } from "@/lib/api";
 import { mediaBackdropUrl, mediaLogoUrl } from "@/lib/mediaArt";
 
 interface TasteItem {
@@ -20,6 +20,8 @@ interface TasteItem {
   logo_path?: string;
   tmdb_id?: number;
   reason?: string;
+  external_href?: string;
+  poster_path?: string;
 }
 
 interface TasteRow {
@@ -35,9 +37,10 @@ interface TasteResult {
   rows: TasteRow[];
 }
 
-const hrefFor = (it: TasteItem) => (it.type === "series" ? `/tv-series/${it.id}` : `/movie/${it.id}`);
+const hrefFor = (it: TasteItem) => it.external_href || (it.type === "series" ? `/tv-series/${it.id}` : `/movie/${it.id}`);
 
 const artFor = (it: TasteItem) => {
+  if (it.external_href) return it.backdrop_path || it.poster_path;
   if (it.type === "series") {
     return it.tmdb_backdrop_url || (it.backdrop_path?.startsWith("http") ? it.backdrop_path : `${getApiUrl()}/api/series/${it.id}/backdrop`);
   }
@@ -47,7 +50,7 @@ const artFor = (it: TasteItem) => {
 /**
  * Personalised home rows from /api/recommendations/for-you: Top Picks,
  * Because You Watched…, More with <actor>, Continue <collection>… Each card
- * shows why it was picked. Uses the cached apiCall, so revisits are instant.
+ * shows why it was picked.
  */
 export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
   const router = useRouter();
@@ -55,7 +58,8 @@ export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
 
   useEffect(() => {
     let cancelled = false;
-    apiCall(`/api/recommendations/for-you?limit=${limit}`)
+    fetch(`${getApiUrl()}/api/recommendations/for-you?limit=${limit}&isp=1&unique=1`, {cache:"no-store"})
+      .then(r => r.ok ? r.json() : null)
       .then((res: TasteResult) => {
         if (!cancelled && res && Array.isArray(res.rows)) setData(res);
       })
@@ -89,7 +93,8 @@ export default function ForYouShelves({ limit = 20 }: { limit?: number }) {
               key={`${it.type}-${it.id}`}
               title={it.title}
               image={artFor(it)}
-              logo={it.type === "movie" ? mediaLogoUrl(it) : null}
+              logo={!it.external_href && it.type === "movie" ? mediaLogoUrl(it) : null}
+              badge={it.external_href ? <span className="rounded bg-black/75 px-2 py-1 text-xs text-white">ISP</span> : undefined}
               caption={it.reason || [it.year, it.genre_names?.[0]].filter(Boolean).join(" · ") || undefined}
               priority={ri === 0 && i < 4}
               onSelect={() => router.push(hrefFor(it))}

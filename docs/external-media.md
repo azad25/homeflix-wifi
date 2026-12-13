@@ -14,6 +14,18 @@ Open **Manage → ISP overview** for an enabled server. Select **Show in HomeFli
 - **Include in TV feed** is off by default. Enable it along with **Show in HomeFlix** to include this source in the existing Android TV app. See the details below.
 - **Refresh the catalog daily** schedules DhakaMovie discovery after 24 hours, checked every 15 minutes. A manually stopped scan stays paused until resumed.
 
+## Discovery and recommendations
+
+Open **Settings → Storage → ISP & External Media Servers → Manage → ISP overview**. A completed scan remains usable. Each of these settings can be changed separately.
+
+- **Refresh the catalog daily** checks DhakaMovie for new paths. Existing entries are preserved, including titles the provider later removes. The web app separates recently indexed movies and episodes from latest movie releases. Release order uses TMDB dates when available and provider years otherwise. Exact import times are unavailable for scans made before this upgrade.
+- **Automatically match titles with TMDB** requires a configured server TMDB credential. When enabled, the server looks up provider IDs or searches for the title and checks the release year. It accepts a single exact title and year match from the returned search page. Series share show metadata across episodes. Matching stores artwork URLs, plot, language, dates, genres, cast and directors when available. The queue processes one title at a time with a two-second pause. Large catalogs can take a day or longer. Errors are retried later. The overview counts checked and matched video versions. Switch to **ISP only** to disable lookups and hide previously stored matches.
+- **Personalized and top-rated recommendations** enables shared household ISP viewing signals on the web Home page and compatible TV feeds. Enable **Home screen** for the web and **Include in TV feed** for Android TV. The recommendation engine combines the signals with local viewing for the default household on each request. It prefers local matches by TMDB identity or exact title and year when an ID is missing. No ISP titles or ISP activity are added to local media or history tables.
+- Ranking uses a bounded selection of up to 1,200 ISP films and 1,200 shows on the web, up to 220 films or 1,200 shows on the TV, and up to 200 recent activity records. The TV app assembles its own rows. Recommendations and themed rows depend on history and available metadata. The full indexed library remains searchable separately.
+- Click a genre, actor, director or language on a web ISP title to browse related titles. New matches appear on refresh.
+
+HomeFlix checks the published DhakaMovie homepage every five minutes. Two consecutive failed checks hide that source from discovery feeds. A successful check restores it. This tests provider connectivity only. An individual file may still be unavailable. An existing player or cached card may outlive a feed refresh.
+
 ## Existing Android TV app
 
 After saving both switches, refresh the TV app or close and reopen it. The server recognizes native requests by their user agent, including OkHttp. This is a presentation choice, not an authentication check. A proxy that replaces this header may prevent discovery. The app builds its own rows from movies and series. It can show ISP titles alongside local ones without a provider badge. Movies use a bounded feed with search for older films. The app downloads a series index (up to 10,000 ISP shows) and filters it on the device. Enabling TV therefore allows the app to include shows in its own search and Home rows independently of web display settings.
@@ -93,7 +105,7 @@ Optional ISP fields include description, genres (text), language, rating out of 
 
 Search the full source by imported title or loaded TMDB name. The panel returns 24 cards at a time, newest first. Movie matches with local TMDB IDs show an **Also in local library** badge. Local records remain independent. Versions share a card within one server only when the same movie ID or series ID, season and episode match. Unmatched paths remain separate even if the titles are identical.
 
-Expand **Details** and choose **Load TMDB details** to fetch metadata for a title using the configured server integration. This sends the ID (and episode numbers where relevant) to TMDB. The separate catalog keeps the synopsis, language, genre, rating, runtime, release date and artwork references. The browser loads selected TMDB artwork directly from image.tmdb.org. Failed refreshes preserve the last successful response. Importing a catalog makes no TMDB requests.
+Expand **Details** and choose **Load TMDB details** to fetch metadata for a title using the configured server integration. This sends the ID (and episode numbers where relevant) to TMDB. The separate catalog keeps the synopsis, language, genre, rating, runtime, release date and artwork references. The browser loads selected TMDB artwork directly from image.tmdb.org. Failed refreshes preserve the last successful response. Automatic TMDB requests require separate opt-in.
 
 **Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback.
 

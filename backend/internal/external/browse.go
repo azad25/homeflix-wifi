@@ -14,18 +14,21 @@ import (
 // Metadata is kept separately from provider data. A refresh never overwrites
 // the imported title or touches HomeFlix's own artwork files.
 type Metadata struct {
-	SourceID uint    `json:"-" gorm:"primaryKey;autoIncrement:false"`
-	Identity string  `json:"-" gorm:"primaryKey"`
-	Name     string  `json:"name"`
-	Overview string  `json:"overview"`
-	Poster   string  `json:"poster"`
-	Backdrop string  `json:"backdrop"`
-	Still    string  `json:"still"`
-	Rating   float64 `json:"rating"`
-	Runtime  int     `json:"runtime"`
-	Genres   string  `json:"genres"`
-	Language string  `json:"language"`
-	Date     string  `json:"date"`
+	MatchID   int     `json:"match_id,omitempty"`
+	Actors    string  `json:"actors,omitempty"`
+	Directors string  `json:"directors,omitempty"`
+	SourceID  uint    `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	Identity  string  `json:"-" gorm:"primaryKey"`
+	Name      string  `json:"name"`
+	Overview  string  `json:"overview"`
+	Poster    string  `json:"poster"`
+	Backdrop  string  `json:"backdrop"`
+	Still     string  `json:"still"`
+	Rating    float64 `json:"rating"`
+	Runtime   int     `json:"runtime"`
+	Genres    string  `json:"genres"`
+	Language  string  `json:"language"`
+	Date      string  `json:"date"`
 }
 
 func (Metadata) TableName() string { return "external_metadata" }
@@ -101,7 +104,7 @@ func (s *service) browse(c *gin.Context) {
 		if q != "" && src.Preference == "isp_only" {
 			matches = matches.Where("instr(lower(t.title),lower(?))>0", q)
 		} else if q != "" {
-			matches = matches.Joins("LEFT JOIN external_metadata AS m ON m.source_id=t.source_id AND m.identity=("+key+")").
+			matches = matches.Joins("LEFT JOIN external_metadata AS m ON m.source_id=t.source_id AND m.identity IN (("+key+"),t.auto_key)").
 				Where("(instr(lower(t.title),lower(?))>0 OR instr(lower(m.name),lower(?))>0)", q, q)
 		}
 		groups := matches.Select(key + " AS identity, MAX(t.id) AS newest").Group(key)
@@ -137,12 +140,25 @@ func (s *service) browse(c *gin.Context) {
 		if src.Preference == "isp_only" {
 			return nil
 		}
+		for _, card := range result.Cards {
+			if k := card.Versions[0].AutoKey; k != "" {
+				keys = append(keys, k)
+			}
+		}
 		var art []Metadata
 		if err := db.Where("source_id = ? AND identity IN ?", src.ID, keys).Find(&art).Error; err != nil {
 			return err
 		}
+		byKey := map[string]*Metadata{}
 		for i := range art {
-			result.Cards[positions[art[i].Identity]].Metadata = &art[i]
+			byKey[art[i].Identity] = &art[i]
+		}
+		for i, card := range result.Cards {
+			m := byKey[card.Key]
+			if m == nil {
+				m = byKey[card.Versions[0].AutoKey]
+			}
+			result.Cards[i].Metadata = m
 		}
 		return nil
 	})
@@ -153,11 +169,14 @@ func (s *service) browse(c *gin.Context) {
 	ids := []int{}
 	for _, card := range result.Cards {
 		v := card.Versions[0]
+		if v.TMDB == 0 && card.Metadata != nil {
+			v.TMDB = card.Metadata.MatchID
+		}
 		if v.Season == nil && v.TMDB > 0 {
 			ids = append(ids, v.TMDB)
 		}
 	}
-	if len(ids) > 0 {
+	if len(ids) > 0 && s.lookup != nil {
 		local, err := s.lookup(ids)
 		if err != nil {
 			failed(c)
@@ -165,7 +184,7 @@ func (s *service) browse(c *gin.Context) {
 		}
 		for i, card := range result.Cards {
 			for _, id := range local {
-				if card.Key == fmt.Sprintf("movie:%d", id) {
+				if card.Key == fmt.Sprintf("movie:%d", id) || (card.Versions[0].Season == nil && card.Metadata != nil && card.Metadata.MatchID == id) {
 					result.Cards[i].Local = true
 					break
 				}

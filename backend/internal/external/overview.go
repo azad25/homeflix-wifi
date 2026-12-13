@@ -30,10 +30,12 @@ func overview(dbKey string) string {
  count(DISTINCT CASE WHEN t.season IS NOT NULL THEN (` + dbKey + `) END) AS episodes,
  count(CASE WHEN t.checked_at IS NOT NULL AND t.range_ok=1 THEN 1 END) AS passed,
  count(CASE WHEN t.checked_at IS NOT NULL AND t.range_ok=0 THEN 1 END) AS failed,
- count(DISTINCT CASE WHEN t.poster_path<>'' OR m.poster<>'' THEN (` + dbKey + `) END) AS posters,
- count(DISTINCT CASE WHEN t.banner_path<>'' OR m.backdrop<>'' OR m.still<>'' THEN (` + dbKey + `) END) AS banners,
- count(DISTINCT CASE WHEN t.description<>'' OR m.overview<>'' THEN (` + dbKey + `) END) AS descriptions
- FROM external_titles t LEFT JOIN external_metadata m ON ? <> 'isp_only' AND t.source_id=m.source_id AND m.identity=(` + dbKey + `) WHERE t.source_id=?`
+ count(DISTINCT CASE WHEN t.poster_path<>'' OR a.poster<>'' OR m.poster<>'' THEN (` + dbKey + `) END) AS posters,
+ count(DISTINCT CASE WHEN t.banner_path<>'' OR a.backdrop<>'' OR m.backdrop<>'' OR m.still<>'' THEN (` + dbKey + `) END) AS banners,
+ count(DISTINCT CASE WHEN t.description<>'' OR a.overview<>'' OR m.overview<>'' THEN (` + dbKey + `) END) AS descriptions
+ FROM external_titles t LEFT JOIN external_metadata m ON ? <> 'isp_only' AND t.source_id=m.source_id AND m.identity=(` + dbKey + `)
+ LEFT JOIN external_metadata a ON t.source_id=a.source_id AND a.identity=t.auto_key AND
+ (SELECT preference FROM external_sources WHERE id=t.source_id)<>'isp_only' WHERE t.source_id=?`
 }
 
 func (s *service) item(c *gin.Context) (Source, Item, bool) {

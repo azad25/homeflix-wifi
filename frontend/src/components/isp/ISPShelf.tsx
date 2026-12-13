@@ -48,14 +48,16 @@ export default function ISPShelf({ title, ...query }: ISPQuery & { title: string
     action={<a className="inline-flex shrink-0 items-center text-sm font-semibold text-white/75 hover:text-white" href={"/isp?" + params}>
       See all <ChevronRight size={16} />
     </a>}>
-    {items.map(i => <ISPTile key={ispHref(i)} item={i} resume={query.surface === "continue"} />)}
+    {items.map(i => <ISPTile key={ispHref(i)} item={i} resume={query.surface === "continue" || query.surface === "episodes"} />)}
   </TVShelf>;
 }
 
 export function ISPHome() {
   return <>
     <ISPShelf title="Continue Watching · ISP" surface="continue" />
-    <ISPShelf title="ISP Movies" surface="home" kind="movie" />
+    <ISPShelf title="Latest ISP releases" surface="latest" kind="movie" />
+    <ISPShelf title="Recently added ISP movies" surface="home" kind="movie" />
+    <ISPShelf title="New ISP episodes" surface="episodes" kind="tv" />
     <ISPShelf title="ISP TV Shows" surface="home" kind="tv" />
     <ISPShelf title="Top Rated on ISP" surface="recommended" />
   </>;

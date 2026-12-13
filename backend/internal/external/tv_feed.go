@@ -74,7 +74,7 @@ func (w *tvArray) Write(data []byte) (int, error) {
 
 func (b tvBridge) feed(c *gin.Context, path string) {
 	var sources []Source
-	if b.db.Where("enabled AND published AND tv").Find(&sources).Error != nil || len(sources) == 0 {
+	if b.db.Where("enabled AND published AND tv AND coalesce(offline,0)=0").Find(&sources).Error != nil || len(sources) == 0 {
 		return
 	}
 	src := map[uint]Source{}
@@ -89,7 +89,7 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 	if offset < 0 || offset > 1000000 {
 		return
 	}
-	db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON t.source_id=s.id AND s.enabled AND s.published AND s.tv").Where("t.id<=?", tvMaxItem)
+	db := b.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON t.source_id=s.id AND "+activeSources+" AND s.tv").Joins(autoJoin).Where("t.id<=?", tvMaxItem)
 	series := path == "series" || path == "media/tv-shows"
 	saved := path == "mylist"
 	recent := strings.HasPrefix(path, "playback/")
@@ -120,15 +120,19 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 			if q == "" || len(q) > 256 {
 				return
 			}
-			db = db.Where("s.search AND instr(lower(t.title),lower(?))>0", q).Order("length(t.title)")
+			db = db.Where("s.search AND instr(lower(t.title||' '||coalesce(d.actors,'')||' '||coalesce(d.directors,'')),lower(?))>0", q).Order("length(t.title)")
 		}
 		if genre := c.Param("genre") + c.Query("genre"); genre != "" {
-			db = db.Where("instr(lower(t.genres),lower(?))>0", genre)
+			db = db.Where("instr(lower("+genreField+"),lower(?))>0", genre)
 		}
 		if strings.HasPrefix(path, "recommendations/") {
-			db = db.Where("s.recommendations").Order("t.rating DESC")
+			db = db.Where("s.recommendations").Order(ratingField + " DESC")
 		}
-		db = db.Order("t.year DESC,t.id DESC")
+		if series || path == "recommendations/recent" {
+			db = db.Order("MAX(t.id) DESC")
+		} else {
+			db = db.Order(releaseField + " DESC,t.id DESC")
+		}
 	}
 	// The native app downloads the series index once and filters it locally.
 	// Its movie and recommendation requests are bounded; search covers older films.
@@ -146,6 +150,7 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 		take = min(take, limit)
 	}
 	var rows []Item
+	latest := map[uint]int64{}
 	if saved || recent {
 		if db.Select("t.*").Limit(take).Offset(offset).Find(&rows).Error != nil {
 			return
@@ -154,11 +159,23 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 		var ids []uint
 		// MIN is the durable series anchor. For movies choose the highest-quality
 		// encode within a group without loading large descriptions for all films.
-		pick := "MIN(t.id)"
-		if !series {
-			pick = tvBestID
+		grouped := db.Group("t.source_id," + titleGroup).Limit(take).Offset(offset)
+		if series {
+			var anchors []struct {
+				ID    uint
+				Added int64
+			}
+			if grouped.Select("MIN(t.id) AS id,MAX(t.added_at) AS added").Scan(&anchors).Error != nil {
+				return
+			}
+			for _, a := range anchors {
+				ids = append(ids, a.ID)
+				latest[a.ID] = a.Added
+			}
+		} else if grouped.Pluck(tvBestID, &ids).Error != nil {
+			return
 		}
-		if db.Group("t.source_id,"+titleGroup).Limit(take).Offset(offset).Pluck(pick, &ids).Error != nil || len(ids) == 0 {
+		if len(ids) == 0 {
 			return
 		}
 		byID := map[uint]Item{}
@@ -187,7 +204,10 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 		return
 	}
 	var prefer []Item
-	for _, row := range rows {
+	for i, row := range rows {
+		if row.TMDB == 0 {
+			row.TMDB = views[i].TMDB
+		}
 		if !recent && !saved && row.Season == nil && src[row.SourceID].Visibility.PreferLocal {
 			prefer = append(prefer, row)
 		}
@@ -214,6 +234,9 @@ func (b tvBridge) feed(c *gin.Context, path string) {
 			if runes := []rune(v.Description); len(runes) > 420 {
 				v.Description = string(runes[:420]) + "…"
 			}
+		}
+		if latest[v.ID] > 0 {
+			v.Added = latest[v.ID]
 		}
 		m := tvMedia(v, sid, series || saved && v.Season != nil)
 		if id := matches[v.ID]; id != 0 {

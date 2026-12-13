@@ -15,6 +15,7 @@ import (
 // These settings live only in external.sqlite. An upgrade must never publish
 // a source that previously required the Settings PIN.
 type Visibility struct {
+	Enrich          bool `json:"enrich"`
 	Published       bool `json:"published"`
 	Home            bool `json:"home"`
 	Search          bool `json:"search"`
@@ -61,7 +62,7 @@ func (s *service) libraryRoutes(api *gin.RouterGroup) {
 			Name string `json:"name"`
 		}
 		names := []sourceName{}
-		if err := s.db.Model(&Source{}).Where("enabled AND published").Order("id").Find(&names).Error; err != nil {
+		if err := s.db.Model(&Source{}).Where("enabled AND published AND coalesce(offline,0)=0").Order("id").Find(&names).Error; err != nil {
 			failed(c)
 			return
 		}
@@ -88,6 +89,11 @@ func (s *service) libraryRoutes(api *gin.RouterGroup) {
 }
 
 type viewerItem struct {
+	Actors      string   `json:"actors,omitempty"`
+	Directors   string   `json:"directors,omitempty"`
+	Date        string   `json:"release_date,omitempty"`
+	Added       int64    `json:"added,omitempty"`
+	TMDB        int      `json:"-"`
 	ID          uint     `json:"id"`
 	SourceID    uint     `json:"source_id"`
 	Provider    string   `json:"provider"`
@@ -114,6 +120,8 @@ type viewerItem struct {
 
 func present(i Item, src Source, m Metadata, a activity) viewerItem {
 	v := viewerItem{ID: i.ID, SourceID: src.ID, Provider: src.Name, Title: i.Title, Year: i.Year, Season: i.Season, Episode: i.Episode, Quality: i.Quality, Rating: i.Rating, Genres: i.Genres, Runtime: i.Runtime, Language: i.Language, Description: i.Description, Saved: a.Saved, SavedAt: a.SavedAt, Position: a.Position, Duration: a.Duration, Played: a.Played}
+	v.Added = i.AddedAt
+	v.TMDB = i.TMDB
 	if isVideoPath(i.Path) {
 		v.Format = strings.ToLower(i.Path[strings.LastIndex(i.Path, ".")+1:])
 	}
@@ -129,6 +137,13 @@ func present(i Item, src Source, m Metadata, a activity) viewerItem {
 	}
 	if src.Preference != "isp_only" {
 		prefer := src.Preference == "tmdb"
+		v.Actors, v.Directors, v.Date = m.Actors, m.Directors, m.Date
+		if m.MatchID > 0 {
+			v.TMDB = m.MatchID
+		}
+		if i.Season != nil && !strings.HasPrefix(m.Identity, "auto:") {
+			m.Name = ""
+		}
 		for dst, val := range map[*string]string{&v.Title: m.Name, &v.Description: m.Overview, &v.Genres: m.Genres, &v.Language: m.Language} {
 			if val != "" && (prefer || *dst == "") {
 				*dst = val
@@ -167,6 +182,9 @@ func (s *service) presentItems(items []Item) ([]viewerItem, error) {
 	for _, i := range items {
 		ids = append(ids, i.ID)
 		keys[i.SourceID] = append(keys[i.SourceID], identity(i))
+		if i.AutoKey != "" {
+			keys[i.SourceID] = append(keys[i.SourceID], i.AutoKey)
+		}
 	}
 	acts := map[uint]activity{}
 	for start := 0; start < len(ids); start += 400 {
@@ -202,7 +220,16 @@ func (s *service) presentItems(items []Item) ([]viewerItem, error) {
 		}
 	}
 	for _, i := range items {
-		out = append(out, present(i, sources[i.SourceID], meta[i.SourceID][identity(i)], acts[i.ID]))
+		m, ok := meta[i.SourceID][identity(i)]
+		if i.AutoKey != "" {
+			automatic := meta[i.SourceID][i.AutoKey]
+			if !ok {
+				m = automatic
+			} else {
+				m.Directors, m.Actors = automatic.Directors, automatic.Actors
+			}
+		}
+		out = append(out, present(i, sources[i.SourceID], m, acts[i.ID]))
 	}
 	return out, nil
 }
@@ -214,9 +241,15 @@ func (s *service) titles(c *gin.Context) {
 		bad(c, "invalid search or page")
 		return
 	}
-	db := s.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND s.enabled AND s.published")
+	db := s.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND " + activeSources).Joins(autoJoin)
 	order := "MIN(t.id) DESC"
 	switch c.Query("surface") {
+	case "latest":
+		db = db.Where("s.home")
+		order = "MAX(" + releaseField + ") DESC, MIN(t.id) DESC"
+	case "episodes":
+		db = db.Where("s.home AND t.season IS NOT NULL")
+		order = "MAX(t.id) DESC"
 	case "home":
 		db = db.Where("s.home")
 	case "search":
@@ -224,8 +257,8 @@ func (s *service) titles(c *gin.Context) {
 	case "tv":
 		db = db.Where("s.tv")
 	case "recommended":
-		db = db.Where("s.recommendations AND t.rating>0")
-		order = "MAX(t.rating) DESC, MIN(t.id) DESC"
+		db = db.Where("s.recommendations AND " + ratingField + ">0")
+		order = "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"
 	case "saved", "continue":
 		db = db.Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id")
 		if c.Query("surface") == "saved" {
@@ -240,7 +273,7 @@ func (s *service) titles(c *gin.Context) {
 		return
 	}
 	if q != "" {
-		db = db.Where("s.search AND instr(lower(t.title),lower(?))>0", q)
+		db = db.Where("s.search AND instr(lower(t.title||' '||coalesce(d.name,'')||' '||coalesce(d.actors,'')||' '||coalesce(d.directors,'')),lower(?))>0", q)
 		if c.Query("sort") == "" {
 			order = "MIN(length(t.title)), MIN(t.id) DESC"
 		}
@@ -262,19 +295,28 @@ func (s *service) titles(c *gin.Context) {
 				bad(c, "invalid filter")
 				return
 			}
-			db = db.Where(map[string]string{"year": "t.year=?", "rating": "t.rating>=?", "source": "s.id=?"}[key], n)
+			db = db.Where(map[string]string{"year": "t.year=?", "rating": ratingField + ">=?", "source": "s.id=?"}[key], n)
 		}
 	}
 	if genre := c.Query("genre"); genre != "" && genre != "all" && len(genre) < 100 {
-		db = db.Where("instr(lower(t.genres),lower(?))>0", genre)
+		db = db.Where("instr(lower("+genreField+"),lower(?))>0", genre)
 	}
-	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": "MAX(t.year) DESC, MIN(t.id) DESC", "rating": "MAX(t.rating) DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
+	for _, field := range []string{"language", "actor", "director"} {
+		if v := strings.TrimSpace(c.Query(field)); v != "" && len(v) <= 128 {
+			col := map[string]string{"language": "coalesce(d.language,t.language)", "actor": "d.actors", "director": "d.directors"}[field]
+			db = db.Where("instr(lower("+col+"),lower(?))>0", v)
+		}
+	}
+	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": "MAX(t.year) DESC, MIN(t.id) DESC", "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
 		order = sort
 	}
 	var ids []uint
 	// Limit before loading large fields. One extra result indicates another page.
 	group := "t.source_id, (t.season IS NULL), " + titleGroup
 	pick := "MIN(t.id)"
+	if c.Query("surface") == "episodes" {
+		pick = "MAX(t.id)"
+	}
 	if c.Query("surface") == "continue" {
 		group = "t.id"
 		pick = "t.id"
@@ -329,6 +371,9 @@ func (s *service) title(c *gin.Context) {
 	}
 	var local []LocalVersion
 	if s.local != nil {
+		if item.TMDB == 0 && len(views) > 0 {
+			item.TMDB = views[0].TMDB
+		}
 		local = s.local(item.Entry)
 	}
 	c.JSON(200, gin.H{"versions": views, "local": local, "prefer_local": src.Visibility.PreferLocal})

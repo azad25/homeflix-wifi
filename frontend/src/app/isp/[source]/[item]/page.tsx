@@ -55,7 +55,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   const position = progress[item.id] ?? item.position;
   const isLocal = selected.startsWith("local-");
   const savedItem = versions.find(v=>v.saved) || versions.reduce((a,b)=>a.id<b.id?a:b);
-  const label = [item.year || "",tv ? "S"+item.season+" · E"+item.episode : "Movie",item.runtime && item.runtime+" min",item.rating && "★ "+item.rating.toFixed(1),item.language,item.genres].filter(Boolean).join("  ·  ");
+  const label = [item.year || "",tv ? "S"+item.season+" · E"+item.episode : "Movie",item.runtime && item.runtime+" min",item.rating && "★ "+item.rating.toFixed(1),item.release_date].filter(Boolean).join("  ·  ");
   function choose(next: ISPTitle) {
     setPlaying(null); setPick(next); setVersion(""); setNotice("");
   }
@@ -89,6 +89,12 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
           <p className="flex items-center gap-2 text-sm text-white/75"><Tv size={16}/>{item.provider} · Stream on demand</p>
           <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">{item.title}</h1>
           <p className="text-sm text-white/75">{label}</p>
+          {([["Genre","genre",item.genres],["Language","language",item.language],["Cast","actor",item.actors],["Director","director",item.directors]] as const).map(([label,key,values]) => values && (
+            <div key={key} className="flex flex-wrap gap-2 text-sm">
+              <span className="text-white/60">{label}</span>
+              {values.split(/[,·|]/).map(v=>v.trim()).filter(Boolean).map((v,i)=><a className="underline decoration-white/30 underline-offset-4 hover:decoration-white" key={i} href={"/isp?"+key+"="+encodeURIComponent(v)}>{v}</a>)}
+            </div>
+          ))}
           {item.description && <p className="max-w-3xl text-base leading-relaxed text-white/85">{item.description}</p>}
           <div className="flex flex-wrap gap-3">
             {tv && <>

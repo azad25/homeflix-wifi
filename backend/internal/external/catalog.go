@@ -13,6 +13,9 @@ import (
 )
 
 type Source struct {
+	Offline     bool       `json:"offline"`
+	Failures    int        `json:"-"`
+	HealthAt    int64      `json:"health_at"`
 	Visibility  Visibility `json:"visibility" gorm:"embedded"`
 	Preference  string     `json:"preference"`
 	LastImport  *time.Time `json:"last_import"`
@@ -45,6 +48,9 @@ type Entry struct {
 	Quality     string    `json:"quality,omitempty"`
 }
 type Item struct {
+	AddedAt   int64      `json:"-" gorm:"autoCreateTime"`
+	AutoKey   string     `json:"-"`
+	AutoAfter int64      `json:"-"`
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	RangeOK   bool       `json:"range_ok"`
 	ID        uint       `json:"id" gorm:"primaryKey"`

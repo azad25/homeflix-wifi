@@ -2,6 +2,8 @@ package api
 
 import (
 	"errors"
+	"os"
+	"strconv"
 	"strings"
 
 	"homeflix-backend/internal/external"
@@ -45,4 +47,98 @@ func externalMetadata(tmdb *services.TMDBService) external.Enrich {
 		m.Genres = strings.Join(names, " · ")
 		return m, nil
 	}
+}
+
+// Requests from the background queue resolve one film or one entire show.
+// Never guess between remakes or ambiguous search results.
+func automaticMetadata(tmdb *services.TMDBService) external.Enrich {
+	if tmdb == nil || strings.TrimSpace(os.Getenv("TMDB_API_KEY")) == "" {
+		return nil
+	}
+	return func(e external.Entry) (external.Metadata, error) {
+		var m external.Metadata
+		id := e.TMDB
+		if id <= 0 {
+			if e.Year <= 0 {
+				return m, external.ErrNoMatch
+			}
+			ids := map[int]bool{}
+			match := func(candidate int, name, original, date string, adult bool) {
+				if !adult && candidate > 0 && strings.HasPrefix(date, strconv.Itoa(e.Year)+"-") && (sameTitle(e.Title, name) || sameTitle(e.Title, original)) {
+					ids[candidate] = true
+				}
+			}
+			if e.Season == nil {
+				list, err := tmdb.SearchMoviesOnly(e.Title, 1)
+				if err != nil {
+					return m, err
+				}
+				for _, r := range list.Results {
+					match(r.ID, r.Title, r.OriginalTitle, r.ReleaseDate, r.Adult)
+				}
+			} else {
+				list, err := tmdb.SearchTVOnly(e.Title, 1)
+				if err != nil {
+					return m, err
+				}
+				for _, r := range list.Results {
+					match(r.ID, r.Name, r.OriginalName, r.FirstAirDate, r.Adult)
+				}
+			}
+			if len(ids) != 1 {
+				return m, external.ErrNoMatch
+			}
+			for k := range ids {
+				id = k
+			}
+		}
+		var credits services.TMDBCredits
+		var genres []services.TMDBGenre
+		if e.Season == nil {
+			f, err := tmdb.GetMovieDetails(id)
+			if err != nil {
+				return m, err
+			}
+			if f.ID != id || f.Adult {
+				return m, external.ErrNoMatch
+			}
+			m.Name, m.Overview, m.Date, m.Language, m.Runtime, m.Rating = f.Title, f.Overview, f.ReleaseDate, f.OriginalLanguage, f.Runtime, f.VoteAverage
+			m.Poster, m.Backdrop, credits, genres = f.PosterPath, f.BackdropPath, f.Credits, f.Genres
+		} else {
+			f, err := tmdb.GetTVDetails(id)
+			if err != nil {
+				return m, err
+			}
+			if f.ID != id || f.Adult {
+				return m, external.ErrNoMatch
+			}
+			m.Name, m.Overview, m.Date, m.Language, m.Rating = f.Name, f.Overview, f.FirstAirDate, f.OriginalLanguage, f.VoteAverage
+			m.Poster, m.Backdrop, credits, genres = f.PosterPath, f.BackdropPath, f.Credits, f.Genres
+		}
+		var actors, directors, names []string
+		for _, p := range credits.Cast {
+			if len(actors) >= 6 {
+				break
+			}
+			actors = append(actors, p.Name)
+		}
+		for _, p := range credits.Crew {
+			if p.Job == "Director" && len(directors) < 4 {
+				directors = append(directors, p.Name)
+			}
+		}
+		for _, g := range genres {
+			names = append(names, g.Name)
+		}
+		m.MatchID = id
+		m.Genres = strings.Join(names, ", ")
+		m.Actors = strings.Join(actors, ", ")
+		m.Directors = strings.Join(directors, ", ")
+		return m, nil
+	}
+}
+
+func sameTitle(a, b string) bool {
+	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	return b != "" && strings.EqualFold(norm(a), norm(b))
 }

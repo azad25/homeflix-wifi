@@ -24,7 +24,7 @@ function Catalog() {
   return <main className="tv-gutter min-h-screen bg-black pb-24 pt-28 text-white">
     <h1 className="mb-4 text-4xl font-bold tracking-tight">ISP Library</h1>
     <form className="mb-7 flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); change({ q: search.trim() });}}>
-      <input aria-label="Search ISP library" type="search" className={control+" min-w-0 flex-1 basis-60"} placeholder="Search movies and shows" value={search} onChange={e => setSearch(e.target.value)} />
+      <input aria-label="Search ISP library" type="search" className={control+" min-w-0 flex-1 basis-60"} placeholder="Title, cast or director" value={search} onChange={e => setSearch(e.target.value)} />
       <button className="tv-btn tv-btn-primary">Search</button>
       <select className={control} aria-label="Type" value={query.kind || ""} onChange={e => change({kind:e.target.value})}>
         <option value="">All titles</option><option value="movie">Movies</option><option value="tv">TV shows</option>
@@ -33,7 +33,7 @@ function Catalog() {
         <option value="">All servers</option>{sources.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
       <select className={control} aria-label="Collection" value={query.surface || ""} onChange={e => change({surface:e.target.value})}>
-        <option value="">Full library</option><option value="home">Home</option><option value="saved">My List</option>
+        <option value="">Full library</option><option value="home">Recently added</option><option value="latest">Latest releases</option><option value="episodes">New episodes</option><option value="saved">My List</option>
         <option value="continue">Continue Watching</option><option value="recommended">Top rated</option>
         {query.surface==="search" && <option value="search">Search results</option>}
       </select>
@@ -42,10 +42,13 @@ function Catalog() {
       </select>
       <a href="/isp" className={control}>Clear filters</a>
     </form>
+    <div className="mb-5 flex flex-wrap gap-2">
+      {(["genre","actor","director","language","year","rating"] as const).map(k => query[k] && <button key={k} className={control} onClick={()=>change({[k]:""})}>{query[k]} ×</button>)}
+    </div>
     {!result ? <TVGridSkeleton count={12}/> : result.failed ? <p role="alert">The ISP catalog is unavailable. <a className="underline" href="/browse">Browse local media</a></p> :
       !result.data?.items.length ? <p>No ISP titles here yet. Check your filters or the server’s visibility in Storage.</p> :
       <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
-        {result.data.items.map(i => <ISPTile key={ispHref(i)} item={i} grid resume={query.surface==="continue"}/>)}
+        {result.data.items.map(i => <ISPTile key={ispHref(i)} item={i} grid resume={query.surface==="continue" || query.surface==="episodes"}/>)}
       </div>}
     <div className="mt-10 flex items-center justify-center gap-5">
       <button className={control+" disabled:opacity-40"} disabled={page<=1} onClick={()=>change({page:String(page-1)})}>Previous</button>

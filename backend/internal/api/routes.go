@@ -29,11 +29,11 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 	api := r.Group("/api")
 	{
 		// The external catalog never receives the library's writable DB handle.
-		external.RegisterTV(api, tvLocalCatalog(db), func(ids []int) ([]int, error) {
+		suggestions := external.RegisterTV(api, tvLocalCatalog(db), func(ids []int) ([]int, error) {
 			var matches []int
 			err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
 			return matches, err
-		}, externalMetadata(tmdbService), libraryLocalLookup(db))
+		}, externalMetadata(tmdbService), libraryLocalLookup(db), automaticMetadata(tmdbService))
 
 		// Health check
 		api.GET("/health", apiHandler.HealthCheckHandler)
@@ -398,7 +398,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.PUT("/buzz/settings", handlers.UpdateBuzzSettings(buzzService))
 		api.GET("/admin/buzz/health", handlers.BuzzHealth(buzzService))
 		api.POST("/admin/buzz/refresh", handlers.RefreshBuzz(buzzService))
-		api.GET("/recommendations/for-you", handlers.GetForYouRecommendations(tasteService))
+		api.GET("/recommendations/for-you", handlers.GetForYouRecommendations(tasteService, suggestions))
 		api.GET("/recommendations/more-like/:kind/:id", handlers.GetMoreLikeThis(tasteService))
 		// Top 10 charts from real plays (kind = movie | series | all).
 		api.GET("/charts/top10", handlers.GetTop10Chart(tasteService))

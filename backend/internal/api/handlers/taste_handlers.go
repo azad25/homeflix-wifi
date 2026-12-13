@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/services"
 )
 
@@ -24,18 +25,23 @@ func tasteUserID(c *gin.Context) string {
 // GetForYouRecommendations returns personalised rows (Top Picks, Because You
 // Watched, More with <actor>, Continue <collection>, ...) learned from watch
 // history, or quality/recency rows when there's no history yet.
-func GetForYouRecommendations(taste *services.TasteService) gin.HandlerFunc {
+func GetForYouRecommendations(taste *services.TasteService, providers ...external.Suggestions) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		perRow, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 		// ?kind=movie|series for the Movies / Shows pages; ?unique=1 = no title in two rows.
+		var extra []external.Suggestion
+		if len(providers) > 0 && tasteUserID(c) == "1" {
+			extra = providers[0](c)
+		}
 		res, err := taste.RecommendWith(tasteUserID(c), services.RecommendOptions{
-			PerRow: perRow, Kind: c.Query("kind"), Unique: c.Query("unique") == "1" || c.Query("unique") == "true",
+			External: extra, PerRow: perRow, Kind: c.Query("kind"), Unique: c.Query("unique") == "1" || c.Query("unique") == "true",
 		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.Header("Cache-Control", "private, max-age=15")
+		c.Header("Cache-Control", "private, no-store")
+		c.Writer.Header().Add("Vary", "User-Agent")
 		c.JSON(http.StatusOK, res)
 	}
 }

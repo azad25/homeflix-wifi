@@ -2,6 +2,7 @@ export type ISPTitle = {
   id: number; source_id: number; provider: string; title: string; year: number;
   season?: number; episode?: number; quality?: string; format?: string;
   rating?: number; genres?: string; description?: string; language?: string;
+  actors?: string; directors?: string; release_date?: string; added?: number;
   runtime?: number; poster?: string; banner?: string; captions?: string[];
   saved: boolean; position: number; duration: number; played: number;
 };
@@ -12,7 +13,7 @@ export type ISPDetails = {
 };
 export type ISPPage = { items: ISPTitle[]; more: boolean };
 export type ISPQuery = { surface?: string; kind?: string; q?: string; year?: string;
-  genre?: string; source?: string; sort?: string; rating?: string; page?: string };
+  actor?: string; director?: string; language?: string; genre?: string; source?: string; sort?: string; rating?: string; page?: string };
 export function queryString(params: ISPQuery) {
   const query = new URLSearchParams();
   for (const [k,v] of Object.entries(params)) if (v && v !== "all") query.set(k, v);
