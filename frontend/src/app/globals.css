@@ -590,3 +590,51 @@ body {
     mask-image: linear-gradient(black 70%, transparent);
   }
 }
+
+.release-carousel { container-type: inline-size; scroll-margin-top: 6rem; }
+.release-rail {
+  --cards: 2;
+  --space: 12px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% + var(--space)) / var(--cards) - var(--space));
+  gap: var(--space);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none !important;
+}
+.release-rail::-webkit-scrollbar { display: none !important; width: 0; height: 0; }
+.release-rail > button { scroll-snap-align: start; }
+.release-rail > button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgb(255 255 255 / .12);
+  pointer-events: none;
+}
+.release-rail > button[aria-current=true]::after { border: 2px solid white; }
+.release-rail > button:focus-visible { outline: 2px solid #7dcaff; outline-offset: -5px; opacity: 1; }
+.release-arrow {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / .1);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09);
+  transition: background .2s;
+}
+.release-arrow:hover { background: rgb(255 255 255 / .22); }
+@container (min-width: 560px) { .release-rail { --cards: 3; } }
+@container (min-width: 800px) { .release-rail { --cards: 4; } }
+@container (min-width: 1050px) { .release-rail { --cards: 5; } }
+@container (min-width: 1260px) { .release-rail { --cards: 6; } }
+@container (min-width: 1650px) { .release-rail { --cards: 7; } }
+@container (max-width: 460px) {
+  .release-rail { --space: 8px; }
+  .release-rail > button > span { aspect-ratio: 1.48; }
+  .release-rail > button > span > span:last-child { padding: 8px; }
+}

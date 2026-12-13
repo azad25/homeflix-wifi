@@ -24,7 +24,7 @@ export interface ShelfItem {
 const shelfCache = new Map<string, Promise<{ title: string; items: ShelfItem[] }>>();
 const trailerCache = new Map<string, Promise<string>>();
 
-const loadShelf = (name: string) => {
+export const loadShelf = (name: string) => {
   if (!shelfCache.has(name)) {
     const p = fetch(`${getApiUrl()}/api/tmdb/shelf/${name}`)
       .then((r) => (r.ok ? r.json() : { title: "", items: [] }))
@@ -37,7 +37,7 @@ const loadShelf = (name: string) => {
   return shelfCache.get(name)!;
 };
 
-const loadTrailer = (type: string, id: number) => {
+export const loadTrailer = (type: string, id: number) => {
   const k = `${type}:${id}`;
   if (!trailerCache.has(k)) {
     trailerCache.set(

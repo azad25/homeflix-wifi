@@ -22,6 +22,8 @@ export interface TVHeroSlide {
   /** Local preview clip URL (e.g. a show's latest episode). Preferred over the
    *  YouTube trailer; the trailer is used if the clip can't play. */
   previewClip?: string | null;
+  /** Present only for a playable slide in a mixed discovery carousel. */
+  play?: () => void;
 }
 
 interface TVHeroProps {
@@ -370,8 +372,8 @@ export default function TVHero({
               </p>
             )}
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              {onPrimary && (
-                <button type="button" className="tv-btn tv-btn-primary" onClick={() => onPrimary(slide, index)}>
+              {(slide.play || onPrimary) && (
+                <button type="button" className="tv-btn tv-btn-primary" onClick={slide.play ?? (() => onPrimary?.(slide, index))}>
                   {primaryIcon ?? <Play className="h-[18px] w-[18px] fill-current" />}
                   {primaryLabel}
                 </button>

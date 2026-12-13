@@ -13,7 +13,7 @@ import TVShelf from "@/components/tv/TVShelf";
 
 type Row = Media & {external_href?:string; preview_episode_id?: number; trailer_match?: number};
 const pending = new Map<string,Promise<Row[]>>();
-function rows(path: string) {
+export function libraryRows(path: string) {
   const existing = pending.get(path);
   if (existing) return existing;
   const request = apiCall(path).then(data => Array.isArray(data) ? data : [])
@@ -79,7 +79,7 @@ export default function LibraryMix({title, subtitle, kind="mixed", style="landsc
     let live=true;
     const matches=(m:Row)=>!genre || [...(m.genre_names||[]),...(m.genres||[]).map(g=>g.name)]
       .some(g=>g?.toLowerCase()===genre.toLowerCase());
-    Promise.all([kind==="tv"?[]:rows("/api/media/movies"),kind==="movie"?[]:rows("/api/series")])
+    Promise.all([kind==="tv"?[]:libraryRows("/api/media/movies"),kind==="movie"?[]:libraryRows("/api/series")])
       .then(([movies,shows])=>{
         if (!live) return;
         const cards = [...movies.filter(matches).map(m=>libraryCard(m,false)),...shows.filter(matches).map(m=>libraryCard(m,true))];
