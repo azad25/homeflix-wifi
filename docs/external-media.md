@@ -1,10 +1,22 @@
 # External media servers (experimental)
 
-This first server release adds a separate administrator catalog below Cloud Storage in Settings → Storage. No routes, tables, scans or network probes are started for this feature without an external catalog directory. It never edits system routes. The existing scanner, preview generator, downloads, artwork cleanup, web library and TV feeds do not consume these rows.
+Settings → Storage → ISP & External Media Servers provides a separate catalog. HomeFlix leaves it private until you publish each source. The feature never edits network routes, imports videos into local storage or runs the local preview generator on ISP titles.
+
+## Publish an existing scan
+
+Open **Manage → ISP overview** for an enabled server. Select **Show in HomeFlix**, review the options and choose **Save visibility**. Existing indexed titles become available immediately at `/isp`. Later scan results appear automatically when you refresh the page. There is no need to repeat a completed scan.
+
+**Anyone who can reach HomeFlix can browse and stream a published source and change shared ISP activity.** This includes visitors through a public tunnel unless you restrict access there. The Settings PIN still protects administration. Only publish content you have permission to share. Clear **Show in HomeFlix** and save to block new viewer requests and retain the catalog.
+
+- Movies, TV Shows and Browse include separate shelves with provider badges. Home, global search and top-rated suggestions are optional. Top rated uses provider ratings.
+- Open a title to choose an episode or version, play a 12-second ISP preview or save to My List. A matching local copy can take priority. Otherwise the player selects the highest recognized resolution and prefers MP4 on a tie. Codec support depends on the browser.
+- My List and Continue Watching use shared household activity. Progress is tracked per ISP version. Previews do not record progress.
+- **Include in TV feed** enables discovery via `GET /api/isp/titles?surface=tv` for clients that implement this API. The existing Android TV app needs a client update. This switch controls discovery only.
+- **Refresh the catalog daily** schedules DhakaMovie discovery after 24 hours, checked every 15 minutes. A manually stopped scan stays paused until resumed.
 
 ## SQLite isolation
 
-Source settings, entries and TMDB details live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. The only library access is a SELECT for movie TMDB matches when IDs are supplied. The external service receives a lookup function, not a HomeFlix database handle. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
+Source settings, entries, activity and TMDB details live in a separate `external.sqlite` inside `HOMEFLIX_EXTERNAL_DIR`. The feature never runs migrations against the library. Local matches use read-only lookups by TMDB ID or exact title and year when an ID is missing. TV playback also checks season and episode. The external service receives a lookup function, not a HomeFlix database handle. Unknown SQLite files, symlinks at the catalog filename and missing directory configuration fail closed. Back up this separate catalog independently if needed. Disabling the feature never deletes either database.
 
 ## Build the ISP branch on Ubuntu
 
@@ -77,7 +89,7 @@ Expand **Details** and choose **Load TMDB details** to fetch metadata for a titl
 
 **Test stream** asks the server to verify the first 1,024 bytes and records pass or failure and time for that version. Versions without a check remain untested. The relay accepts a single byte range and video responses only. It does not store full videos. This checks transport, not codecs or sustained playback.
 
-Use **Play** on the desired version to stream the original video with browser-native decoding and seeking. **Preview** plays a short muted segment from the stream. Neither action generates a video file. Playback uses a time-limited HttpOnly cookie. Browser codec support determines which versions play. The Android TV app and main library are unchanged.
+Use **Play** on the desired version to stream the original video with browser-native decoding and seeking. **Preview** plays a short muted segment from the stream. Neither action generates a video file. Playback from Settings uses a time-limited HttpOnly cookie. Browser codec support determines which versions play.
 
 Static HTML tracks or a manifest field such as `"captions":[{"language":"bn","path":"/film.bn.srt"}]` can supply up to 12 same-server UTF-8 SRT or WebVTT tracks. Each is limited to 2 MiB.
 

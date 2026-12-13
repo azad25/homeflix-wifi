@@ -1,0 +1,394 @@
+package external
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
+)
+
+// These settings live only in external.sqlite. An upgrade must never publish
+// a source that previously required the Settings PIN.
+type Visibility struct {
+	Published       bool `json:"published"`
+	Home            bool `json:"home"`
+	Search          bool `json:"search"`
+	Recommendations bool `json:"recommendations"`
+	TV              bool `json:"tv"`
+	PreferLocal     bool `json:"prefer_local"`
+	Daily           bool `json:"daily"`
+}
+
+type LocalVersion struct {
+	ID      uint `json:"id"`
+	Season  int  `json:"season"`
+	Episode int  `json:"episode"`
+}
+type LocalLookup func(Entry) []LocalVersion
+
+// HomeFlix currently has a shared household list. Keep ISP activity in a
+// separate namespace, never passing provider IDs to local history handlers.
+type activity struct {
+	SourceID uint `gorm:"primaryKey;autoIncrement:false"`
+	ItemID   uint `gorm:"primaryKey;autoIncrement:false"`
+	Saved    bool
+	Position int
+	Duration int
+	Played   int64
+}
+
+func (activity) TableName() string { return "external_activity" }
+
+func (s *service) libraryRoutes(api *gin.RouterGroup) {
+	g := api.Group("/isp", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		if c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+			c.AbortWithStatus(403)
+			return
+		}
+		c.Next()
+	})
+	g.GET("/titles", s.titles)
+	g.GET("/sources", func(c *gin.Context) {
+		type sourceName struct {
+			ID   uint   `json:"id"`
+			Name string `json:"name"`
+		}
+		names := []sourceName{}
+		if err := s.db.Model(&Source{}).Where("enabled AND published").Order("id").Find(&names).Error; err != nil {
+			failed(c)
+			return
+		}
+		c.JSON(200, names)
+	})
+	// Validate both IDs against a published source on every request. No
+	// administration, arbitrary upstream URLs or provider paths in viewer APIs.
+	v := g.Group("/:id/items/:item", func(c *gin.Context) {
+		src, ok := s.source(c, true)
+		if !ok {
+			return
+		}
+		if !src.Visibility.Published {
+			c.AbortWithStatus(404)
+			return
+		}
+		c.Next()
+	})
+	v.GET("", s.title)
+	v.GET("/stream", s.stream)
+	v.GET("/art/:asset", s.art)
+	v.GET("/subtitles", s.subtitles)
+	v.PUT("/activity", s.updateActivity)
+}
+
+type viewerItem struct {
+	ID          uint     `json:"id"`
+	SourceID    uint     `json:"source_id"`
+	Provider    string   `json:"provider"`
+	Title       string   `json:"title"`
+	Year        int      `json:"year"`
+	Season      *int     `json:"season,omitempty"`
+	Episode     *int     `json:"episode,omitempty"`
+	Quality     string   `json:"quality,omitempty"`
+	Format      string   `json:"format,omitempty"`
+	Rating      float64  `json:"rating,omitempty"`
+	Genres      string   `json:"genres,omitempty"`
+	Runtime     int      `json:"runtime,omitempty"`
+	Language    string   `json:"language,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Poster      string   `json:"poster,omitempty"`
+	Banner      string   `json:"banner,omitempty"`
+	Captions    []string `json:"captions,omitempty"`
+	Saved       bool     `json:"saved"`
+	Position    int      `json:"position"`
+	Duration    int      `json:"duration"`
+	Played      int64    `json:"played"`
+}
+
+func present(i Item, src Source, m Metadata, a activity) viewerItem {
+	v := viewerItem{ID: i.ID, SourceID: src.ID, Provider: src.Name, Title: i.Title, Year: i.Year, Season: i.Season, Episode: i.Episode, Quality: i.Quality, Rating: i.Rating, Genres: i.Genres, Runtime: i.Runtime, Language: i.Language, Description: i.Description, Saved: a.Saved, Position: a.Position, Duration: a.Duration, Played: a.Played}
+	if isVideoPath(i.Path) {
+		v.Format = strings.ToLower(i.Path[strings.LastIndex(i.Path, ".")+1:])
+	}
+	for _, track := range i.Captions {
+		v.Captions = append(v.Captions, track.Language)
+	}
+	base := fmt.Sprintf("/api/isp/%d/items/%d/art/", src.ID, i.ID)
+	if i.PosterPath != "" {
+		v.Poster = base + "poster"
+	}
+	if i.BannerPath != "" {
+		v.Banner = base + "banner"
+	}
+	if src.Preference != "isp_only" {
+		prefer := src.Preference == "tmdb"
+		for dst, val := range map[*string]string{&v.Title: m.Name, &v.Description: m.Overview, &v.Genres: m.Genres, &v.Language: m.Language} {
+			if val != "" && (prefer || *dst == "") {
+				*dst = val
+			}
+		}
+		if m.Rating > 0 && (prefer || v.Rating == 0) {
+			v.Rating = m.Rating
+		}
+		if m.Runtime > 0 && (prefer || v.Runtime == 0) {
+			v.Runtime = m.Runtime
+		}
+		if artwork(m.Poster) != "" && (prefer || v.Poster == "") {
+			v.Poster = "https://image.tmdb.org/t/p/w342" + m.Poster
+		}
+		if artwork(m.Backdrop) != "" && (prefer || v.Banner == "") {
+			v.Banner = "https://image.tmdb.org/t/p/w780" + m.Backdrop
+		}
+	}
+	return v
+}
+
+// Collapse seasons and encodes into title cards. An unknown-year movie with
+// no reliable identity stays independent. Episode selection happens on detail.
+const titleGroup = `CASE WHEN t.tmdb>0 THEN 'id:'||t.tmdb
+ WHEN t.year>0 OR t.season IS NOT NULL THEN 'name:'||lower(trim(t.title))||':'||coalesce(t.year,0)
+ ELSE 'item:'||t.id END`
+
+func (s *service) presentItems(items []Item) ([]viewerItem, error) {
+	out := make([]viewerItem, 0, len(items))
+	if len(items) == 0 {
+		return out, nil
+	}
+	ids := []uint{}
+	sources := map[uint]Source{}
+	keys := map[uint][]string{}
+	for _, i := range items {
+		ids = append(ids, i.ID)
+		keys[i.SourceID] = append(keys[i.SourceID], identity(i))
+	}
+	acts := map[uint]activity{}
+	for start := 0; start < len(ids); start += 400 {
+		var rows []activity
+		if err := s.db.Where("item_id IN ?", ids[start:min(start+400, len(ids))]).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, a := range rows {
+			acts[a.ItemID] = a
+		}
+	}
+	meta := map[uint]map[string]Metadata{}
+	for id, k := range keys {
+		var src Source
+		if err := s.db.Where("enabled AND published").First(&src, id).Error; err != nil {
+			return nil, err
+		}
+		sources[id] = src
+		if src.Preference == "isp_only" {
+			continue
+		}
+		meta[id] = map[string]Metadata{}
+		for len(k) > 0 {
+			n := min(len(k), 400)
+			var rows []Metadata
+			if err := s.db.Where("source_id=? AND identity IN ?", id, k[:n]).Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, m := range rows {
+				meta[id][m.Identity] = m
+			}
+			k = k[n:]
+		}
+	}
+	for _, i := range items {
+		out = append(out, present(i, sources[i.SourceID], meta[i.SourceID][identity(i)], acts[i.ID]))
+	}
+	return out, nil
+}
+
+func (s *service) titles(c *gin.Context) {
+	q := strings.TrimSpace(c.Query("q"))
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if len(q) > 256 || err != nil || page < 1 || page > 100000 {
+		bad(c, "invalid search or page")
+		return
+	}
+	db := s.db.WithContext(c.Request.Context()).Table("external_titles t").Joins("JOIN external_sources s ON s.id=t.source_id AND s.enabled AND s.published")
+	order := "MIN(t.id) DESC"
+	switch c.Query("surface") {
+	case "home":
+		db = db.Where("s.home")
+	case "search":
+		db = db.Where("s.search")
+	case "tv":
+		db = db.Where("s.tv")
+	case "recommended":
+		db = db.Where("s.recommendations AND t.rating>0")
+		order = "MAX(t.rating) DESC, MIN(t.id) DESC"
+	case "saved", "continue":
+		db = db.Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id")
+		if c.Query("surface") == "saved" {
+			db = db.Where("a.saved")
+		} else {
+			db = db.Where("s.home AND a.position>0 AND a.duration>a.position")
+			order = "MAX(a.played) DESC, MIN(t.id) DESC"
+		}
+	case "", "library":
+	default:
+		bad(c, "invalid surface")
+		return
+	}
+	if q != "" {
+		db = db.Where("s.search AND instr(lower(t.title),lower(?))>0", q)
+		if c.Query("sort") == "" {
+			order = "MIN(length(t.title)), MIN(t.id) DESC"
+		}
+	}
+	switch c.Query("kind") {
+	case "movie":
+		db = db.Where("t.season IS NULL")
+	case "tv":
+		db = db.Where("t.season IS NOT NULL")
+	case "", "all":
+	default:
+		bad(c, "invalid type")
+		return
+	}
+	for _, key := range []string{"year", "source", "rating"} {
+		if v := c.Query(key); v != "" && v != "all" {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 0 {
+				bad(c, "invalid filter")
+				return
+			}
+			db = db.Where(map[string]string{"year": "t.year=?", "rating": "t.rating>=?", "source": "s.id=?"}[key], n)
+		}
+	}
+	if genre := c.Query("genre"); genre != "" && genre != "all" && len(genre) < 100 {
+		db = db.Where("instr(lower(t.genres),lower(?))>0", genre)
+	}
+	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": "MAX(t.year) DESC, MIN(t.id) DESC", "rating": "MAX(t.rating) DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
+		order = sort
+	}
+	var ids []uint
+	// Limit before loading large fields. One extra result indicates another page.
+	group := "t.source_id, (t.season IS NULL), " + titleGroup
+	pick := "MIN(t.id)"
+	if c.Query("surface") == "continue" {
+		group = "t.id"
+		pick = "t.id"
+	}
+	if err := db.Group(group).Order(order).Limit(25).Offset((page-1)*24).Pluck(pick, &ids).Error; err != nil {
+		failed(c)
+		return
+	}
+	more := len(ids) > 24
+	if more {
+		ids = ids[:24]
+	}
+	items := []Item{}
+	if len(ids) > 0 {
+		var rows []Item
+		if s.db.Where("id IN ?", ids).Find(&rows).Error != nil {
+			failed(c)
+			return
+		}
+		byID := map[uint]Item{}
+		for _, i := range rows {
+			byID[i.ID] = i
+		}
+		for _, id := range ids {
+			if i, ok := byID[id]; ok {
+				items = append(items, i)
+			}
+		}
+	}
+	result, err := s.presentItems(items)
+	if err != nil {
+		failed(c)
+		return
+	}
+	c.JSON(200, gin.H{"items": result, "more": more})
+}
+
+func (s *service) title(c *gin.Context) {
+	src, item, ok := s.item(c)
+	if !ok {
+		return
+	}
+	db := s.db.Where("source_id=?", src.ID)
+	if item.Season == nil {
+		db = db.Where("season IS NULL")
+	} else {
+		db = db.Where("season IS NOT NULL")
+	}
+	if item.TMDB > 0 {
+		db = db.Where("tmdb=?", item.TMDB)
+	} else if item.Year > 0 || item.Season != nil {
+		db = db.Where("coalesce(tmdb,0)=0 AND lower(trim(title))=lower(trim(?)) AND coalesce(year,0)=?", item.Title, item.Year)
+	} else {
+		db = db.Where("id=?", item.ID)
+	}
+	var items []Item
+	if err := db.Order("season, episode, id").Find(&items).Error; err != nil {
+		failed(c)
+		return
+	}
+	views, err := s.presentItems(items)
+	if err != nil {
+		failed(c)
+		return
+	}
+	var local []LocalVersion
+	if s.local != nil {
+		local = s.local(item.Entry)
+	}
+	c.JSON(200, gin.H{"versions": views, "local": local, "prefer_local": src.Visibility.PreferLocal})
+}
+
+func (s *service) updateActivity(c *gin.Context) {
+	if c.GetHeader("X-HomeFlix-Viewer") != "1" {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	var b struct {
+		Saved    *bool `json:"saved"`
+		Position int   `json:"position"`
+		Duration int   `json:"duration"`
+	}
+	if c.ShouldBindJSON(&b) != nil || b.Position < 0 || b.Duration < 0 || b.Position > b.Duration || b.Duration > 7*86400 {
+		bad(c, "invalid activity")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, i, ok := s.item(c)
+	if !ok {
+		return
+	}
+	if !src.Visibility.Published {
+		c.Status(404)
+		return
+	}
+	a := activity{SourceID: i.SourceID, ItemID: i.ID}
+	cols := []string{"saved"}
+	if b.Saved != nil {
+		a.Saved = *b.Saved
+	} else {
+		if b.Duration == 0 {
+			bad(c, "missing duration")
+			return
+		}
+		a.Position = b.Position
+		a.Duration = b.Duration
+		a.Played = time.Now().UnixMilli()
+		if a.Position >= a.Duration-5 || a.Position*100 >= a.Duration*95 {
+			a.Position = 0
+		}
+		cols = []string{"position", "duration", "played"}
+	}
+	if s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "source_id"}, {Name: "item_id"}}, DoUpdates: clause.AssignmentColumns(cols)}).Create(&a).Error != nil {
+		failed(c)
+		return
+	}
+	c.Status(204)
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import ISPShelf from "@/components/isp/ISPShelf";
 import { TVPageHeader, TVPageShell, TVSegmented, TVGridSkeleton } from '@/components/tv/TVPage';
 import AutoDownloadPanel, { Wanted } from '@/components/autodl/AutoDownloadPanel';
 import React, { useState, useEffect } from "react";
@@ -827,6 +828,7 @@ export default function MyListPage() {
           }
         />
 
+        {activeTab === "watchlist" && <ISPShelf title="My List · ISP" surface="saved" />}
         {/* Tabs */}
         <TVSegmented
           className="mb-8"
@@ -975,7 +977,7 @@ export default function MyListPage() {
             ) : (
               <div className="text-center py-16">
                 <Heart className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-xl text-white mb-2">Your list is empty</h3>
+                <h3 className="text-xl text-white mb-2">Your local list is empty</h3>
                 <p className="text-gray-400 mb-6">
                   {filterType !== "all"
                     ? `No ${filterType === "movie" ? "movies" : "TV shows"} in your list`

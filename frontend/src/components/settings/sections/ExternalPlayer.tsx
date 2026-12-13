@@ -11,10 +11,14 @@ export default function ExternalPlayer({
   selection,
   playback,
   onClose,
+  startAt = 0,
+  onProgress,
 }: {
   selection: Selection;
   playback: Playback;
   onClose: () => void;
+  startAt?: number;
+  onProgress?: (position: number, duration: number) => void;
 }) {
   const { item, preview } = selection;
   const video = useRef<HTMLVideoElement>(null);
@@ -24,6 +28,29 @@ export default function ExternalPlayer({
   const [failed, setFailed] = useState(false);
   const [finished, setFinished] = useState(false);
   const start = useRef(0);
+  const lastSave = useRef(0);
+  const progress = useRef(onProgress);
+  useEffect(() => { progress.current = onProgress; });
+  useEffect(() => {
+    if (preview) return;
+    const el = video.current;
+    function save() {
+      if (el && el.currentTime > 0 && Number.isFinite(el.duration) && el.duration > 0) {
+        progress.current?.(Math.floor(el.currentTime), Math.floor(el.duration));
+        lastSave.current = Date.now();
+      }
+    }
+    function tick() { if (Date.now() - lastSave.current > 15000) save(); }
+    el?.addEventListener("timeupdate", tick);
+    el?.addEventListener("pause", save);
+    window.addEventListener("pagehide", save);
+    return () => {
+      save();
+      window.removeEventListener("pagehide", save);
+      el?.removeEventListener("timeupdate", tick);
+      el?.removeEventListener("pause", save);
+    };
+  }, [preview]);
   useEffect(() => {
     const el = video.current;
     return () => {
@@ -79,6 +106,7 @@ export default function ExternalPlayer({
         onError={() => setFailed(true)}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
+          if (!preview && startAt > 0 && startAt < el.duration) el.currentTime = startAt;
           if (preview && Number.isFinite(el.duration)) {
             start.current = Math.max(0, Math.min(el.duration * 0.12, el.duration - 12));
             el.currentTime = start.current;

@@ -131,6 +131,10 @@ const nextConfig = {
         headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
       },
       {
+        source: '/api/isp/:path*',
+        headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
+      },
+      {
         source: '/_next/static/(.*)',
         headers: [
           {
@@ -147,6 +151,10 @@ const nextConfig = {
       {
         source: '/api/admin/external/:path*',
         destination: 'http://127.0.0.1:8252/api/admin/external/:path*',
+      },
+      {
+        source: '/api/isp/:path*',
+        destination: 'http://127.0.0.1:8252/api/isp/:path*',
       },
       {
         source: '/api/:path*',

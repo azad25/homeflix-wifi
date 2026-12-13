@@ -1,5 +1,6 @@
 "use client";
 
+import { ISPHome } from "@/components/isp/ISPShelf";
 import React, { useState, useCallback, useEffect } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { useNavigate } from '@/hooks/useNavigate';
@@ -20,7 +21,6 @@ import { getApiUrl } from "@/lib/api";
 export default function Home() {
   usePageTitle('Home');
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
 
@@ -69,10 +69,6 @@ export default function Home() {
   }, []); // Empty dependency array means this only runs once
 
   // Memoized event handlers
-  const handleSearch = useCallback((query: string) => {
-    setSearchQuery(query);
-  }, []);
-
   const handlePlay = useCallback((media: Media) => {
     if (media.type === 'series' && (media as any).episodes && (media as any).episodes.length > 0) {
       const firstEpisode = (media as any).episodes[0];
@@ -109,7 +105,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-black">
-      <Navbar onSearch={handleSearch} />
+      <Navbar />
 
       {/* HomeflixHero Section - Enhanced hero with preview clips and YouTube trailers.
           The hero is the only trailer on Home that plays with sound. */}
@@ -128,6 +124,7 @@ export default function Home() {
           </div>
         </ErrorBoundary>
 
+        <ISPHome />
         {/* What everyone's watching (TMDB); hover plays the trailer */}
         <div className="relative z-10 space-y-10 pt-10 md:space-y-12">
           <ErrorBoundary>

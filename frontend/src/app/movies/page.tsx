@@ -1,5 +1,6 @@
 "use client";
 
+import ISPShelf from "@/components/isp/ISPShelf";
 import React, { useState, useCallback } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { useNavigate } from '@/hooks/useNavigate';
@@ -38,13 +39,14 @@ export default function MoviesPage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <Navbar onSearch={() => {}} />
+      <Navbar />
 
       {/* Movies beyond the library (hover plays the trailer) */}
       <div className="relative z-10 space-y-10 pt-24 md:space-y-12">
         <ErrorBoundary>
           <ComingSoonShowcase type="movie" />
         </ErrorBoundary>
+        <ISPShelf title="ISP Movies" kind="movie" />
         <TMDBShelf name="trending-movies" subtitle="This week on TMDB" />
         <TMDBShelf name="now-playing" />
       </div>

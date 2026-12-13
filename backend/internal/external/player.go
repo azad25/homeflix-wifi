@@ -16,7 +16,7 @@ import (
 
 const playerCookie = "hf_external_video"
 
-var videoRoute = regexp.MustCompile(`^/api/admin/external/[1-9][0-9]*/items/[1-9][0-9]*/stream$`)
+var videoRoute = regexp.MustCompile(`^/api/(admin/external|isp)/[1-9][0-9]*/items/[1-9][0-9]*/stream$`)
 
 func IsVideoRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && videoRoute.MatchString(r.URL.Path)

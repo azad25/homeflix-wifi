@@ -1,0 +1,116 @@
+package external
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestPublishedLibrary(t *testing.T) {
+	t.Setenv("HOMEFLIX_EXTERNAL_PRESET", "off")
+	db, err := openCatalog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	src := Source{Name: "Test ISP", Enabled: true, Origin: Origin{Address: "https://private.example", IP: "192.168.1.12"}}
+	if err = db.Create(&src).Error; err != nil {
+		t.Fatal(err)
+	}
+	n := 1
+	for i := 1; i <= 30; i++ {
+		e := Entry{Title: fmt.Sprintf("Film %02d", i), Year: 2023, Rating: 8, PosterPath: "/secret.jpg", Path: fmt.Sprintf("/secret/%d.mp4", i)}
+		if i == 2 {
+			e.Title = "Film 01"
+		}
+		if i >= 29 {
+			ep := i - 28
+			e.Title = "Series A"
+			e.TMDB = 90
+			e.Season = &n
+			e.Episode = &ep
+			e.Captions = []Caption{{Path: "/secret.vtt", Language: "bn"}}
+		}
+		if err = db.Create(&Item{SourceID: src.ID, Entry: e}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	s := service{db: db, get: func(ctx context.Context, o Origin, method, path, r string) (*http.Response, error) {
+		calls++
+		return &http.Response{Body: io.NopCloser(strings.NewReader("ab")), StatusCode: 206, ContentLength: 2, Header: http.Header{"Content-Type": {"video/mp4"}, "Content-Range": {"bytes 0-1/10"}}}, nil
+	}, local: func(e Entry) []LocalVersion { return []LocalVersion{{ID: 77}} }}
+	r := gin.New()
+	g := r.Group("/api")
+	s.libraryRoutes(g)
+	g.PATCH("/admin/:id", s.change)
+	request := func(method, path, body string, code int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
+		req.Header.Set("X-HomeFlix-Viewer", "1")
+		req.Header.Set("Range", "bytes=0-1")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatalf("%s status %d: %s", path, w.Code, w.Body.String())
+		}
+		result := w.Body.String()
+		for _, secret := range []string{"private.example", "192.168", "secret", "\"path\""} {
+			if strings.Contains(result, secret) {
+				t.Fatal("leaked provider details")
+			}
+		}
+		return result
+	}
+	list := func(query string, count int) []viewerItem {
+		t.Helper()
+		var doc struct{ Items []viewerItem }
+		if json.Unmarshal([]byte(request("GET", "isp/titles?"+query, "", 200)), &doc) != nil || len(doc.Items) != count {
+			t.Fatalf("query %q got %d expected %d", query, len(doc.Items), count)
+		}
+		return doc.Items
+	}
+	list("", 0)
+	request("GET", "isp/1/items/1/stream", "", 404)
+	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"prefer_local":true}}`, 204)
+	list("surface=home", 24)
+	list("page=2", 4)
+	list("kind=tv", 1)
+	list("surface=search&q=film", 0)
+	list("surface=tv", 0)
+	list("surface=recommended", 0)
+	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"search":true,"tv":true,"recommendations":true}}`, 204)
+	list("q=Film%2001", 1)
+	list("surface=tv", 24)
+	list("surface=recommended", 24)
+	result := request("GET", "isp/1/items/30", "", 200)
+	if !strings.Contains(result, `"local":[{"id":77`) || !strings.Contains(result, `"episode":2`) || !strings.Contains(result, `"captions":["bn"]`) {
+		t.Fatal(result)
+	}
+	request("PUT", "isp/1/items/1/activity", `{"saved":true}`, 204)
+	request("PUT", "isp/1/items/1/activity", `{"position":31,"duration":300}`, 204)
+	if !list("surface=saved", 1)[0].Saved || list("surface=continue", 1)[0].Position != 31 {
+		t.Fatal("lost activity")
+	}
+	request("PUT", "isp/1/items/1/activity", `{"position":299,"duration":300}`, 204)
+	list("surface=continue", 0)
+	list("surface=saved", 1)
+	if calls != 0 {
+		t.Fatal("browsing contacted provider")
+	}
+	request("GET", "isp/1/items/1/stream", "", 206)
+	request("PATCH", "admin/1", `{"visibility":{"published":false}}`, 204)
+	list("", 0)
+	request("GET", "isp/1/items/1/stream", "", 404)
+	if calls != 1 {
+		t.Fatal("hidden provider accessed")
+	}
+}

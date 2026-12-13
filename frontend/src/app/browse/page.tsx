@@ -1,5 +1,6 @@
 "use client";
 
+import ISPShelf from "@/components/isp/ISPShelf";
 import { TVPageHeader, TVPageShell, TVGridSkeleton } from '@/components/tv/TVPage';
 import React, { useState, useEffect, useCallback } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -627,6 +628,7 @@ export default function BrowsePage() {
               </div>
             </div>
 
+            <ISPShelf title="ISP Library" q={searchQuery.trim()} genre={selectedGenre} year={selectedYear} sort={sortBy} />
             {/* Results Count and Active Filters */}
             <div className="flex flex-wrap items-center gap-4 mb-4">
               <p className="text-gray-400 text-sm">

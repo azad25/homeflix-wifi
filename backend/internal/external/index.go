@@ -236,3 +236,23 @@ func (s *service) indexLoop(ctx context.Context, src Source, j providerIndex) {
 		s.mu.Unlock()
 	}
 }
+
+// Periodic refresh is an explicit source choice. Stopping a job pauses it
+// until a person resumes it, including across a process restart.
+func (s *service) scheduledScans() {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for now := range ticker.C {
+		s.mu.Lock()
+		var src Source
+		if s.db.Where("enabled AND daily AND address=?", dhakaOrigin).First(&src).Error == nil {
+			var j providerIndex
+			if s.db.First(&j, "source_id=?", src.ID).Error == nil && j.Phase != "Stopped" && j.Phase != "Scanning" && now.Sub(j.UpdatedAt) >= 24*time.Hour {
+				if err := s.startIndex(src, true); err != nil {
+					log.Printf("ISP scheduled refresh: %v", err)
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+}

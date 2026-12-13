@@ -1,5 +1,6 @@
 "use client";
 
+import ISPShelf from "@/components/isp/ISPShelf";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
@@ -231,6 +232,7 @@ export default function TVShowsPage() {
           </TVShelf>
         )}
 
+        <ISPShelf title="ISP TV Shows" kind="tv" />
         {/* Widgets configured for this page */}
         <ErrorBoundary>
           <BackendWidgetRenderer page="tv-shows" className="space-y-10 md:space-y-12" />

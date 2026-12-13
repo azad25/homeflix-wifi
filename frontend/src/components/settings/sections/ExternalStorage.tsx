@@ -5,6 +5,7 @@ import { Server } from "lucide-react";
 import { Button, Field, Group, inputClass } from "../ui";
 
 import ExternalPlayer, { type Selection, type Playback } from "./ExternalPlayer";
+import ISPLibrarySettings, { type Visibility } from "./ISPLibrarySettings";
 import ProviderIndex from "./ProviderIndex";
 import ISPScanStatus from "./ISPScanStatus";
 import type { ScanStatus } from "@/lib/ispScan";
@@ -17,7 +18,7 @@ import ExternalCatalog, {
   type Filter,
 } from "./ExternalCatalog";
 
-type Source = { id: number; name: string; address: string; ip: string; enabled: boolean };
+type Source = { id: number; name: string; address: string; ip: string; enabled: boolean; visibility: Visibility };
 type Review = { new: Entry[]; skipped: number; local_movies: number; digest: string };
 const blank = { name: "", address: "", ip: "" };
 
@@ -270,6 +271,21 @@ export default function ExternalStorage() {
                   {selected?.id === source.id && (
                     <div className="w-full min-w-0 space-y-3 rounded-xl bg-white/5 p-3">
                       <strong>ISP overview · {selected.name}</strong>
+                      {selected.enabled && (
+                        <ISPLibrarySettings
+                          key={source.id}
+                          value={source.visibility}
+                          automatic={!!automatic}
+                          save={(visibility) => run(async () => {
+                            await request("/" + source.id, "PATCH", {visibility});
+                            const updated = {...source, visibility};
+                            setSources(list => list?.map(s => s.id === source.id ? updated : s) ?? null);
+                            setSelected(updated);
+                            setReview(null);
+                            setNotice("Library settings saved.");
+                          })}
+                        />
+                      )}
                       {automatic ? (
                         <ProviderIndex
                           key={selected.id}

@@ -1,5 +1,6 @@
 "use client";
 
+import ISPShelf from "@/components/isp/ISPShelf";
 import { TVGridSkeleton } from '@/components/tv/TVPage';
 import React, { useState, useEffect, useCallback } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
@@ -481,6 +482,7 @@ export default function SearchPage() {
 
           {/* Results Section */}
           <div className="flex-1 min-w-0">
+            {searchQuery.trim() && filters.source === "all" && <ISPShelf title="ISP results" surface="search" kind={filters.type} year={filters.year} rating={filters.rating} sort={filters.sortBy} q={searchQuery.trim()} />}
             {loading ? (
               <TVGridSkeleton count={12} />
             ) : hasSearched ? (
@@ -521,10 +523,10 @@ export default function SearchPage() {
                     <FloatingElement>
                       <Search className="w-16 h-16 text-gray-600 mx-auto mb-4" />
                     </FloatingElement>
-                    <h3 className="text-2xl text-white mb-4">No results found</h3>
+                    <h3 className="text-2xl text-white mb-4">No local or TMDB results</h3>
                     <p className="text-gray-400 mb-8">
                       {searchQuery 
-                        ? `No results for "${searchQuery}". Try different search terms or adjust your filters.`
+                        ? `No local or TMDB results for "${searchQuery}". Try different search terms or adjust your filters.`
                         : "Try adjusting your search terms or filters"
                       }
                     </p>

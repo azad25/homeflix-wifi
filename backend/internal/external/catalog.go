@@ -13,6 +13,7 @@ import (
 )
 
 type Source struct {
+	Visibility  Visibility `json:"visibility" gorm:"embedded"`
 	Preference  string     `json:"preference"`
 	LastImport  *time.Time `json:"last_import"`
 	LastAdded   int        `json:"last_added"`

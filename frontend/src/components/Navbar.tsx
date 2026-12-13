@@ -1,5 +1,6 @@
 "use client";
 
+import { ispData, ispHref, type ISPPage } from "@/lib/ispLibrary";
 import BrandLogo from "@/components/brand/BrandLogo";
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -17,6 +18,7 @@ interface NavbarProps {
 }
 
 interface TMDBSearchResult {
+  ispHref?: string;
   id: number;
   title: string;
   original_title: string;
@@ -181,80 +183,42 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Debounced search for suggestions
   useEffect(() => {
-    console.log(`🔍 Search query changed: "${searchQuery}" (length: ${searchQuery.trim().length})`);
-
-    if (searchQuery.trim().length >= 2) { // Changed from > 1 to >= 2 for clarity
-      const timeoutId = setTimeout(() => {
-        console.log(`⏰ Triggering search for: "${searchQuery.trim()}"`);
-        fetchSuggestions(searchQuery.trim());
-      }, 300);
-
-      return () => {
-        console.log(`🚫 Clearing timeout for: "${searchQuery.trim()}"`);
-        clearTimeout(timeoutId);
-      };
-    } else {
-      console.log(`❌ Query too short (${searchQuery.trim().length} chars), clearing suggestions`);
-      setSuggestions([]);
-      setShowSuggestions(false);
-    }
-  }, [searchQuery]);
-
-  const fetchSuggestions = async (query: string) => {
-    if (!query.trim()) return;
-
-    setIsLoadingSuggestions(true);
-    console.log(`🔍 Fetching TMDB suggestions for: "${query}"`);
-
-    try {
-      const apiUrl = getApiUrl();
-
-      // Fetch only TMDB results
-      const response = await fetch(`${apiUrl}/api/tmdb/suggestions?q=${encodeURIComponent(query)}`);
-
-      if (!response.ok) {
-        console.warn(`⚠️ TMDB search failed with status: ${response.status}`);
-        setSuggestions([]);
-        setShowSuggestions(false);
-        return;
+    const query = searchQuery.trim();
+    setSuggestions([]);
+    setShowSuggestions(false);
+    setIsLoadingSuggestions(false);
+    if (query.length < 2) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(() => {
+      const q = encodeURIComponent(query);
+      setIsLoadingSuggestions(true);
+      let isp: TMDBSearchResult[] = [], tmdb: TMDBSearchResult[] = [];
+      function update() {
+        if (signal.aborted) return;
+        const combined = [...isp, ...tmdb];
+        setSuggestions(combined);
+        setShowSuggestions(combined.length > 0);
+        setIsLoadingSuggestions(false);
       }
-
-      const tmdbData: TMDBSuggestionsResponse = await response.json();
-      console.log(`🎬 TMDB search results:`, tmdbData);
-
-      const tmdbResults = tmdbData.results || [];
-
-      // Mark all results as TMDB (not local)
-      const processedResults = tmdbResults.map(item => ({
-        ...item,
-        is_local: false
-      }));
-
-      // Sort by popularity and vote average
-      processedResults.sort((a, b) => {
-        // First by vote average
-        if (b.vote_average !== a.vote_average) {
-          return b.vote_average - a.vote_average;
-        }
-
-        // Then by popularity
-        return b.popularity - a.popularity;
-      });
-
-      console.log(`🎯 Final TMDB suggestions: ${processedResults.length} results`);
-      setSuggestions(processedResults);
-      setShowSuggestions(processedResults.length > 0);
-
-    } catch (error) {
-      console.error("Error fetching TMDB suggestions:", error);
-      setSuggestions([]);
-      setShowSuggestions(false);
-    } finally {
-      setIsLoadingSuggestions(false);
-    }
-  };
+      fetch(getApiUrl() + "/api/tmdb/suggestions?q=" + q, { signal })
+        .then(r => r.ok ? r.json() : null)
+        .then((data: TMDBSuggestionsResponse | null) => {
+          tmdb = (data?.results || []).sort((a,b) => b.vote_average - a.vote_average || b.popularity - a.popularity);
+        }).catch(() => {}).finally(update);
+      ispData<ISPPage>("titles?surface=search&q=" + q, signal)
+        .then(data => {
+          isp = data.items.slice(0, 3).map(i => ({
+            id: i.id, title: i.title, original_title: i.title, overview: i.description || "",
+            release_date: i.year ? i.year + "-01-01" : "", poster_path: i.poster || "",
+            backdrop_path: "", vote_average: i.rating || 0, vote_count: 0, popularity: 0,
+            media_type: i.episode != null ? "tv" : "movie", adult: false, genre_ids: [], ispHref: ispHref(i),
+          }));
+        }).catch(() => {}).finally(update);
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [searchQuery]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,8 +235,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
   };
 
   const handleSuggestionClick = (suggestion: TMDBSearchResult) => {
-    // Navigate directly to TMDB movie/TV page with media type (all results are TMDB now)
-    navigate.push(`/tmdb-movie/${suggestion.id}?type=${suggestion.media_type}`);
+    navigate.push(suggestion.ispHref || `/tmdb-movie/${suggestion.id}?type=${suggestion.media_type}`);
     setIsSearchOpen(false);
     setShowSuggestions(false);
     setSearchQuery("");
@@ -297,6 +260,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
   };
 
   const getPosterUrl = (posterPath: string) => {
+    if (posterPath?.startsWith("/api/isp/")) return posterPath;
     if (!posterPath) {
       return 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCA0OCA2NCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjY0IiBmaWxsPSIjMzc0MTUxIi8+CjxwYXRoIGQ9Ik0yNCAzMkMzMC42Mjc0IDMyIDM2IDI2LjYyNzQgMzYgMjBDMzYgMTMuMzcyNiAzMC42Mjc0IDggMjQgOEMxNy4zNzI2IDggMTIgMTMuMzcyNiAxMiAyMEMxMiAyNi42Mjc0IDE3LjM3MjYgMzIgMjQgMzJaIiBmaWxsPSIjNkI3Mjg4Ii8+CjxwYXRoIGQ9Ik0xMiA0NEMxMiAzNi4yNjggMTguMjY4IDMwIDI2IDMwSDIyQzI5LjczMiAzMCAzNiAzNi4yNjggMzYgNDRWNTZIMTJWNDRaIiBmaWxsPSIjNkI3Mjg4Ii8+Cjwvc3ZnPgo=';
     }
@@ -452,7 +416,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                           <div className="py-2">
                             {suggestions.slice(0, 5).map((suggestion) => (
                               <button
-                                key={`${suggestion.media_type}-${suggestion.id}`}
+                                key={suggestion.ispHref || `${suggestion.media_type}-${suggestion.id}`}
                                 onClick={() => handleSuggestionClick(suggestion)}
                                 className="w-full px-4 py-3 text-left hover:bg-white/10 transition-colors flex items-center gap-3 group"
                               >
@@ -507,7 +471,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                                       ? 'text-blue-400 border-blue-400/30 bg-blue-500/10'
                                       : 'text-green-400 border-green-400/30 bg-green-500/10'
                                       }`}>
-                                      {suggestion.media_type === 'movie' ? 'Movie' : 'TV Show'}
+                                      {suggestion.ispHref && 'ISP · '}{suggestion.media_type === 'movie' ? 'Movie' : 'TV Show'}
                                     </span>
                                   </div>
                                 </div>

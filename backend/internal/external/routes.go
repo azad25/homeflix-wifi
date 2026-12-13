@@ -15,6 +15,7 @@ import (
 type MovieLookup func([]int) ([]int, error)
 
 type service struct {
+	local   LocalLookup
 	lookup  MovieLookup
 	enrich  Enrich
 	slots   chan struct{}
@@ -24,11 +25,11 @@ type service struct {
 	workers map[uint]context.CancelFunc
 }
 
-func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich) {
-	register(api, lookup, fetch, enrich)
+func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich, local ...LocalLookup) {
+	register(api, lookup, fetch, enrich, local...)
 }
 
-func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich) {
+func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich, local ...LocalLookup) {
 	dir, key, problem := settingsConfig()
 	if problem != "" {
 		log.Printf("ISP settings: %s", problem)
@@ -53,6 +54,10 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 		return
 	}
 	s := &service{db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
+	if len(local) > 0 {
+		s.local = local[0]
+	}
+	s.libraryRoutes(api)
 	g := api.Group("/admin/external", guard(key))
 	g.POST("/test", s.connect(false))
 	g.POST("", s.connect(true))
@@ -79,6 +84,9 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 		}
 		s.mu.Unlock()
 	}
+	if get != nil && len(local) > 0 {
+		go s.scheduledScans()
+	}
 	g.POST("/:id/items/:item/probe", s.probe)
 	g.GET("/:id/items/:item/art/:asset", s.art)
 	g.POST("/:id/items/:item/metadata", s.refresh)
@@ -102,6 +110,7 @@ func (s *service) connect(save bool) gin.HandlerFunc {
 			return
 		}
 		src.ID = 0
+		src.Visibility = Visibility{}
 		src.LastImport = nil
 		src.LastAdded = 0
 		src.LastSkipped = 0
@@ -169,6 +178,9 @@ func (s *service) change(c *gin.Context) {
 			return
 		}
 		err = s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("source_id=?", src.ID).Delete(&activity{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("source_id=?", src.ID).Delete(&providerIndex{}).Error; err != nil {
 				return err
 			}
@@ -182,14 +194,21 @@ func (s *service) change(c *gin.Context) {
 		})
 	} else {
 		var body struct {
-			Enabled    *bool  `json:"enabled"`
-			Preference string `json:"preference"`
+			Visibility *Visibility `json:"visibility"`
+			Enabled    *bool       `json:"enabled"`
+			Preference string      `json:"preference"`
 		}
 		if c.ShouldBindJSON(&body) != nil {
 			bad(c, "invalid settings")
 			return
 		}
-		if body.Preference == "isp" || body.Preference == "tmdb" || body.Preference == "isp_only" {
+		if body.Visibility != nil {
+			v := *body.Visibility
+			if src.Address != dhakaOrigin {
+				v.Daily = false
+			}
+			err = s.db.Model(&src).Updates(map[string]any{"published": v.Published, "home": v.Home, "search": v.Search, "recommendations": v.Recommendations, "tv": v.TV, "prefer_local": v.PreferLocal, "daily": v.Daily}).Error
+		} else if body.Preference == "isp" || body.Preference == "tmdb" || body.Preference == "isp_only" {
 			err = s.db.Model(&src).Update("preference", body.Preference).Error
 		} else if body.Enabled == nil {
 			bad(c, "expected enabled flag")
