@@ -123,6 +123,14 @@ const nextConfig = {
         ],
       },
       {
+        source: '/api/pin/:path*',
+        headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
+      },
+      {
+        source: '/api/admin/external/:path*',
+        headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
+      },
+      {
         source: '/_next/static/(.*)',
         headers: [
           {
@@ -136,6 +144,10 @@ const nextConfig = {
 
   async rewrites() {
     return [
+      {
+        source: '/api/admin/external/:path*',
+        destination: 'http://127.0.0.1:8252/api/admin/external/:path*',
+      },
       {
         source: '/api/:path*',
         destination: 'http://localhost:8252/api/:path*',

@@ -57,7 +57,7 @@ func TestExternalLifecycle(t *testing.T) {
 	defer sql.Close()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", "")
+	t.Setenv("HOMEFLIX_EXTERNAL_DIR", "")
 	Register(router.Group("/api"), nil, nil)
 	if _, err := os.Stat(remote); !os.IsNotExist(err) || len(router.Routes()) != 0 {
 		t.Fatal("disabled feature created tables or routes")
@@ -76,8 +76,9 @@ func TestExternalLifecycle(t *testing.T) {
 		err := db.Raw("SELECT DISTINCT tmdb_id FROM media WHERE deleted_at IS NULL AND type = ? AND tmdb_id IN ?", "movie", ids).Scan(&matches).Error
 		return matches, err
 	}
-	token := strings.Repeat("x", 40)
-	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", token)
+	token := strings.Repeat("b", 64)
+	t.Setenv("HOMEFLIX_EXTERNAL_DIR", remote)
+	t.Setenv("HOMEFLIX_SETTINGS_SIGNING_KEY", token)
 	t.Setenv("HOMEFLIX_EXTERNAL_PRESET", "off")
 	calls := 0
 	feed := `[{"title":"Film","captions":[{"path":"/film.srt","language":"bn"}],"tmdb_id":123,"description":"Sample overview","banner_path":"/cover.jpg","poster_path":"/bad.svg","path":"/film.mp4"},{"title":"Repeat","path":"/film.mp4"}]`
@@ -134,7 +135,7 @@ func TestExternalLifecycle(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/admin/external"+path, strings.NewReader(data))
 		req.RemoteAddr = "192.168.0.12:1000"
-		req.Header.Set("Authorization", "Bearer "+token)
+		addSettingsSession(req, token)
 		for i := 0; i < len(headers); i += 2 {
 			req.Header.Set(headers[i], headers[i+1])
 		}
@@ -146,8 +147,8 @@ func TestExternalLifecycle(t *testing.T) {
 		return w
 	}
 	source := `{"name":"Test","address":"https://media.example.org","ip":"172.17.50.240"}`
-	call("POST", "/test", source, 401, "Authorization", "")
-	call("POST", "/test", source, 403, "X-Forwarded-For", "127.0.0.1")
+	call("POST", "/test", source, 401, "Cookie", "")
+	call("POST", "/test", source, 403, "Sec-Fetch-Site", "cross-site")
 	if calls != 0 {
 		t.Fatal("unauthorized network request")
 	}
@@ -260,11 +261,11 @@ func TestExternalLifecycle(t *testing.T) {
 		t.Fatal("unsafe playback cookie")
 	}
 	creds := grant.Name + "=" + grant.Value
-	call("GET", stream, "", 206, "Authorization", "", "Cookie", creds, "Range", "bytes=1-2")
-	call("GET", "/1/items/2/stream", "", 401, "Authorization", "", "Cookie", creds)
-	call("GET", "/1/browse", "", 401, "Authorization", "", "Cookie", creds)
-	call("POST", stream, "", 401, "Authorization", "", "Cookie", creds)
-	call("GET", stream, "", 403, "Authorization", "", "Cookie", creds, "X-Forwarded-For", "192.168.1.10")
+	call("GET", stream, "", 206, "Cookie", creds, "Range", "bytes=1-2")
+	call("GET", "/1/items/2/stream", "", 401, "Cookie", creds)
+	call("GET", "/1/browse", "", 401, "Cookie", creds)
+	call("POST", stream, "", 401, "Cookie", creds)
+	call("GET", stream, "", 403, "Cookie", creds, "Sec-Fetch-Site", "cross-site")
 	if call("DELETE", stream, "", 204).Result().Cookies()[0].MaxAge >= 0 {
 		t.Fatal("cookie not removed")
 	}

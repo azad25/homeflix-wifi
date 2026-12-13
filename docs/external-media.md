@@ -1,6 +1,6 @@
 # External media servers (experimental)
 
-This first server release adds a separate administrator catalog below Cloud Storage in Settings → Storage. No routes, tables, scans or network probes are started for this feature without a token. It never edits system routes. The existing scanner, preview generator, downloads, artwork cleanup, web library and TV feeds do not consume these rows.
+This first server release adds a separate administrator catalog below Cloud Storage in Settings → Storage. No routes, tables, scans or network probes are started for this feature without an external catalog directory. It never edits system routes. The existing scanner, preview generator, downloads, artwork cleanup, web library and TV feeds do not consume these rows.
 
 ## SQLite isolation
 
@@ -8,18 +8,24 @@ Source settings, entries and TMDB details live in a separate `external.sqlite` i
 
 ## Build the ISP branch on Ubuntu
 
-In a separate checkout of `release/v5.5.1-isp`, run `bash scripts/build-isp.sh` as the HomeFlix service user. This tests the external package and builds the backend and web app. It leaves running services and network routes alone. With no external settings already supplied, it creates a private `backend/.env.isp.local` (mode 600) with a random token and a separate catalog directory under `${XDG_DATA_HOME:-$HOME/.local/share}/homeflix/external`. Rebuilds preserve the file.
+In a separate checkout of `release/v5.5.1-isp`, run `bash scripts/build-isp.sh` as the HomeFlix service user. This tests the external package and builds the backend and web app. It leaves running services and network routes alone. With no external settings already supplied, it creates a private `backend/.env.isp.local` (mode 600) with a separate catalog directory under `${XDG_DATA_HOME:-$HOME/.local/share}/homeflix/external`. Rebuilds preserve the file.
 
-Start `./homeflix-server` from `backend/` and `npm start` from `frontend/` when their ports are available. For a test installation, keep the main HomeFlix data and configuration separate from production. Follow steps 2 and 3 below using the generated token. Select **Test & enable** beside DhakaMovie and open **ISP overview**.
+Start `./homeflix-server` from `backend/` and `npm start` from `frontend/` when their ports are available. For a test installation, keep the main HomeFlix data and configuration separate from production. Open HomeFlix on any device, enter the usual Settings PIN, then choose **Storage → ISP & External Media Servers → Manage**. Select **Test & enable** beside DhakaMovie and open **ISP overview**.
 
 On first configured startup the external catalog gets a disabled preset for `https://dhakamovie.com` at `172.17.50.240`. It makes no connection until requested. Removing it persists across restarts. Set `HOMEFLIX_EXTERNAL_PRESET=off` before first startup to skip it. The backend needs a working ISP route even after reboots.
 
-## Manual configuration and private access
+## Access from other devices
 
-1. Generate a private secret with `openssl rand -hex 32`. Set it as `HOMEFLIX_EXTERNAL_ADMIN_TOKEN` in the backend service environment (production Compose reads `config/backend.env`). Keep it out of Git, logs and frontend environment variables. Set `HOMEFLIX_EXTERNAL_DIR` to a dedicated absolute directory outside media and cleanup paths, writable by the backend process. For example, use `/var/lib/homeflix-external` and, in Docker, mount a separate persistent volume there. Do not set it to a database file or reuse a library directory. Restart the backend with both settings. Use a separate secret per installation.
-2. For plain HTTP servers, forward both ports from your computer with `ssh -N -L 3008:127.0.0.1:3008 -L 8252:127.0.0.1:8252 user@server`. Open http://localhost:3008/settings?tab=storage and select **Manage**. The direct API must be reachable on localhost:8252. Keep the admin path out of public proxies and tunnels. Requests from non-private peers or with common proxy headers are rejected. This is defense in depth, not a substitute for firewall rules. If a proxy strips all forwarding headers, the application may see only its local address.
-3. Enter the token to unlock the panel. Close and lock it when finished. Enter a trusted HTTPS origin and the exact IPv4 destination you approve for that name. Port 443 only. The backend pins connections to this IP, checks the TLS certificate for the supplied name, and never follows redirects. Test sends HEAD to the root and requires a 2xx response. A successful test confirms reachability only. If the route overlaps Docker, check connectivity from the backend's own network namespace.
-4. Select **Test & add server**, then **ISP overview**. Try **Discover videos on this server**, choose **Add one movie or episode** for a form, paste a JSON array or enter a same-server path such as `/catalog.json` for a provider offering this format. Only use feeds and videos you are allowed to access. A homepage URL alone does not supply a compatible feed.
+Use the same HomeFlix address you use for Settings. No additional administrator token or SSH tunnel is required. Reload Settings once after upgrading and enter your normal PIN. The web server issues a six-hour HttpOnly, SameSite Strict session cookie scoped to the ISP API. It forwards ISP requests, including playback, to the Go service on loopback port 8252. The browser uses the web app origin. Use HTTPS outside a trusted network and keep PIN and ISP responses out of shared caches. Devices with access to Settings can change sources and remove ISP titles.
+
+The ISP build creates a private signing key in `backend/.env.isp-session.local` for the two processes. Keep this file private and run both processes under the same user from their respective directories. No key needs to be entered in the browser. Existing `HOMEFLIX_EXTERNAL_ADMIN_TOKEN` values are ignored. For a custom deployment you can supply the same server-only `HOMEFLIX_SETTINGS_SIGNING_KEY` (64 random lowercase hex characters) to both processes and set `HOMEFLIX_EXTERNAL_DIR` on the backend. Keep this directory separate from local media. The web server must be able to reach the Go API on loopback.
+
+If Manage reports a missing route, check the running backend version and its working directory. If the session expires, reopen Settings. If catalog startup fails, check `backend.log` before changing any data. Preserve existing SQLite files.
+
+## Add a source
+
+1. Enter a trusted HTTPS origin and the exact IPv4 destination you approve for that name. Port 443 only. The backend pins connections to this IP, checks the TLS certificate for the supplied name, and never follows redirects. Test sends HEAD to the root and requires a 2xx response. If the route overlaps Docker, check connectivity from the backend's own network namespace.
+2. Select **Test & add server**, then **ISP overview**. Try **Discover videos on this server**, choose **Add one movie or episode** for a form, paste a JSON array or enter a same-server path such as `/catalog.json` for a provider offering this format. Only use feeds and videos you are allowed to access. A homepage URL alone does not supply a compatible feed.
 
 ```json
 [
@@ -34,7 +40,7 @@ Use root-relative paths without query strings, credentials or fragments. Optiona
 
 ## Automatic DhakaMovie discovery
 
-**Test & enable** starts indexing. An already enabled DhakaMovie source starts its first scan on backend startup after upgrading. Credentials and the configured IP remain unchanged. No browser tab or tunnel needs to stay open for indexing. Use the private tunnel to view **ISP overview → ISP scan status**.
+**Test & enable** starts indexing. An already enabled DhakaMovie source starts its first scan on backend startup after upgrading. The configured IP remains unchanged. The browser can be closed during indexing. View progress under **ISP overview → ISP scan status**.
 
 HomeFlix requests the provider's paginated movie and series listings and expands individual series into episodes. It waits at least one second between requests. Expect a large catalog to take an hour or more. Video paths, titles and available metadata go directly into the separate ISP scanned library. No review step is required for this provider index. The scan never fetches video bodies. Playability and codec support still need a stream check. The movie list supplies basic metadata and posters. Series details may include TMDB identifiers, descriptions, banners and episode runtimes.
 
@@ -75,7 +81,7 @@ Use **Play** on the desired version to stream the original video with browser-na
 
 Static HTML tracks or a manifest field such as `"captions":[{"language":"bn","path":"/film.bn.srt"}]` can supply up to 12 same-server UTF-8 SRT or WebVTT tracks. Each is limited to 2 MiB.
 
-Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Move any generated credentials file outside the checkout, unset the token in the service and backend environment, and restart to disable the feature without deleting external data.
+Disable a source to stop new imports and streams. Already open streams can finish. Removing it deletes its external rows in a transaction. No local files or media records are removed. Set HOMEFLIX_EXTERNAL_DIR to an explicitly empty value in the backend service environment and restart to disable the feature without deleting external data.
 
 ## Verification
 

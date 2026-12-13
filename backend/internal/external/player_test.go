@@ -68,16 +68,16 @@ func TestLocalPlayerPreflight(t *testing.T) {
 		path, origin string
 		want         int
 	}{
-		{"/api/admin/external/1/items/7/stream", "http://localhost:3008", 204},
+		{"/api/admin/external/1/items/7/stream", "http://localhost:3008", 403},
 		{"/api/admin/external/1/items/7/stream", "https://other.example.org", 403},
-		{"/api/admin/external/1/items/7/metadata", "http://localhost:3008", 418},
+		{"/api/admin/external/1/items/7/metadata", "http://localhost:3008", 403},
 	} {
 		req := httptest.NewRequest("OPTIONS", tc.path, nil)
 		req.Header.Set("Origin", tc.origin)
 		req.Header.Set("Access-Control-Request-Method", "POST")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != tc.want || tc.want == 204 && (w.Header().Get("Access-Control-Allow-Credentials") != "true" || w.Header().Get("Access-Control-Allow-Origin") != tc.origin) {
+		if w.Code != tc.want || w.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatal(w.Code, w.Header())
 		}
 	}
@@ -105,7 +105,7 @@ func TestGrantExpiry(t *testing.T) {
 func TestBuildConfigurationAndPresetActivation(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	for _, key := range []string{"HOMEFLIX_EXTERNAL_ADMIN_TOKEN", "HOMEFLIX_EXTERNAL_DIR"} {
+	for _, key := range []string{"HOMEFLIX_SETTINGS_SIGNING_KEY", "HOMEFLIX_EXTERNAL_DIR"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -114,7 +114,10 @@ func TestBuildConfigurationAndPresetActivation(t *testing.T) {
 	t.Setenv("HOMEFLIX_EXTERNAL_PRESET", "")
 	token := strings.Repeat("a", 64)
 	data := filepath.Join(dir, "external")
-	cfg := []byte("HOMEFLIX_EXTERNAL_ADMIN_TOKEN=" + token + "\nHOMEFLIX_EXTERNAL_DIR=" + data + "\n")
+	cfg := []byte("HOMEFLIX_EXTERNAL_ADMIN_TOKEN=obsolete\nHOMEFLIX_EXTERNAL_DIR=" + data + "\n")
+	if err := os.WriteFile(".env.isp-session.local", []byte(token), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(".env.isp.local", cfg, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +126,10 @@ func TestBuildConfigurationAndPresetActivation(t *testing.T) {
 	}
 	router := gin.New()
 	Register(router.Group("/api"), nil, nil)
-	if len(router.Routes()) != 0 {
+	if len(router.Routes()) != 1 {
 		t.Fatal("loaded insecure credentials")
 	}
+	router = gin.New()
 	if err := os.Chmod(".env.isp.local", 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +147,7 @@ func TestBuildConfigurationAndPresetActivation(t *testing.T) {
 	request := func(method, path, body string, status int) string {
 		req := httptest.NewRequest(method, "/api/admin/external"+path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:11999"
-		req.Header.Set("Authorization", "Bearer "+token)
+		addSettingsSession(req, token)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		if w.Code != status {

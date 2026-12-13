@@ -21,3 +21,4 @@ logos/
 alac_audio/
 
 .env.isp.local
+.env.isp-session.local

@@ -2,18 +2,13 @@ package external
 
 import (
 	"context"
-	"crypto/subtle"
 	"log"
-	"net"
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 )
 
@@ -34,29 +29,19 @@ func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich) {
 }
 
 func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich Enrich) {
-	token, haveToken := os.LookupEnv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN")
-	dir, haveDir := os.LookupEnv("HOMEFLIX_EXTERNAL_DIR")
-	// Never combine credentials from different installations. An explicit
-	// environment setting (even empty) overrides the opt-in build file.
-	if !haveToken && !haveDir {
-		const file = ".env.isp.local"
-		st, err := os.Lstat(file)
-		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-			return
-		}
-		cfg, err := godotenv.Read(file)
-		if err != nil {
-			return
-		}
-		token, dir = cfg["HOMEFLIX_EXTERNAL_ADMIN_TOKEN"], cfg["HOMEFLIX_EXTERNAL_DIR"]
+	dir, key, problem := settingsConfig()
+	if problem != "" {
+		log.Printf("ISP settings: %s", problem)
+		unavailable(api, problem)
+		return
 	}
-	token = strings.TrimSpace(token)
-	if len(token) < 32 {
+	if dir == "" {
 		return
 	}
 	db, err := openCatalog(dir)
 	if err != nil {
 		log.Printf("External catalog disabled: %v", err)
+		unavailable(api, "Cannot open the separate ISP catalog. Check storage space, directory permissions and backend.log.")
 		return
 	}
 	if err := installPreset(db); err != nil {
@@ -64,10 +49,11 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 			pool.Close()
 		}
 		log.Printf("External catalog disabled: %v", err)
+		unavailable(api, "Cannot open the separate ISP catalog. Check storage space, directory permissions and backend.log.")
 		return
 	}
 	s := &service{db: db, get: get, lookup: lookup, enrich: enrich, slots: make(chan struct{}, 2)}
-	g := api.Group("/admin/external", guard(token))
+	g := api.Group("/admin/external", guard(key))
 	g.POST("/test", s.connect(false))
 	g.POST("", s.connect(true))
 	g.GET("", func(c *gin.Context) {
@@ -101,36 +87,11 @@ func register(api *gin.RouterGroup, lookup MovieLookup, get fetchFunc, enrich En
 	g.POST("/:id/import", s.batch)
 	g.GET("/:id/items", s.items)
 	g.GET("/:id/items/:item/stream", s.stream)
-	g.POST("/:id/items/:item/stream", s.session(token))
-	g.DELETE("/:id/items/:item/stream", s.session(token))
+	g.POST("/:id/items/:item/stream", s.session(key))
+	g.DELETE("/:id/items/:item/stream", s.session(key))
 	g.GET("/:id/items/:item/subtitles", s.subtitles)
 }
 
-func guard(token string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		r := c.Request
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ip := net.ParseIP(host)
-		// Do not trust client-provided forwarded IPs, including from local tunnels.
-		for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "CF-Connecting-IP", "CF-Ray"} {
-			if r.Header.Get(h) != "" {
-				c.AbortWithStatus(403)
-				return
-			}
-		}
-		if !ip.IsPrivate() && !ip.IsLoopback() {
-			c.AbortWithStatus(403)
-			return
-		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 && !canPlay(r, token) {
-			c.AbortWithStatus(401)
-			return
-		}
-		r.Body = http.MaxBytesReader(c.Writer, r.Body, 1<<20)
-		c.Header("Cache-Control", "private, no-store")
-		c.Next()
-	}
-}
 func failed(c *gin.Context)          { c.JSON(500, gin.H{"error": "external catalog operation failed"}) }
 func bad(c *gin.Context, msg string) { c.JSON(400, gin.H{"error": msg}) }
 func (s *service) connect(save bool) gin.HandlerFunc {

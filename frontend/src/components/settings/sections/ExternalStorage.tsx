@@ -2,7 +2,6 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Server } from "lucide-react";
-import { getApiUrl } from "@/lib/api";
 import { Button, Field, Group, inputClass } from "../ui";
 
 import ExternalPlayer, { type Selection, type Playback } from "./ExternalPlayer";
@@ -22,18 +21,8 @@ type Source = { id: number; name: string; address: string; ip: string; enabled: 
 type Review = { new: Entry[]; skipped: number; local_movies: number; digest: string };
 const blank = { name: "", address: "", ip: "" };
 
-function externalBase() {
-  // Production builds may set NEXT_PUBLIC_API_URL to a Docker gateway. Keep
-  // admin credentials on the loopback tunnel when using the local settings UI.
-  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
-    return new URL("http://" + window.location.hostname + ":8252");
-  }
-  return new URL(getApiUrl(), window.location.href);
-}
-
 export default function ExternalStorage() {
   const [open, setOpen] = useState(false);
-  const [token, setToken] = useState("");
   const [sources, setSources] = useState<Source[] | null>(null);
   const [form, setForm] = useState(blank);
   const [selected, setSelected] = useState<Source | null>(null);
@@ -50,9 +39,6 @@ export default function ExternalStorage() {
   const automatic = selected?.enabled && selected.address === "https://dhakamovie.com";
   const scanning = scanStatus?.phase === "Scanning";
   const [notice, setNotice] = useState("");
-
-  const safePage =
-    !open || window.isSecureContext || ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
   const cleanup = useRef<null | (() => Promise<void>)>(null);
   const closing = useRef(Promise.resolve());
@@ -87,17 +73,13 @@ export default function ExternalStorage() {
   }
 
   async function request(path = "", method = "GET", body?: unknown, art = false, signal?: AbortSignal) {
-    const base = externalBase();
-    if (!["localhost", "127.0.0.1"].includes(base.hostname) && base.protocol !== "https:") {
-      throw new Error("Use an SSH tunnel to localhost for private administration.");
-    }
-    const response = await fetch(base.origin + "/api/admin/external" + path, {
+    const response = await fetch("/api/admin/external" + path, {
       method,
       cache: "no-store",
       redirect: "error",
-      credentials: path.endsWith("/stream") ? "include" : "omit",
+      credentials: "same-origin",
       headers: {
-        Authorization: "Bearer " + token.trim(),
+        "X-HomeFlix-Settings": "1",
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -109,9 +91,9 @@ export default function ExternalStorage() {
         message ||
           (
             {
-              401: "Check your external server token.",
-              403: "Use a direct local connection. Proxies are blocked.",
-              404: "Feature disabled or item unavailable. Check the backend configuration.",
+              401: "Settings session expired. Reopen Settings and enter your usual PIN.",
+              403: "Open ISP management on the same HomeFlix address as Settings.",
+              404: path ? "This ISP item or action is unavailable." : "The running backend has no ISP route. Check that the ISP build is running on port 8252.",
             } as Record<number, string>
           )[response.status] ||
           "Request failed (" + response.status + ")",
@@ -195,7 +177,7 @@ export default function ExternalStorage() {
     setPlayer({
       selection,
       playback: {
-        url: externalBase().origin + "/api/admin/external" + path,
+        url: "/api/admin/external" + path,
         caption: (i) => request(root + "/subtitles?track=" + i, "GET", undefined, true),
       },
     });
@@ -211,7 +193,7 @@ export default function ExternalStorage() {
 
   return (
     <Group
-      title="External Media Servers"
+      title="ISP & External Media Servers"
       description="Optional ISP catalog · Separate from local files"
       actions={
         <Button
@@ -219,54 +201,21 @@ export default function ExternalStorage() {
           icon={<Server size={15} />}
           onClick={() => {
             setOpen(!open);
-            setToken("");
             setSources(null);
-            clearSelection();
+            if (open) clearSelection();
+            else void run(load);
             setNotice("");
             setForm(blank);
           }}
         >
-          {open ? "Close & lock" : "Manage"}
+          {open ? "Close" : "Manage"}
         </Button>
       }
     >
       {open && (
         <fieldset disabled={busy} className="space-y-4 p-4 text-sm disabled:opacity-70">
-          {!safePage ? (
-            <div className="space-y-2">
-              <p>
-                Open Settings through an SSH tunnel to protect the administrator token on this HTTP network.
-              </p>
-              <code className="block break-all text-xs">
-                ssh -N -L 3008:127.0.0.1:3008 -L 8252:127.0.0.1:8252 user@{window.location.hostname}
-              </code>
-              <p>
-                Replace user with your SSH username, then open{" "}
-                <a className="underline" href="http://localhost:3008/settings?tab=storage">
-                  Storage on localhost
-                </a>
-                .
-              </p>
-            </div>
-          ) : !sources ? (
-            <>
-              <p className="text-white/60">
-                The ISP build includes DhakaMovie as a disabled preset. Use the administrator token from
-                backend/.env.isp.local or your backend environment. The catalog uses a separate SQLite file.
-              </p>
-              <Field label="Administrator token">
-                <input
-                  className={inputClass}
-                  type="password"
-                  autoComplete="off"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                />
-              </Field>
-              <Button disabled={token.trim().length < 32} onClick={() => run(load)}>
-                Unlock
-              </Button>
-            </>
+          {!sources ? (
+            !busy && <Button onClick={() => run(load)}>Retry connection</Button>
           ) : (
             <>
               {sources.map((source) => (

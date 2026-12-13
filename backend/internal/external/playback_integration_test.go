@@ -32,8 +32,8 @@ func TestSyntheticPlayback(t *testing.T) {
 		}
 	}
 	run("-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "40", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-movflags", "+faststart", file)
-	token := strings.Repeat("X", 48)
-	t.Setenv("HOMEFLIX_EXTERNAL_ADMIN_TOKEN", token)
+	token := strings.Repeat("b", 64)
+	t.Setenv("HOMEFLIX_SETTINGS_SIGNING_KEY", token)
 	t.Setenv("HOMEFLIX_EXTERNAL_DIR", filepath.Join(dir, "catalog"))
 	t.Setenv("HOMEFLIX_EXTERNAL_PRESET", "off")
 	router := gin.New()
@@ -62,7 +62,7 @@ func TestSyntheticPlayback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+token)
+		addSettingsSession(req, token)
 		req.Header.Set("Origin", "http://localhost:3008")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -85,7 +85,7 @@ func TestSyntheticPlayback(t *testing.T) {
 	post("/1/import", batch+`,"approval":"`+plan.Digest+`"}`, 200)
 	path := "/1/items/1/stream"
 	res := post(path, "", 204)
-	if res.Header.Get("Access-Control-Allow-Credentials") != "true" || len(res.Cookies()) != 1 {
+	if res.Header.Get("Access-Control-Allow-Credentials") != "" || len(res.Cookies()) != 1 {
 		t.Fatal("missing player credentials")
 	}
 	cookie := res.Cookies()[0]

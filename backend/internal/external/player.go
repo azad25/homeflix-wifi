@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,18 +22,16 @@ func IsVideoRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && videoRoute.MatchString(r.URL.Path)
 }
 
-// Only the stream route uses credentialed CORS. No wildcard credential policy.
+// ISP requests travel through the same-origin HomeFlix web server.
+// Never opt the settings session into cross-origin requests.
 func PlayerCORS(fallback gin.HandlerFunc) gin.HandlerFunc {
-	player := cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:3008", "http://127.0.0.1:3008"},
-		AllowMethods:     []string{"GET", "POST", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Authorization", "Content-Type", "Range", "Accept"},
-		ExposeHeaders:    []string{"Content-Length", "Content-Range", "Accept-Ranges"},
-		AllowCredentials: true,
-	})
 	return func(c *gin.Context) {
-		if videoRoute.MatchString(c.Request.URL.Path) {
-			player(c)
+		if c.Request.URL.Path == "/api/admin/external" || strings.HasPrefix(c.Request.URL.Path, "/api/admin/external/") {
+			if c.Request.Method == "OPTIONS" {
+				c.AbortWithStatus(403)
+				return
+			}
+			c.Next()
 			return
 		}
 		fallback(c)

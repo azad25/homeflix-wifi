@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHash, timingSafeEqual } from 'crypto';
-import { readFileSync } from 'fs';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import { readFileSync, lstatSync } from 'fs';
 
 const HASH_FILE = '/home/azad/.homeflix-pin-hash';
 
@@ -31,7 +31,30 @@ export async function POST(req: NextRequest) {
 
     // Constant-time comparison to prevent timing attacks
     const ok = entered.length === expected.length && timingSafeEqual(entered, expected);
-    return NextResponse.json({ ok });
+    const response = NextResponse.json({ ok }, { headers: { "Cache-Control": "private, no-store" } });
+    if (ok) {
+      // An ISP build shares a local signing key with Go. It never leaves the host.
+      try {
+        const path = process.cwd() + "/../backend/.env.isp-session.local";
+        let key = process.env.HOMEFLIX_SETTINGS_SIGNING_KEY;
+        if (!key) {
+          const info = lstatSync(path);
+          if (info.isFile() && !(info.mode & 0o077)) key = readFileSync(path, "utf8").trim();
+        }
+        if (key && /^[a-f0-9]{64}$/.test(key)) {
+          const maxAge = 6 * 3600;
+          const expiry = Math.floor(Date.now() / 1000) + maxAge;
+          const signature = createHmac("sha256", key).update("homeflix-settings-v1:" + expiry).digest("base64url");
+          response.cookies.set("hf_settings", expiry + "." + signature, {
+            path: "/api/admin/external", httpOnly: true, sameSite: "strict", maxAge,
+            secure: req.nextUrl.protocol === "https:",
+          });
+        }
+      } catch {
+        // The ISP feature is optional. Its absence must never lock Settings.
+      }
+    }
+    return response;
   } catch {
     return NextResponse.json({ ok: false }, { status: 500 });
   }
