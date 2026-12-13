@@ -1,5 +1,6 @@
 "use client";
 
+import ISPTrailer, { trailerID } from "@/components/isp/ISPTrailer";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Play, Plus, Tv } from "lucide-react";
@@ -52,6 +53,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
   const localOptions = (local||[]).filter(v=>!tv || (v.season===pick.season && v.episode===pick.episode));
   const selected = version || (prefer_local && localOptions.length ? "local-"+localOptions[0].id : String(group[0].id));
   const item = group.find(v=>String(v.id)===selected) || group[0];
+  const trailer = trailerID(item.trailer || versions.find(v => v.trailer)?.trailer);
   const position = progress[item.id] ?? item.position;
   const isLocal = selected.startsWith("local-");
   const savedItem = versions.find(v=>v.saved) || versions.reduce((a,b)=>a.id<b.id?a:b);
@@ -83,6 +85,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/85 to-black/25" />
     <section className="tv-gutter relative mx-auto max-w-7xl pt-28">
       <a href="/isp" className="inline-flex items-center gap-2 text-sm font-medium text-white/80"><ArrowLeft size={16}/> ISP Library</a>
+      {trailer && !playing && !localMedia && <ISPTrailer key={trailer} videoId={trailer} title={item.title} />}
       <div className="mt-10 flex flex-col gap-7 sm:flex-row sm:items-end">
         {item.poster && <img alt="" src={item.poster} className="w-36 rounded-2xl shadow-2xl sm:w-52" />}
         <div className="min-w-0 flex-1 space-y-4">

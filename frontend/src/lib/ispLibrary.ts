@@ -6,7 +6,7 @@ export type ISPTitle = {
   runtime?: number; poster?: string; banner?: string; captions?: string[];
   saved: boolean; position: number; duration: number; played: number;
   /** Regular HomeFlix page for this title, when the server can bridge it. */
-  href?: string; logo?: string;
+  href?: string; logo?: string; trailer?: string;
 };
 export type ISPDetails = {
   versions: ISPTitle[];

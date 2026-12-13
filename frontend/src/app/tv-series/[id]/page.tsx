@@ -1,4 +1,6 @@
 "use client";
+import ISPTrailer, { trailerID } from "@/components/isp/ISPTrailer";
+
 
 import { logoSrc } from "@/lib/mediaArt";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -358,6 +360,9 @@ export default function TVSeriesPage() {
     }
     return null;
   }, []);
+  const ispTitle = Number(series?.id) >= 1600000000;
+  const ispTrailer = ispTitle ? trailerID(extractYouTubeKey(series?.tmdb_trailer_url || '')) : null;
+
 
   // Component mount/unmount tracking
   useEffect(() => {
@@ -1688,7 +1693,7 @@ export default function TVSeriesPage() {
     // 5. Trailer overlay is not showing
     // 6. Regular video is NOT already playing (prevent conflict)
     // 7. No preview video is available or it failed to load
-    if (!useYouTubeFallback || !ytReady || !series || isPlayerOpen || isShowingTrailer) return;
+    if (ispTitle || !useYouTubeFallback || !ytReady || !series || isPlayerOpen || isShowingTrailer) return;
 
     // Don't start YouTube fallback if regular video is already playing successfully
     if (isVideoPlaying && isVideoLoaded && !forceShowBackdrop) {
@@ -1865,10 +1870,13 @@ export default function TVSeriesPage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className="relative h-screen overflow-hidden">
+      <div className={ispTrailer ? "relative min-h-screen pt-20" : "relative h-screen overflow-hidden"}>
+        {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
+          <ISPTrailer key={ispTrailer} videoId={ispTrailer} title={series.title} />
+        )}
         {/* Backdrop Background Image - Shows when video not playing, not loaded, or player is open */}
         <div
-          className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${!isVideoLoaded || !isVideoPlaying || isPlayerOpen || forceShowBackdrop || (!useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
+          className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${ispTitle || !isVideoLoaded || !isVideoPlaying || isPlayerOpen || forceShowBackdrop || (!useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
             }`}
           style={{ 
             zIndex: 2,
@@ -1903,6 +1911,7 @@ export default function TVSeriesPage() {
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-black/20" />
         </div>
 
+        {!ispTitle && <>
         {/* Background Video - Load latest episode preview with improved loading logic */}
         <video
           ref={videoRef}
@@ -2132,6 +2141,7 @@ export default function TVSeriesPage() {
           </div>
         )}
 
+        </>}
         {/* YouTube Trailer Overlay */}
         {isShowingTrailer && trailerKey && (
           <div
@@ -2378,7 +2388,7 @@ export default function TVSeriesPage() {
                   <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
                   {/* Hero Content */}
-                  <div className="absolute inset-0 z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full">
+                  <div className={`${ispTrailer ? "relative" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
                     <motion.div
                       initial={{ opacity: 0, y: 50 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -2546,7 +2556,7 @@ export default function TVSeriesPage() {
                             <span>{continueWatchingBySeason.size > 0 ? 'Continue' : 'Play'}</span>
                           </button>
 
-                          {series.tmdb_trailer_url && (
+                          {!ispTitle && series.tmdb_trailer_url && (
                             <button
                               onClick={handleWatchTrailer}
                               className="flex items-center gap-2 px-3 py-2 md:px-4 md:py-2 bg-gray-500/40 hover:bg-gray-500/60 text-white font-bold rounded backdrop-blur-md shadow-lg transition-all duration-200 hover:scale-105 text-xs md:text-sm"
@@ -2587,7 +2597,7 @@ export default function TVSeriesPage() {
                             <Settings className="w-3.5 h-3.5 md:w-4 md:h-4" />
                           </button>
 
-                          {(getBackgroundVideoUrl(series) || extractYouTubeKey(series.tmdb_trailer_url || '')) && (
+                          {!ispTitle && (getBackgroundVideoUrl(series) || extractYouTubeKey(series.tmdb_trailer_url || '')) && (
                             <>
                               <button
                                 onClick={(e) => {

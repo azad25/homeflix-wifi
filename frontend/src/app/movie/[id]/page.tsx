@@ -1,4 +1,6 @@
 "use client";
+import ISPTrailer, { trailerID } from "@/components/isp/ISPTrailer";
+
 
 import { logoSrc } from "@/lib/mediaArt";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -678,6 +680,9 @@ export default function MoviePage() {
     }
     return null;
   }, []);
+  const ispTitle = Number(media?.id) >= 1600000000;
+  const ispTrailer = ispTitle ? trailerID(extractYouTubeKey(media?.tmdb_trailer_url || '')) : null;
+
 
   // Safe video operation wrapper to prevent client-side exceptions
   const safeVideoOperation = (operation: () => void, errorMessage: string) => {
@@ -1682,7 +1687,7 @@ export default function MoviePage() {
     // 5. Trailer overlay is not showing
     // 6. Regular video is NOT already playing (prevent conflict)
     // 7. No preview video is available or it failed to load
-    if (!useYouTubeFallback || !ytReady || !media || isPlayerOpen || isShowingTrailer) return;
+    if (ispTitle || !useYouTubeFallback || !ytReady || !media || isPlayerOpen || isShowingTrailer) return;
 
     // Don't start YouTube fallback if regular video is already playing successfully
     if (isVideoPlaying && isVideoLoaded && !forceShowBackdrop) {
@@ -2233,10 +2238,13 @@ export default function MoviePage() {
       <Navbar />
 
       {/* Hero Section */}
-      <div className="relative h-screen overflow-hidden">
+      <div className={ispTrailer ? "relative min-h-screen pt-20" : "relative h-screen overflow-hidden"}>
+        {ispTrailer && !isPlayerOpen && !isShowingTrailer && (
+          <ISPTrailer key={ispTrailer} videoId={ispTrailer} title={media.title} />
+        )}
         {/* Backdrop Background Image - Shows when video not playing, not loaded, player is open, or forcing backdrop (but NOT when using YouTube fallback and it's playing) */}
         <div
-          className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${isPlayerOpen || (forceShowBackdrop && !useYouTubeFallback) || (!useYouTubeFallback && (!isVideoLoaded || !isVideoPlaying)) || (useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
+          className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${ispTitle || isPlayerOpen || (forceShowBackdrop && !useYouTubeFallback) || (!useYouTubeFallback && (!isVideoLoaded || !isVideoPlaying)) || (useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
             }`}
           style={{ zIndex: 2 }}
         >
@@ -2268,6 +2276,7 @@ export default function MoviePage() {
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-black/20" />
         </div>
 
+        {!ispTitle && <>
         {/* Background Video - Load preview/trailer, not full media file */}
         <video
           ref={videoRef}
@@ -2554,6 +2563,7 @@ export default function MoviePage() {
           </div>
         )}
 
+        </>}
         {/* YouTube Trailer Overlay */}
         {isShowingTrailer && trailerKey && (
           <div
@@ -2714,7 +2724,7 @@ export default function MoviePage() {
         <div className="absolute inset-x-0 bottom-0 h-1/2 md:h-1/3 bg-gradient-to-t from-black via-black/70 to-transparent z-[10] pointer-events-none" />
 
         {/* Hero Content - Full Width */}
-        <div className="absolute inset-0 z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full">
+        <div className={`${ispTrailer ? "relative" : "absolute inset-0"} z-[20] flex items-end justify-between pb-4 md:pb-6 p-6 md:px-12 lg:px-16 pointer-events-auto w-full`}>
           <motion.div
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
@@ -2871,7 +2881,7 @@ export default function MoviePage() {
                   </button>
                 )}
 
-                {media.tmdb_trailer_url && (
+                {!ispTitle && media.tmdb_trailer_url && (
                   <button
                     onClick={handleWatchTrailer}
                     className="flex items-center gap-2 px-3 py-2 md:px-4 md:py-2 bg-gray-500/40 hover:bg-gray-500/60 text-white font-bold rounded backdrop-blur-md shadow-lg transition-all duration-200 hover:scale-105 text-xs md:text-sm"
@@ -2912,7 +2922,7 @@ export default function MoviePage() {
                   <Settings className="w-3.5 h-3.5 md:w-4 md:h-4" />
                 </button>
 
-                {(getBackgroundVideoUrl(media) || extractYouTubeKey(media.tmdb_trailer_url || '')) && (
+                {!ispTitle && (getBackgroundVideoUrl(media) || extractYouTubeKey(media.tmdb_trailer_url || '')) && (
                   <>
                     <button
                       onClick={(e) => {
