@@ -3,7 +3,7 @@
 import BrandLogo from "@/components/brand/BrandLogo";
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Bell, User, Menu, X, Film, Tv, Music, List, Compass, Settings, HelpCircle, Info, Users } from "lucide-react";
+import { Radio, Search, Bell, User, Menu, X, Film, Tv, Music, List, Compass, Settings, HelpCircle, Info, Users } from "lucide-react";
 import { usePathname } from "next/navigation";
 import NavigationLink from "./NavigationLink";
 import { useNavigate } from "@/hooks/useNavigate";
@@ -321,7 +321,6 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
     { name: "Home", href: "/" },
     { name: "Movies", href: "/movies" },
     { name: "TV Shows", href: "/tv-shows" },
-    { name: "Live TV", href: "/live" },
     { name: "Channels", href: "/providers" },
     { name: "Trailers", href: "/trailers" },
     { name: "My List", href: "/my-list" },
@@ -374,7 +373,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                 }
               }}
             >
-              <BrandLogo size="md" />
+              <BrandLogo size="md" className="max-[355px]:[&>span]:hidden" />
             </NavigationLink>
           </div>
 
@@ -387,7 +386,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                   <NavigationLink
                     key={tab.href}
                     href={tab.href}
-                    className={`tv-focus whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-semibold tracking-[-0.01em] transition-colors duration-200 xl:px-4 xl:text-[14px] ${active ? "bg-white text-black" : "text-white/75 hover:text-white hover:bg-white/10"
+                    className={`tv-focus whitespace-nowrap rounded-full px-2 min-[1150px]:px-3 py-1.5 text-[13px] font-semibold tracking-[-0.01em] transition-colors duration-200 xl:px-4 xl:text-[14px] ${active ? "bg-white text-black" : "text-white/75 hover:text-white hover:bg-white/10"
                       }`}
                   >
                     {tab.name}
@@ -398,14 +397,14 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
           </div>
 
           {/* Right Side */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
             {/* Search */}
             <div className="relative">
               {isSearchOpen ? (
-                <div className="relative">
+                <div className="fixed inset-x-4 top-3 z-50 rounded-xl bg-black sm:absolute sm:inset-x-auto sm:right-0 sm:-top-5 sm:w-80">
                   <motion.form
                     initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: 320, opacity: 1 }}
+                    animate={{ width: "100%", opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
                     onSubmit={handleSearch}
                     className="flex items-center bg-black/50 border border-white/30 rounded-lg overflow-hidden"
@@ -539,6 +538,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                 </div>
               ) : (
                 <button
+                  aria-label="Search"
                   onClick={() => setIsSearchOpen(true)}
                   className="text-white/80 hover:text-white transition-colors flex items-center justify-center"
                 >
@@ -547,9 +547,14 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
               )}
             </div>
 
-            {/*linked to /now-playing*/}
+            <NavigationLink href="/live" title="Live TV" aria-label="Live TV"
+              aria-current={pathname === "/live" ? "page" : undefined}
+              className={`tv-focus -mx-1 flex h-9 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 hover:text-white ${pathname === "/live" ? "text-rose-400" : "text-white/80"}`}>
+              <Radio className="h-[21px] w-[21px]" />
+            </NavigationLink>
+
             <NavigationLink
-              href="/now-playing"
+              href="/now-playing" title="Now Playing" aria-label="Now Playing"
               className="text-white/80 hover:text-white transition-colors flex items-center justify-center"
             >
               <Tv className="w-5 h-5" />
@@ -626,7 +631,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                 <div className="flex-1 overflow-y-auto px-3 pb-4 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <p className="px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/35">Browse</p>
                   <div className="flex flex-col gap-0.5">
-                    {[...navItems, ...dynamicPages.map(p => ({ name: p.title, href: `/${p.slug}` }))].map((item) => {
+                    {[...navItems, ...dynamicPages.filter(p => p.slug !== "live").map(p => ({ name: p.title, href: `/${p.slug}` }))].map((item) => {
                       const isActive = pathname === item.href;
                       return (
                         <NavigationLink
