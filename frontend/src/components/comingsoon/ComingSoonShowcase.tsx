@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellRing, Check, Info, Play, Volume2, VolumeX, X } from "lucide-react";
+import { Bell, BellRing, ChevronLeft, ChevronRight, Check, Info, Play, Volume2, VolumeX, X } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { muteAllTrailers } from "@/lib/youtube";
 import { useNavigate } from "@/hooks/useNavigate";
@@ -50,6 +50,10 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   const [busy, setBusy] = useState(false);
   const [yt, setYt] = useState<ComingSoonItem | null>(null);
   const [inView, setInView] = useState(false);
+  const rail = useRef<HTMLDivElement>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const hover = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hover.current), [tab]);
   const rootRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -80,6 +84,26 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   // A new list (other tab) starts at the top; updates (Notify Me) keep the position.
   useEffect(() => setIdx(0), [tab]);
 
+  // Reveal just enough of the row to keep the current release fully visible.
+  // Scrolling this element directly avoids moving the page under the navbar.
+  useEffect(() => {
+    const row = rail.current;
+    if (!row) return;
+    const reveal = () => {
+      const card = row.children[idx];
+      if (!card) return;
+      const bounds = row.getBoundingClientRect();
+      const rect = card.getBoundingClientRect();
+      const delta = rect.left < bounds.left - 1 ? rect.left - bounds.left
+        : rect.right > bounds.right + 1 ? rect.right - bounds.right : 0;
+      if (delta) row.scrollBy({left:delta, behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+    };
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(row);
+    return () => resize.disconnect();
+  }, [idx, tab, items?.length]);
+
   // Only play while the stage is on screen.
   useEffect(() => {
     const el = rootRef.current;
@@ -101,10 +125,10 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
 
   // Without a local trailer, rotate every 9 s.
   useEffect(() => {
-    if (!items || items.length < 2 || local || !inView) return;
+    if (!items || items.length < 2 || local || !inView || yt || browsing || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const t = setTimeout(() => setIdx((i) => (i + 1) % items.length), 9000);
     return () => clearTimeout(t);
-  }, [idx, items, local, inView]);
+  }, [idx, items, local, inView, yt, browsing]);
 
   const toggleSound = () => {
     const v = videoRef.current;
@@ -136,17 +160,22 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
   };
 
   if (!data || !items || items.length === 0 || !cur) return null;
+  const choose = (index: number) => {
+    window.clearTimeout(hover.current);
+    setIdx((index + items.length) % items.length);
+  };
   const details = `/tmdb-movie/${cur.tmdb_id}?type=${cur.media_type}`;
 
   return (
-    <section ref={rootRef} className={`tv-gutter ${className}`} aria-label="Coming Soon">
+    <section ref={rootRef} className={`tv-gutter release-carousel ${className}`} aria-label="Coming Soon">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-[24px] font-bold tracking-[-0.02em] text-white md:text-[28px]">Coming Soon</h2>
           <p className="mt-0.5 text-[13px] text-white/50">
-            The most anticipated {type === "tv" ? "series" : type === "movie" ? "movies" : "movies and series"} of this year and next
+            {idx + 1} of {items.length} · {type === "tv" ? "Upcoming series" : type === "movie" ? "Upcoming movies" : "Upcoming movies and series"}
           </p>
         </div>
+        <div className="flex items-center gap-3">
         {!type && (
           <div role="radiogroup" aria-label="Coming Soon type" className="inline-flex rounded-full bg-white/[0.08] p-0.5">
             {(["movie", "tv"] as const).map((t) => (
@@ -164,6 +193,17 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
             ))}
           </div>
         )}
+        {items.length > 1 && (
+          <div className="flex gap-2">
+            <button type="button" aria-label="Previous release" className="release-arrow" onClick={()=>choose(idx-1)}>
+              <ChevronLeft size={20}/>
+            </button>
+            <button type="button" aria-label="Next release" className="release-arrow" onClick={()=>choose(idx+1)}>
+              <ChevronRight size={20}/>
+            </button>
+          </div>
+        )}
+        </div>
       </div>
 
       {/* Stage */}
@@ -237,15 +277,33 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
       </div>
 
       {/* Rail */}
-      <div className="-mx-1 mt-4 flex gap-3 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
+      <div ref={rail} className="release-rail mt-4" role="group" aria-label="Upcoming releases"
+        onMouseEnter={()=>setBrowsing(true)} onMouseLeave={()=>setBrowsing(false)}
+        onScroll={()=>window.clearTimeout(hover.current)}
+        onKeyDown={event=>{
+          const from = Array.from(event.currentTarget.children).indexOf(event.target as Element);
+          const next = event.key==="ArrowRight" ? from+1 : event.key==="ArrowLeft" ? from-1
+            : event.key==="Home" ? 0 : event.key==="End" ? items.length-1 : null;
+          if (next===null) return;
+          event.preventDefault();
+          choose(next);
+          const button = event.currentTarget.children[(next+items.length)%items.length] as HTMLButtonElement;
+          button.focus({preventScroll:true});
+        }}>
         {items.map((it, i) => (
           <button
             key={`${it.media_type}-${it.tmdb_id}`}
             type="button"
-            onClick={() => setIdx(i)}
+            onMouseEnter={() => {
+              window.clearTimeout(hover.current);
+              if (matchMedia("(hover:hover) and (prefers-reduced-motion:no-preference)").matches)
+                hover.current=window.setTimeout(()=>setIdx(i),350);
+            }}
+            onMouseLeave={()=>window.clearTimeout(hover.current)}
+            onClick={() => choose(i)}
             aria-current={i === idx ? "true" : undefined}
-            className={`group relative w-[180px] shrink-0 overflow-hidden rounded-[14px] text-left transition md:w-[220px] ${
-              i === idx ? "ring-2 ring-white" : "opacity-70 ring-1 ring-white/[0.08] hover:opacity-100"
+            className={`group relative min-w-0 overflow-hidden rounded-[14px] text-left transition ${
+              i === idx ? "opacity-100" : "opacity-70 hover:opacity-100"
             }`}
           >
             <span className="relative block aspect-video">
