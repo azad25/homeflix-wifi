@@ -350,7 +350,12 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 
 		// Live library for the TV app: a tiny "anything changed?" answer for
 		// idle TVs, and a push over the cast socket when titles change.
-		library := newLibraryVersion(db, nil)
+		library := newLibraryVersion(db, func() string {
+			if external.LibraryVersion != nil {
+				return external.LibraryVersion()
+			}
+			return ""
+		})
 		api.GET("/library/version", GetLibraryVersion(library))
 		go watchLibrary(context.Background(), library, castHub)
 
