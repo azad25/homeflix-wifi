@@ -169,6 +169,9 @@ type tvAppMediaResult struct {
 	ViewCount       int            `json:"view_count,omitempty"`
 	LastUpdated     string         `json:"last_updated,omitempty"`
 	CreatedAt       time.Time      `json:"created_at"`
+	// Changes when the title's artwork or details change; the TV app uses it
+	// to fetch new posters only when they actually changed.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func toTVAppMediaResults(items []models.Media) []tvAppMediaResult {
@@ -222,6 +225,7 @@ func toTVAppMediaResults(items []models.Media) []tvAppMediaResult {
 			ViewCount:       item.ViewCount,
 			LastUpdated:     item.LastUpdated,
 			CreatedAt:       item.CreatedAt,
+			UpdatedAt:       item.UpdatedAt,
 		})
 	}
 	return results
@@ -296,6 +300,12 @@ func GetMovies(mediaService *services.MediaService) gin.HandlerFunc {
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
+			}
+			// Plus the newest additions, so an older film added today reaches
+			// the TV's rows too, not only search. Appended after the release
+			// pool (no duplicates); the app orders its rows itself.
+			if added, err := mediaService.GetRecentlyAddedMovies(40); err == nil {
+				recentPool = appendNewMedia(recentPool, added)
 			}
 
 			sliced := paginateMedia(recentPool, offset, limit)
@@ -3457,4 +3467,19 @@ func GetLibraryCounts(db *gorm.DB) gin.HandlerFunc {
 		c.Header("Cache-Control", "private, max-age=30")
 		c.JSON(http.StatusOK, out)
 	}
+}
+
+// appendNewMedia adds the items of extra that aren't in base yet, in order.
+func appendNewMedia(base, extra []models.Media) []models.Media {
+	have := make(map[uint]bool, len(base))
+	for _, m := range base {
+		have[m.ID] = true
+	}
+	for _, m := range extra {
+		if !have[m.ID] {
+			have[m.ID] = true
+			base = append(base, m)
+		}
+	}
+	return base
 }
