@@ -24,6 +24,12 @@ func decimal(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
 type TVCatalog struct {
 	ExactSubtitle func(context.Context, string, string) ([]byte, error)
+	// Optional. OpenSubtitles by hash, then TMDB id (plus season/episode).
+	RemoteSubtitle func(context.Context, RemoteQuery) ([]byte, error)
+	// Optional. List and extract built-in text subtitles of an ISP version,
+	// addressed by its virtual ID (read through the local stream proxy).
+	Embedded        func(context.Context, uint) ([]EmbeddedTrack, error)
+	ExtractEmbedded func(context.Context, uint, int) ([]byte, error)
 	Occupied      func() (bool, error)
 	Exists        func(uint) (bool, error)
 	Movies        func([]Item) map[uint]uint
@@ -237,16 +243,55 @@ func (b tvBridge) handle(c *gin.Context) {
 				tracks = append(tracks, gin.H{"id": i + 1, "media_id": id, "stream_index": i, "language": t.Language, "title": t.Language, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": i == 0})
 			}
 		}
-		if !series && b.hasExact() {
+		// Built-in subtitles: the TV plays them from the video itself, so only
+		// the web player gets converted copies. Downloaded subtitles are not
+		// offered to the TV in a language the file already has, so the TV's
+		// single sidecar never covers the built-in track.
+		var builtin []EmbeddedTrack
+		if !series && b.hasEmbedded() {
+			wait := 8 * time.Second
+			if tv {
+				wait = 1500 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(c.Request.Context(), wait)
+			builtin, _ = b.embedded(ctx, item)
+			cancel()
+			if !tv {
+				for i, t := range builtin {
+					lang := normLang(t.Language)
+					title := MediaLanguageName(lang) + " · Built-in"
+					if t.Title != "" && len(t.Title) <= 60 {
+						title += " (" + t.Title + ")"
+					}
+					tracks = append(tracks, gin.H{"id": embeddedBase + i, "media_id": id, "stream_index": len(tracks), "language": lang, "title": title, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": len(tracks) == 0 && lang == "en", "on_demand": true})
+				}
+			}
+		}
+		if !series && (b.hasExact() || b.hasRemote()) {
 			for i, lang := range exactLanguages {
-				tracks = append(tracks, gin.H{"id": exactBase + i, "media_id": id, "stream_index": len(item.Captions) + i, "language": lang, "title": exactNames[i] + " · OpenSubtitles (exact match only)", "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": false, "on_demand": true})
+				if tv && hasLanguage(builtin, lang) {
+					continue
+				}
+				title := exactNames[i] + " · OpenSubtitles"
+				if !b.hasRemote() {
+					title += " (exact match only)"
+				}
+				tracks = append(tracks, gin.H{"id": exactBase + i, "media_id": id, "stream_index": len(tracks), "language": lang, "title": title, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": false, "on_demand": true})
 			}
 		}
 		c.JSON(200, tracks)
 	case "media/:id/subtitles/:trackId/file":
 		n, err := strconv.Atoi(c.Param("trackId"))
 		if err == nil && !series && n >= exactBase && n < exactBase+len(exactLanguages) {
-			b.serveExact(c, src, item, exactLanguages[n-exactBase])
+			if b.hasRemote() {
+				b.serveAuto(c, src, item, exactLanguages[n-exactBase])
+			} else {
+				b.serveExact(c, src, item, exactLanguages[n-exactBase])
+			}
+			return
+		}
+		if err == nil && !series && n >= embeddedBase && n < embeddedBase+12 {
+			b.serveEmbedded(c, item, n-embeddedBase)
 			return
 		}
 		if err != nil || n <= 0 || n > len(item.Captions) {

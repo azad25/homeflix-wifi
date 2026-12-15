@@ -101,6 +101,7 @@ type SubtitleSearchRequest struct {
 	Year          string `json:"year,omitempty"`
 	ImdbID        string `json:"imdb_id,omitempty"`
 	TmdbID        string `json:"tmdb_id,omitempty"`
+	ParentTmdbID  string `json:"parent_tmdb_id,omitempty"`
 	SeasonNumber  int    `json:"season_number,omitempty"`
 	EpisodeNumber int    `json:"episode_number,omitempty"`
 	Type          string `json:"type,omitempty"`      // "movie" or "episode"
@@ -276,6 +277,9 @@ func (s *OpenSubtitlesService) searchSubtitles(ctx context.Context, req Subtitle
 	}
 	if req.TmdbID != "" {
 		params.Set("tmdb_id", req.TmdbID)
+	}
+	if req.ParentTmdbID != "" {
+		params.Set("parent_tmdb_id", req.ParentTmdbID)
 	}
 	if req.Type != "" {
 		params.Set("type", req.Type)

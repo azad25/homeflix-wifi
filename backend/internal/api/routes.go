@@ -34,6 +34,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		if openSubService != nil && openSubService.IsConfigured() {
 			catalog.ExactSubtitle = openSubService.ExactSubtitle
 		}
+		ispSubtitles(&catalog, openSubService)
 		// ISP versions use the same stream decision and HLS pipeline as local
 		// files; ffmpeg reads them back through this server's on-demand proxy.
 		play := &external.PlayHook{}

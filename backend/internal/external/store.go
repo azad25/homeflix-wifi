@@ -81,7 +81,7 @@ func openCatalog(dir string) (*gorm.DB, error) {
 		conn.Close()
 		return nil, errors.New("refusing to modify an unrecognized SQLite file")
 	}
-	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}, &providerIndex{}, &activity{}, &migration{}); err != nil {
+	if err := catalog.AutoMigrate(&Source{}, &Item{}, &Metadata{}, &providerIndex{}, &activity{}, &migration{}, &subtitleRow{}); err != nil {
 		conn.Close()
 		return nil, err
 	}
