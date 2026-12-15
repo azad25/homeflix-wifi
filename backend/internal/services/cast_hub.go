@@ -233,6 +233,19 @@ func (h *CastHub) SendCommand(deviceID string, cmd CastCommand) (CastAck, error)
 	}
 }
 
+// OnlineCount is how many TVs are connected right now.
+func (h *CastHub) OnlineCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, d := range h.devices {
+		if d.info.Online {
+			n++
+		}
+	}
+	return n
+}
+
 // Broadcast sends a server→TV message (e.g. {"type":"update_available"}) to
 // every connected TV. Best effort: a TV with a full send queue is skipped.
 // Returns how many TVs it was queued for.
