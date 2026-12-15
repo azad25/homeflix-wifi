@@ -763,7 +763,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
     // Find active cue with precise timing
     const activeCue = cues.find((cue: any) =>
-      videoTime >= cue.start && videoTime <= cue.end
+      videoTime - subOffsetRef.current >= cue.start && videoTime - subOffsetRef.current <= cue.end
     );
 
     if (activeCue && activeCue.text) {
@@ -824,8 +824,27 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   // selection may spend a subtitle credit, and stale replies must be ignored.
   const exactRequest = useRef<{url: string; text?: string} | null>(null);
   useEffect(() => () => { exactRequest.current = null; }, [media.id, isOpen]);
+  // Subtitle timing (seconds, positive = later), saved per title in this browser.
+  const subOffsetRef = useRef(0);
+  const [subOffset, setSubOffset] = useState(0);
+  const [subNext, setSubNext] = useState(0);
+  useEffect(() => {
+    let v = 0;
+    try { v = Number(localStorage.getItem(`hf-sub-offset-${media.id}`) || 0); } catch {}
+    v = Number.isFinite(v) && Math.abs(v) <= 600 ? v : 0;
+    subOffsetRef.current = v;
+    setSubOffset(v);
+    setSubNext(0);
+  }, [media.id]);
+  const changeSubOffset = (delta: number) => {
+    const v = delta === 0 ? 0 : Math.round((subOffsetRef.current + delta) * 2) / 2;
+    if (Math.abs(v) > 600) return;
+    subOffsetRef.current = v;
+    setSubOffset(v);
+    try { localStorage.setItem(`hf-sub-offset-${media.id}`, String(v)); } catch {}
+  };
   const loadExternalSubtitle = useCallback(async (url: string, mediaId?: number) => {
-    const exact = url.endsWith("?exact=1");
+    const exact = url.includes("exact=1");
     const request = exactRequest.current;
     if (exact && request?.url !== url) return;
     // Create a unique key for this media and subtitle URL
@@ -842,10 +861,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     try {
       let subtitleText = exact ? request?.text : undefined;
       if (!subtitleText) {
-        if (exact) setCurrentSubtitleText("Finding an exact subtitle…");
+        if (exact) setCurrentSubtitleText("Finding subtitles…");
         const response = await fetch(url);
         if (!response.ok) {
-          if (exact) throw new Error(response.status === 404 ? "No exact match for this release." : "OpenSubtitles is unavailable. Try again later.");
+          if (exact) throw new Error(response.status === 404 ? "No subtitles found for this title." : "OpenSubtitles is unavailable. Try again later.");
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
         subtitleText = await response.text();
@@ -914,7 +933,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
           // Find active cue with precise timing (no buffer for better accuracy)
           const activeCue = cues.find(cue =>
-            currentTime >= cue.start && currentTime <= cue.end
+            currentTime - subOffsetRef.current >= cue.start && currentTime - subOffsetRef.current <= cue.end
           );
 
           if (activeCue) {
@@ -1277,7 +1296,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             if ((window as any).currentSubtitleCues && (window as any).currentSubtitleCues.length > 0) {
               const cues = (window as any).currentSubtitleCues;
               const activeCue = cues.find((cue: any) =>
-                video.currentTime >= cue.start && video.currentTime <= cue.end
+                video.currentTime - subOffsetRef.current >= cue.start && video.currentTime - subOffsetRef.current <= cue.end
               );
 
               if (activeCue) {
@@ -1601,7 +1620,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             // Set default subtitle track (prefer default, then forced, then first available)
             const defaultTrack = subs.find((sub: any) => sub.isDefault) ||
               subs.find((sub: any) => sub.isForced) ||
-              subs.find((sub: any) => !sub.url.endsWith("?exact=1"));
+              subs.find((sub: any) => !sub.url.includes("exact=1"));
             if (defaultTrack) {
               setCurrentSubtitleTrack(defaultTrack.id);
               setCurrentSubtitle(defaultTrack.url);
@@ -1798,7 +1817,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
         // Use unified subtitle loading for both internal and external
         if (selectedTrack.url) {
-          if (selectedTrack.url.endsWith("?exact=1")) exactRequest.current = {url: selectedTrack.url};
+          if (selectedTrack.url.includes("exact=1")) exactRequest.current = {url: selectedTrack.url};
           setCurrentSubtitle(selectedTrack.url);
           // Load subtitle immediately without race condition check
           setTimeout(() => {
@@ -3171,7 +3190,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                       const cues = (window as any).currentSubtitleCues;
                       const currentTime = videoElement.currentTime;
                       const activeCue = cues.find((cue: any) =>
-                        currentTime >= cue.start && currentTime <= cue.end
+                        currentTime - subOffsetRef.current >= cue.start && currentTime - subOffsetRef.current <= cue.end
                       );
                       if (activeCue && activeCue.text) {
                         setCurrentSubtitleText(activeCue.text);
@@ -3502,7 +3521,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                           setTimeout(() => {
                             const cues = (window as any).currentSubtitleCues;
                             const activeCue = cues.find((cue: any) =>
-                              resumeTimeValue >= cue.start && resumeTimeValue <= cue.end
+                              resumeTimeValue - subOffsetRef.current >= cue.start && resumeTimeValue - subOffsetRef.current <= cue.end
                             );
                             if (activeCue && activeCue.text) {
                               setCurrentSubtitleText(activeCue.text);
@@ -4449,7 +4468,33 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                             </PlayerIconButton>
                           )}
 
-                          {/* Audio & Subtitles panel */}
+                          {/* Subtitle timing and "try another" (OpenSubtitles tracks) */}
+          {showTracksPanel && subtitlesEnabled && currentSubtitleTrack != null && (
+            <div className="absolute bottom-24 left-4 z-[60] flex items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm text-white">
+              <span className="text-white/70">Subtitle timing</span>
+              <button className="rounded bg-white/10 px-2 py-1 hover:bg-white/20" onClick={() => changeSubOffset(-0.5)}>−0.5s</button>
+              <button className="min-w-[4rem] rounded px-2 py-1 hover:bg-white/10" title="Reset" onClick={() => changeSubOffset(0)}>{subOffset > 0 ? "+" : ""}{subOffset.toFixed(1)}s</button>
+              <button className="rounded bg-white/10 px-2 py-1 hover:bg-white/20" onClick={() => changeSubOffset(0.5)}>+0.5s</button>
+              {Number(currentSubtitleTrack) >= 1000001 && Number(currentSubtitleTrack) <= 1000002 && (
+                <button
+                  className="ml-2 rounded bg-white/10 px-2 py-1 hover:bg-white/20"
+                  onClick={() => {
+                    const track: any = (availableSubtitles as any[]).find((t: any) => t.id === currentSubtitleTrack);
+                    if (!track?.url) return;
+                    const next = (subNext + 1) % 5;
+                    setSubNext(next);
+                    const base = String(track.url).split("?")[0];
+                    const url = next === 0 ? `${base}?exact=1` : `${base}?next=${next}&exact=1`;
+                    exactRequest.current = {url};
+                    setCurrentSubtitle(url);
+                    loadExternalSubtitle(url);
+                  }}
+                >Try another</button>
+              )}
+            </div>
+          )}
+
+          {/* Audio & Subtitles panel */}
                           <PlayerIconButton
                             label={`Audio & Subtitles${availableSubtitles.length ? ` (${availableSubtitles.length} subtitle track${availableSubtitles.length > 1 ? 's' : ''})` : ''} - c toggles subtitles`}
                             onClick={() => setShowTracksPanel((v) => !v)}
