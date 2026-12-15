@@ -558,6 +558,20 @@ func (s *MediaService) GetRecentMoviesPool(poolSize int) ([]models.Media, error)
 	return movies, err
 }
 
+// GetRecentlyAddedMovies returns the N movies added most recently, newest
+// addition first, whatever their release year.
+func (s *MediaService) GetRecentlyAddedMovies(n int) ([]models.Media, error) {
+	var movies []models.Media
+	err := s.DBManager.WithReadOnly(func(db *gorm.DB) error {
+		return db.Preload("Genres").
+			Where("type = ?", "movie").
+			Order("created_at DESC, id DESC").
+			Limit(n).
+			Find(&movies).Error
+	})
+	return movies, err
+}
+
 func (s *MediaService) GetSeries() ([]models.Series, error) {
 	var series []models.Series
 	err := s.DBManager.WithReadOnly(func(db *gorm.DB) error {
