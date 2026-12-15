@@ -348,6 +348,12 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/cast/devices/:id/events", handlers.CastDeviceEvents(castHub))
 		api.POST("/cast/devices/:id/command", handlers.SendCastCommand(castHub))
 
+		// Live library for the TV app: a tiny "anything changed?" answer for
+		// idle TVs, and a push over the cast socket when titles change.
+		library := newLibraryVersion(db, nil)
+		api.GET("/library/version", GetLibraryVersion(library))
+		go watchLibrary(context.Background(), library, castHub)
+
 		// TV app self-updates (see docs/TV_APP_UPDATES.md): drop an APK into
 		// ./app-updates/tv (or upload it); TVs are told over the cast socket.
 		tvUpdates := services.NewTVAppUpdates()
