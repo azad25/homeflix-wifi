@@ -4219,9 +4219,27 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               >
                 {/* Top Controls: back on the left, cast on the right */}
                 <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6 pointer-events-auto">
-                  <PlayerIconButton label="Back (Esc)" onClick={handleClose}>
-                    <ArrowLeft className="h-8 w-8" strokeWidth={2.2} />
-                  </PlayerIconButton>
+                  {/* Back with the title beside it */}
+                  <div className="flex min-w-0 flex-1 items-center gap-2 pr-4 md:gap-3">
+                    <PlayerIconButton label="Back (Esc)" onClick={handleClose}>
+                      <ArrowLeft className="h-8 w-8" strokeWidth={2.2} />
+                    </PlayerIconButton>
+                    <p className="min-w-0 truncate text-[15px] text-white/95 md:text-[18px]">
+                            {media.type === 'episode' ? (
+                              <>
+                                <span className="font-semibold">{(media as any).series_title || media.title}</span>
+                                {(media.season_number || media.episode_number) && (
+                                  <span className="ml-2 text-white/80">
+                                    {[media.season_number ? `S${media.season_number}` : '', media.episode_number ? `E${media.episode_number}` : ''].filter(Boolean).join(':')}
+                                  </span>
+                                )}
+                                {media.episode_title && <span className="ml-2 text-white/70">{media.episode_title}</span>}
+                              </>
+                            ) : (
+                              media.title
+                            )}
+                    </p>
+                  </div>
 
                   <div className="flex items-center gap-3">
                     {/* Cast: HomeFlix TV apps + Chromecast */}
@@ -4445,20 +4463,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                           )}
                         </div>
 
-                        {/* Centered title */}
-                        <div className="pointer-events-none hidden min-w-0 flex-1 justify-center px-4 text-center lg:flex">
-                          <p className="truncate text-[17px] text-white/95">
-                            {media.type === 'episode' ? (
-                              <>
-                                <span className="font-semibold">{(media as any).series_title || media.title}</span>
-                                {episodeLabel && <span className="ml-2 text-white/80">{episodeLabel}</span>}
-                                {media.episode_title && <span className="ml-2 text-white/70">{media.episode_title}</span>}
-                              </>
-                            ) : (
-                              media.title
-                            )}
-                          </p>
-                        </div>
+                        <div className="flex-1" />
 
                         <div className="flex items-center gap-1 md:gap-3">
                           {/* Next Episode */}
