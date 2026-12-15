@@ -80,3 +80,97 @@ func withExternal(base *tasteIndex, signals []tasteSignal, extras []external.Sug
 	sort.SliceStable(signals, func(i, j int) bool { return signals[i].lastWatched.After(signals[j].lastWatched) })
 	return idx, signals
 }
+
+// externalPlay is one watched ISP item, mapped to its chart unit.
+type externalPlay struct {
+	unit     *tasteUnit
+	progress float64
+	played   time.Time
+}
+
+// chartExternal adds ISP titles to a copy of the local index for the Top 10.
+// A title that is also in the local library (same TMDB id, or same name and
+// year when one side has no TMDB id) stays the local unit and takes the ISP
+// plays. Units the local library doesn't have get the median local
+// popularity, as the ISP feed has none, so neither library is favoured.
+func chartExternal(base *tasteIndex, extra []external.ChartTitle) (*tasteIndex, []externalPlay) {
+	idx := &tasteIndex{byKey: map[string]*tasteUnit{}, built: base.built}
+	byID := map[string]*tasteUnit{}
+	byName := map[string]*tasteUnit{}
+	keys := func(kind string, tmdb int, title string, year int) (string, string) {
+		var id, name string
+		if tmdb > 0 {
+			id = fmt.Sprintf("%s:%d", kind, tmdb)
+		}
+		if year > 0 {
+			name = fmt.Sprintf("%s:%s:%d", kind, normToken(title), year)
+		}
+		return id, name
+	}
+	remember := func(u *tasteUnit) {
+		idx.units = append(idx.units, u)
+		idx.byKey[u.key] = u
+		id, name := keys(u.kind, u.item.TMDBID, u.title, u.year)
+		if id != "" && byID[id] == nil {
+			byID[id] = u
+		}
+		if name != "" && byName[name] == nil {
+			byName[name] = u
+		}
+	}
+	var pops []float64
+	for _, src := range base.units {
+		copy := *src
+		remember(&copy)
+		if copy.popularity > 0 {
+			pops = append(pops, copy.popularity)
+		}
+	}
+	median := 0.0
+	if len(pops) > 0 {
+		sort.Float64s(pops)
+		median = pops[len(pops)/2]
+	}
+	var plays []externalPlay
+	for _, e := range extra {
+		if e.Type != "movie" && e.Type != "series" {
+			continue
+		}
+		var u *tasteUnit
+		if e.Local {
+			u = idx.byKey[fmt.Sprintf("m:%d", e.ID)]
+		} else {
+			id, name := keys(e.Type, e.TMDB, e.Title, e.Year)
+			u = byID[id]
+			if n := byName[name]; u == nil && n != nil && (e.TMDB == 0 || n.item.TMDBID == 0) {
+				u = n
+			}
+			if u == nil {
+				key := fmt.Sprintf("isp:%d", e.ID)
+				if u = idx.byKey[key]; u == nil {
+					page := "/movie/"
+					if e.Type == "series" {
+						page = "/tv-series/"
+					}
+					item := TasteItem{ID: e.ID, Title: e.Title, Type: e.Type, Year: e.Year, Rating: e.Rating, TMDBID: e.TMDB, ExternalHref: page + fmt.Sprint(e.ID), PosterPath: e.Poster, BackdropPath: e.Backdrop}
+					u = &tasteUnit{key: key, kind: e.Type, id: e.ID, title: e.Title, year: e.Year, rating: e.Rating, popularity: median, createdAt: time.Unix(e.Added, 0), item: item}
+					remember(u)
+				}
+			}
+		}
+		if u == nil {
+			continue
+		}
+		for _, p := range e.Plays {
+			if p.Played <= 0 {
+				continue
+			}
+			progress := 0.0
+			if p.Duration > 0 {
+				progress = 100 * float64(p.Position) / float64(p.Duration)
+			}
+			plays = append(plays, externalPlay{unit: u, progress: progress, played: time.UnixMilli(p.Played)})
+		}
+	}
+	return idx, plays
+}

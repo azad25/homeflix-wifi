@@ -204,6 +204,21 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			}
 		} else if grouped.Pluck(tvBestID, &ids).Error != nil {
 			return
+		} else if path == "media/movies" && offset == 0 && c.Param("genre")+c.Query("genre") == "" {
+			// Movies that may enter the Top 10 go first, so the list always
+			// has them; the app orders its rows itself.
+			have := map[uint]bool{}
+			for _, id := range ids {
+				have[id] = true
+			}
+			var first []uint
+			for _, id := range b.chartMovies(c.Request.Context()) {
+				if !have[id] {
+					have[id] = true
+					first = append(first, id)
+				}
+			}
+			ids = append(first, ids...)
 		}
 		if len(ids) == 0 {
 			return

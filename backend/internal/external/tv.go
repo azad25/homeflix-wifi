@@ -113,6 +113,13 @@ func (b tvBridge) handle(c *gin.Context) {
 		}
 		return
 	}
+	if c.Request.Method == "GET" && tv && path == "charts/top10" {
+		// ISP titles compete for the TV Top 10; the chart handler ranks them.
+		if b.service != nil && b.available(c, 0) {
+			c.Set("ispChart", b.chartPool(c, c.Query("kind")))
+		}
+		return
+	}
 	if c.Request.Method == "GET" && (tv && tvFeed(path) || !tv && webFeed(path)) {
 		if b.service != nil && b.available(c, 0) {
 			b.feed(c, path, tv)

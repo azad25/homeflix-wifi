@@ -2,9 +2,11 @@ package services
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 )
 
@@ -163,6 +165,76 @@ func TestNewForYouRow(t *testing.T) {
 	for _, it := range row.Items {
 		if it.Title == "Memento" {
 			t.Fatal("New for You should only hold recent additions")
+		}
+	}
+}
+
+func TestTop10WithISPTitles(t *testing.T) {
+	db := newTasteTestDB(t)
+	svc := NewTasteService(db)
+	now := time.Now()
+	hit := movie(db, t, "Local Hit", 2020, "A", []string{"X"}, []string{"Drama"}, "", 6)
+	shared := movie(db, t, "Shared", 2021, "B", []string{"Y"}, []string{"Drama"}, "", 6)
+	for i := 0; i < 12; i++ {
+		movie(db, t, fmt.Sprintf("Catalog %02d", i), 2020, "D", []string{"W"}, []string{"Drama"}, "", 5+float64(i)/4)
+	}
+	watch(db, t, hit, 100, 2*time.Hour)
+	ms := func(ago time.Duration) int64 { return now.Add(-ago).UnixMilli() }
+	extra := []external.ChartTitle{
+		{ID: 1600000002, Type: "movie", Title: "ISP Hit", Year: 2024, Added: now.Unix(), Plays: []external.ChartPlay{{Played: ms(time.Hour), Position: 5700, Duration: 6000}}},
+		// The same film in both libraries: one entry, the local one, with both plays.
+		{ID: 1600000004, Type: "movie", Title: "Shared", Year: 2021, Plays: []external.ChartPlay{{Played: ms(3 * time.Hour), Position: 5400, Duration: 6000}}},
+		{ID: 1600000006, Type: "movie", Title: "ISP Gem", Year: 2025, Rating: 9.5, Added: now.Unix()},
+		{ID: 1600000008, Type: "movie", Title: "Old ISP", Year: 2001, Plays: []external.ChartPlay{{Played: ms(200 * 24 * time.Hour), Position: 6000, Duration: 6000}}},
+		{ID: 1600000011, Type: "series", Title: "ISP Show", Year: 2024, Plays: []external.ChartPlay{{Played: ms(time.Hour), Position: 1200, Duration: 1300}, {Played: ms(2 * time.Hour), Position: 1250, Duration: 1300}}},
+		// The TV list shows the local copy of this one.
+		{ID: hit.ID, Local: true, Type: "movie", Title: "Local Hit (ISP)", Plays: []external.ChartPlay{{Played: ms(30 * time.Minute), Position: 100, Duration: 6000}}},
+	}
+	res, err := svc.ChartWith("movie", 10, now, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := chartTitles(res)
+	want := []string{"Local Hit", "ISP Hit", "Shared", "Old ISP", "ISP Gem"}
+	if len(got) != 10 {
+		t.Fatalf("chart = %v", got)
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Fatalf("chart = %v, want start %v", got, want)
+		}
+	}
+	if res.Items[1].ID != 1600000002 || res.Items[1].Rank != 2 || res.Items[1].Plays != 1 || res.Items[1].Type != "movie" {
+		t.Fatalf("ISP item = %+v", res.Items[1])
+	}
+	if res.Items[2].ID != shared.ID || res.Items[0].ID != hit.ID || res.Items[0].Plays != 2 {
+		t.Fatalf("local items = %+v %+v", res.Items[0], res.Items[2])
+	}
+	seen := map[string]bool{}
+	for _, it := range res.Items {
+		if seen[it.Title] || it.Type != "movie" {
+			t.Fatalf("duplicate or wrong kind: %v", got)
+		}
+		seen[it.Title] = true
+	}
+	if res.Source != "mixed" {
+		t.Fatalf("source = %s", res.Source)
+	}
+
+	shows, err := svc.ChartWith("series", 10, now, extra)
+	if err != nil || len(shows.Items) != 1 || shows.Items[0].ID != 1600000011 || shows.Items[0].Plays != 2 {
+		t.Fatalf("series chart = %+v %v", shows, err)
+	}
+
+	// Without ISP titles the chart is the local one, and the cached index
+	// was not changed by the call above.
+	local, err := svc.Chart("movie", 10, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range local.Items {
+		if it.ID >= 1600000000 || strings.Contains(it.Title, "ISP") {
+			t.Fatalf("ISP title in local chart: %v", chartTitles(local))
 		}
 	}
 }

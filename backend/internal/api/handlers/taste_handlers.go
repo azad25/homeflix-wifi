@@ -142,12 +142,19 @@ func ListTasteRatings(taste *services.TasteService) gin.HandlerFunc {
 func GetTop10Chart(taste *services.TasteService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
-		res, err := taste.Chart(c.DefaultQuery("kind", "all"), limit, time.Now())
+		// The ISP library sets this for the Android TV app: its titles
+		// compete for the same places. Same response shape either way.
+		var extra []external.ChartTitle
+		if v, ok := c.Get("ispChart"); ok {
+			extra, _ = v.([]external.ChartTitle)
+		}
+		res, err := taste.ChartWith(c.DefaultQuery("kind", "all"), limit, time.Now(), extra)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 		c.Header("Cache-Control", "private, max-age=60")
+		c.Writer.Header().Add("Vary", "User-Agent")
 		c.JSON(http.StatusOK, res)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 )
 
@@ -32,6 +33,13 @@ type ChartResult struct {
 // go to the best-rated, most popular and newest titles, so the chart is never
 // half empty on a quiet server.
 func (s *TasteService) Chart(kind string, limit int, now time.Time) (*ChartResult, error) {
+	return s.ChartWith(kind, limit, now, nil)
+}
+
+// ChartWith also ranks extra titles (the ISP titles the TV app lists): their
+// plays count like local plays and they compete for the catalog places. A
+// title in both libraries appears once, as the local title.
+func (s *TasteService) ChartWith(kind string, limit int, now time.Time, extra []external.ChartTitle) (*ChartResult, error) {
 	if kind != "movie" && kind != "series" {
 		kind = "all"
 	}
@@ -41,6 +49,10 @@ func (s *TasteService) Chart(kind string, limit int, now time.Time) (*ChartResul
 	idx, err := s.index()
 	if err != nil {
 		return nil, err
+	}
+	var extPlays []externalPlay
+	if len(extra) > 0 {
+		idx, extPlays = chartExternal(idx, extra)
 	}
 	match := func(u *tasteUnit) bool { return kind == "all" || u.kind == kind }
 
@@ -53,7 +65,7 @@ func (s *TasteService) Chart(kind string, limit int, now time.Time) (*ChartResul
 		if len(ranked) >= limit {
 			break
 		}
-		entries, err := s.chartFromPlays(idx, match, days, now)
+		entries, err := s.chartFromPlays(idx, match, days, now, extPlays)
 		if err != nil {
 			return nil, err
 		}
@@ -131,28 +143,42 @@ type chartEntry struct {
 }
 
 // chartFromPlays scores titles from playback in the last [days] (0 = all time).
-func (s *TasteService) chartFromPlays(idx *tasteIndex, match func(*tasteUnit) bool, days int, now time.Time) ([]chartEntry, error) {
+func (s *TasteService) chartFromPlays(idx *tasteIndex, match func(*tasteUnit) bool, days int, now time.Time, ext []externalPlay) ([]chartEntry, error) {
 	var progress []models.PlaybackProgress
+	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 	q := s.db.Model(&models.PlaybackProgress{})
 	if days > 0 {
-		q = q.Where("last_watched >= ?", now.Add(-time.Duration(days)*24*time.Hour))
+		q = q.Where("last_watched >= ?", since)
 	}
 	if err := q.Find(&progress).Error; err != nil {
 		return nil, err
 	}
+	// ISP plays are the household's (user 1, as the apps play them), stored
+	// one row per item; they join the local plays as more progress rows.
+	var extUnits []*tasteUnit
+	for _, p := range ext {
+		if days > 0 && p.played.Before(since) {
+			continue
+		}
+		progress = append(progress, models.PlaybackProgress{UserID: "1", Progress: p.progress, LastWatched: p.played})
+		extUnits = append(extUnits, p.unit)
+	}
 	if len(progress) == 0 {
 		return nil, nil
 	}
-	ids := make([]uint, 0, len(progress))
-	for _, p := range progress {
+	local := len(progress) - len(extUnits)
+	ids := make([]uint, 0, local)
+	for _, p := range progress[:local] {
 		ids = append(ids, p.MediaID)
 	}
 	var refs []struct {
 		ID       uint
 		SeriesID *uint
 	}
-	if err := s.db.Model(&models.Media{}).Select("id", "series_id").Where("id IN ?", ids).Scan(&refs).Error; err != nil {
-		return nil, err
+	if len(ids) > 0 {
+		if err := s.db.Model(&models.Media{}).Select("id", "series_id").Where("id IN ?", ids).Scan(&refs).Error; err != nil {
+			return nil, err
+		}
 	}
 	unitFor := map[uint]*tasteUnit{}
 	for _, r := range refs {
@@ -175,8 +201,11 @@ func (s *TasteService) chartFromPlays(idx *tasteIndex, match func(*tasteUnit) bo
 	}
 	perViewer := map[string]*viewer{} // user|unit
 	units := map[string]*tasteUnit{}
-	for _, p := range progress {
+	for i, p := range progress {
 		u := unitFor[p.MediaID]
+		if i >= local {
+			u = extUnits[i-local]
+		}
 		if u == nil || !match(u) {
 			continue
 		}
