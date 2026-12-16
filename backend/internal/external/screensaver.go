@@ -37,13 +37,15 @@ const screensaverPerKind = 12
 
 // screensaver lists the ISP titles for the TV screen saver from the same
 // selection as the TV feed: published, TV-visible, online sources and titles
-// with artwork. Any error leaves that part out.
+// with artwork, keeping only titles whose poster and backdrop pass the
+// screen saver's artwork rule (screensaver_art.go). Any error leaves that
+// part out.
 func (b tvBridge) screensaver(c *gin.Context) ScreensaverFeed {
 	ctx := c.Request.Context()
 	var feed ScreensaverFeed
 	var newMovies, newSeries, hotMovies, hotSeries []ScreensaverTitle
 	for _, series := range []bool{false, true} {
-		fresh, err := b.newestAnchors(ctx, series, screensaverPerKind)
+		fresh, err := b.newestAnchors(ctx, series, screensaverPerKind*screensaverArtPool)
 		if err == nil {
 			titles := b.screensaverTitles(ctx, fresh, series)
 			if series {
@@ -54,8 +56,8 @@ func (b tvBridge) screensaver(c *gin.Context) ScreensaverFeed {
 		}
 		hot, err := b.chartAnchors(ctx, series)
 		if err == nil {
-			if len(hot) > screensaverPerKind {
-				hot = hot[:screensaverPerKind]
+			if len(hot) > screensaverPerKind*screensaverArtPool {
+				hot = hot[:screensaverPerKind*screensaverArtPool]
 			}
 			titles := b.screensaverTitles(ctx, hot, series)
 			if series {
@@ -172,8 +174,15 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 			matches = b.localCatalog.Movies(local)
 		}
 	}
-	out := make([]ScreensaverTitle, 0, len(views))
-	for _, v := range views {
+	keep := b.properArt(ctx, rows, views)
+	out := make([]ScreensaverTitle, 0, screensaverPerKind)
+	for i, v := range views {
+		if !keep[i] {
+			continue
+		}
+		if len(out) == screensaverPerKind {
+			break
+		}
 		overview := v.Description
 		if runes := []rune(overview); len(runes) > 420 {
 			overview = string(runes[:420]) + "…"

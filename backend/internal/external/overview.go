@@ -81,19 +81,11 @@ func (s *service) probe(c *gin.Context) {
 	c.JSON(200, gin.H{"passed": passed})
 }
 
-// Only saved same-origin artwork, with a bounded response and no active formats.
-func (s *service) art(c *gin.Context) {
-	src, item, ok := s.item(c)
-	if !ok {
-		return
-	}
-	path := map[string]string{"poster": item.PosterPath, "banner": item.BannerPath}[c.Param("asset")]
-	if path == "" {
-		c.Status(404)
-		return
-	}
+// artBytes loads a provider's saved artwork through the image cache: same
+// origin, bounded, and only JPEG, PNG or WebP.
+func (s *service) artBytes(ctx context.Context, src Source, path string) ([]byte, error) {
 	key := fmt.Sprintf("%d:%s:%s:%s", src.ID, src.Address, src.IP, path)
-	data, err := s.images.load(c.Request.Context(), key, 30*time.Minute, 48<<20, func() ([]byte, error) {
+	return s.images.load(ctx, key, 30*time.Minute, 48<<20, func() ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		res, err := s.get(ctx, src.Origin, "GET", path, "")
@@ -110,9 +102,22 @@ func (s *service) art(c *gin.Context) {
 		if err != nil || len(data) > limit || (kind != "image/jpeg" && kind != "image/png" && kind != "image/webp") {
 			return nil, errors.New("invalid artwork response")
 		}
-
 		return data, nil
 	})
+}
+
+// Only saved same-origin artwork, with a bounded response and no active formats.
+func (s *service) art(c *gin.Context) {
+	src, item, ok := s.item(c)
+	if !ok {
+		return
+	}
+	path := map[string]string{"poster": item.PosterPath, "banner": item.BannerPath}[c.Param("asset")]
+	if path == "" {
+		c.Status(404)
+		return
+	}
+	data, err := s.artBytes(c.Request.Context(), src, path)
 	if err != nil {
 		c.Status(502)
 		return

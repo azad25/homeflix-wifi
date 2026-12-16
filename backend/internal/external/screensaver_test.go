@@ -51,7 +51,7 @@ func TestTVScreensaverNewAndTrending(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bridge := tvBridge{&service{db: db}, TVCatalog{Occupied: func() (bool, error) { return false, nil }}}
+	bridge := tvBridge{&service{db: db, get: artServer(map[string][2]int{"/p.jpg": {400, 600}, "/b.jpg": {1280, 720}}, nil)}, TVCatalog{Occupied: func() (bool, error) { return false, nil }}}
 	r := gin.New()
 	g := r.Group("/api")
 	g.Use(bridge.handle)

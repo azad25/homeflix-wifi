@@ -54,6 +54,16 @@ title logo and the HomeFlix logo.
     (a virtual ISP ID, or the local movie when the source prefers local copies, whose
     key is then `new:<id>` so it isn't shown twice). Their key is otherwise `isp:<id>`.
     They have no `video_url` yet, so they show their backdrop and logo.
+  - *Proper artwork only*: an ISP title needs both a poster and a backdrop or banner.
+    TMDB artwork (matched or loaded details) is taken as it is. The provider's own poster
+    or banner is rejected when its file name is a stand-in (no-image, noposter,
+    placeholder, default, not-found, coming-soon, spacer, transparent, 1x1, 404, as whole
+    words) or a GIF/SVG. Otherwise it is loaded through the artwork cache the TV reads
+    from and must be a JPEG, PNG or WebP; a poster at least 200x300 with height 1.3 to
+    1.7 times its width, a banner at least 960 wide with width 1.5 to 2.5 times its
+    height. Verdicts are kept 12 hours (30 minutes after a failed load); checks run 6 at
+    a time within 6 seconds per request. Twice as many titles are read as are kept, to
+    make up for rejects.
 - Order: the lists take turns, one slide each: ISP new, ISP trending, library new,
   coming soon. Within each list, slides with a video come before slides that only have
   art. A title already shown is skipped. Slides with no art at all are left out.

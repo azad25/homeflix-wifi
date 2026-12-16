@@ -29,6 +29,8 @@ type service struct {
 	workers                         map[uint]context.CancelFunc
 	// Set by RegisterTV. Virtual IDs need it to rule out local ID collisions.
 	catalog *TVCatalog
+	// Screensaver artwork verdicts by asset (see screensaver_art.go).
+	artChecks sync.Map
 }
 
 func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich, local ...LocalLookup) {
