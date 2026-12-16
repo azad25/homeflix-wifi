@@ -33,8 +33,10 @@ export default function TVShelf({ title, subtitle, action, children, className =
     update();
     const el = rowRef.current;
     if (!el) return;
+    // Cards can grow after their art loads, so watch them as well as the row.
     const ro = new ResizeObserver(update);
     ro.observe(el);
+    Array.from(el.children).forEach((child) => ro.observe(child));
     return () => ro.disconnect();
   }, [update, children]);
 
@@ -43,42 +45,51 @@ export default function TVShelf({ title, subtitle, action, children, className =
     if (el) el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: "smooth" });
   };
 
+  const scrollable = canLeft || canRight;
+  const arrows = scrollable && (
+    <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Scroll this row">
+      <ShelfArrow dir={-1} enabled={canLeft} onClick={() => scrollBy(-1)} />
+      <ShelfArrow dir={1} enabled={canRight} onClick={() => scrollBy(1)} />
+    </div>
+  );
+
   return (
     <section className={`group/shelf relative ${className}`}>
-      {(title || action) && (
+      {(title || action || scrollable) && (
         <div className="tv-gutter flex items-end justify-between gap-4">
           <div className="min-w-0">
             {title && <h2 className="tv-shelf-title truncate">{title}</h2>}
             {subtitle && <p className="tv-caption mt-0.5 truncate">{subtitle}</p>}
           </div>
-          {action}
+          <div className="flex shrink-0 items-center gap-3">
+            {action}
+            {arrows}
+          </div>
         </div>
       )}
       <div className="relative">
         <div ref={rowRef} onScroll={update} className="tv-shelf">
           {children}
         </div>
-        {canLeft && (
-          <button
-            type="button"
-            aria-label="Scroll left"
-            onClick={() => scrollBy(-1)}
-            className="tv-glass absolute left-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-white opacity-0 transition-opacity duration-200 group-hover/shelf:opacity-100 focus-visible:opacity-100 md:flex"
-          >
-            <ChevronLeft className="h-6 w-6" />
-          </button>
-        )}
-        {canRight && (
-          <button
-            type="button"
-            aria-label="Scroll right"
-            onClick={() => scrollBy(1)}
-            className="tv-glass absolute right-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-white opacity-0 transition-opacity duration-200 group-hover/shelf:opacity-100 focus-visible:opacity-100 md:flex"
-          >
-            <ChevronRight className="h-6 w-6" />
-          </button>
-        )}
       </div>
     </section>
+  );
+}
+
+/** Small previous / next button in the shelf header. Shown on every screen
+ * size (touch included) whenever the row has more to scroll; the button for a
+ * direction with nothing left is dimmed and disabled. */
+function ShelfArrow({ dir, enabled, onClick }: { dir: 1 | -1; enabled: boolean; onClick: () => void }) {
+  const Icon = dir < 0 ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      aria-label={dir < 0 ? "Previous" : "Next"}
+      disabled={!enabled}
+      onClick={onClick}
+      className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white transition-colors hover:bg-white hover:text-black focus-visible:bg-white focus-visible:text-black focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:bg-white/[0.06] disabled:hover:text-white"
+    >
+      <Icon className="h-[18px] w-[18px]" />
+    </button>
   );
 }

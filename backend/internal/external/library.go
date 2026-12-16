@@ -58,6 +58,8 @@ func (s *service) libraryRoutes(api *gin.RouterGroup) {
 		c.Next()
 	})
 	g.GET("/titles", s.titles)
+	g.GET("/genres", s.genres)
+	g.GET("/related/:item", s.related)
 	g.GET("/sources", func(c *gin.Context) {
 		type sourceName struct {
 			ID   uint   `json:"id"`
@@ -397,7 +399,8 @@ func (s *service) titles(c *gin.Context) {
 		}
 	}
 	if genre := c.Query("genre"); genre != "" && genre != "all" && len(genre) < 100 {
-		db = db.Where("instr(lower("+genreField+"),lower(?))>0", genre)
+		where, args := genreMatch(genre, genreField)
+		db = db.Where(where, args...)
 	}
 	for _, field := range []string{"language", "actor", "director"} {
 		if v := strings.TrimSpace(c.Query(field)); v != "" && len(v) <= 128 {

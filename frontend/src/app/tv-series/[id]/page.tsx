@@ -2839,7 +2839,7 @@ export default function TVSeriesPage() {
                   </ScrollReveal>
 
                   {/* Recent TV Series Section */}
-                  {ispTitle ? <RelatedStreams title={series.title} genre={series.genre_names?.[0] || series.genres?.[0]?.name} kind="tv" /> : recentSeries.length > 0 && (
+                  {ispTitle ? <RelatedStreams item={series.id} /> : recentSeries.length > 0 && (
                     <ScrollReveal direction="up" delay={0.4}>
                       <div className="mt-16">
                         <h2 className="text-3xl font-bold text-white mb-8 flex items-center gap-2">

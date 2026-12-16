@@ -154,7 +154,7 @@ function Details({ data, requested }: {data: ISPDetails; requested: number}) {
         })}</div>
       </div>}
     </section>
-    <RelatedStreams title={item.title} kind={tv ? "tv" : "movie"} genre={item.genres?.split(",")[0]} />
+    <RelatedStreams item={item.id} />
     {localMedia && <VideoPlayer media={localMedia} isOpen onClose={()=>setLocal(null)} onPlayNext={setLocal}/>}
   </main>;
 }

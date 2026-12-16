@@ -156,7 +156,8 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			db = db.Where("s.search AND "+where, args...).Order("length(t.title)")
 		}
 		if genre := c.Param("genre") + c.Query("genre"); genre != "" {
-			db = db.Where("instr(lower("+genreField+"),lower(?))>0", genre)
+			where, args := genreMatch(genre, genreField)
+			db = db.Where(where, args...)
 		}
 		if strings.HasPrefix(path, "recommendations/") {
 			db = db.Where("s.recommendations").Order(ratingField + " DESC")

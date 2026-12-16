@@ -31,3 +31,38 @@ func searchMatch(q, title, people string) (string, []any) {
 	}
 	return "((" + strings.Join(parts, " AND ") + ") OR instr(" + compact + ",?)>0)", append(args, strings.Join(words, ""))
 }
+
+// genreAliases lists other spellings of a genre name. Library genres use
+// TMDB's movie names ("Science Fiction"), TMDB series use combined names
+// ("Sci-Fi & Fantasy", "Action & Adventure") and ISP providers their own.
+var genreAliases = map[string][]string{
+	"science fiction":    {"science fiction", "sci-fi", "sci fi", "scifi"},
+	"sci-fi":             {"science fiction", "sci-fi", "sci fi", "scifi"},
+	"sci-fi & fantasy":   {"science fiction", "sci-fi", "sci fi", "scifi", "fantasy"},
+	"action & adventure": {"action", "adventure"},
+	"war & politics":     {"war", "politic"},
+	"animation":          {"animation", "animated", "anime", "cartoon"},
+	"documentary":        {"documentar"},
+	"romance":            {"romance", "romantic"},
+	"comedy":             {"comedy", "comedies"},
+	"thriller":           {"thriller", "suspense"},
+	"kids":               {"kids", "children"},
+	"family":             {"family", "kids"},
+	"musical":            {"musical", "music"},
+}
+
+// genreMatch returns a WHERE clause matching any spelling of genre in field.
+func genreMatch(genre, field string) (string, []any) {
+	g := strings.ToLower(strings.TrimSpace(genre))
+	terms := genreAliases[g]
+	if len(terms) == 0 {
+		terms = []string{g}
+	}
+	parts := make([]string, len(terms))
+	args := make([]any, len(terms))
+	for i, t := range terms {
+		parts[i] = "instr(lower(" + field + "),?)>0"
+		args[i] = t
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
+}

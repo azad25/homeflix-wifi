@@ -3279,7 +3279,7 @@ export default function MoviePage() {
         />
       </div>
 
-      {ispTitle ? <RelatedStreams title={media.title} genre={media.genre_names?.[0] || media.genres?.[0]?.name} kind="movie" /> : <>
+      {ispTitle ? <RelatedStreams item={media.id} /> : <>
       {/* Related Movies Section */}
       <div className="py-4 bg-black w-full">
         <LocalRelatedMedia

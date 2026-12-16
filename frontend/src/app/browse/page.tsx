@@ -118,6 +118,24 @@ function searchScore(m: Media, q: string) {
 }
 
 type ISPState = { key: string; items: ISPTitle[]; page: number; more: boolean; loading: boolean };
+type ISPGenres = { genres: { name: string; count: number }[]; total: number };
+type Kind = 'all' | 'movie' | 'tv';
+
+/** Every word of the query appears in the title; spaces and punctuation are
+ * ignored, so "spiderman" finds "Spider-Man" (as the server's search does). */
+function titleMatches(title: string, q: string): boolean {
+  const t = (title || '').toLowerCase();
+  const spaced = ' ' + t.replace(/[^a-z0-9]+/g, ' ') + ' ';
+  const compact = t.replace(/[^a-z0-9]/g, '');
+  const ws = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!ws.length) return t.includes(q.toLowerCase());
+  return compact.includes(ws.join('')) || ws.every(w => spaced.includes(' ' + w) || compact.includes(w));
+}
+const genreKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+const YEARS = (() => {
+  const now = new Date().getFullYear();
+  return Array.from({ length: now - 1949 }, (_, i) => now - i);
+})();
 
 export default function BrowsePage() {
   usePageTitle('Browse Collection');
@@ -129,6 +147,8 @@ export default function BrowsePage() {
   const [selectedGenre, setSelectedGenre] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("recent");
   const [selectedYear, setSelectedYear] = useState<string>("all");
+  const [kind, setKind] = useState<Kind>("all");
+  const [ispGenres, setIspGenres] = useState<ISPGenres | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [viewMode, setViewMode] = useState<string>("grid");
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
@@ -331,21 +351,24 @@ export default function BrowsePage() {
       setSearchLoading(true);
       try {
         console.log(`🔍 Performing backend search for: "${searchQuery}"`);
-        const searchResults = await smartSearch(searchQuery);
+        const searchResults = await smartSearch(searchQuery, 100);
 
-        // Filter search results to only include items that are in allMedia
-        // This ensures we only show movies and TV series, not episodes
-        const mediaIds = new Set(allMedia.filter(m => !isSeriesItem(m)).map(m => m.id));
-        filtered = searchResults.filter((media: Media) => mediaIds.has(media.id));
+        // Map the hits onto the collection's own rows. Series and media ids
+        // overlap: the search returns a whole show as { type: "tv", id, series_id }
+        // and an episode with its show's series_id, so never match those by id.
+        const movies = new Map(allMedia.filter(m => !isSeriesItem(m)).map(m => [Number(m.id), m]));
+        const shows = new Map(allMedia.filter(isSeriesItem).map(m => [Number(m.id), m]));
+        const found: Media[] = [];
+        for (const hit of (Array.isArray(searchResults) ? searchResults : []) as any[]) {
+          const showId = hit.series_id != null ? Number(hit.series_id) : (hit.type === 'tv' || hit.type === 'series' || hit.type === 'episode' ? Number(hit.id) : NaN);
+          const row = Number.isFinite(showId) ? shows.get(showId) : movies.get(Number(hit.id));
+          if (row && !found.includes(row)) found.push(row);
+        }
+        filtered = found;
 
-        // Backend search covers media rows only - union in matching TV series
-        const q = searchQuery.toLowerCase();
-        const seriesMatches = allMedia.filter(m =>
-          isSeriesItem(m) &&
-          ((m.title || '').toLowerCase().includes(q) || (m.description || '').toLowerCase().includes(q))
-        );
+        // Shows whose title has every word of the query, in case the index missed them.
+        const seriesMatches = allMedia.filter(m => isSeriesItem(m) && !found.includes(m) && titleMatches(m.title, searchQuery));
         if (seriesMatches.length > 0) {
-          console.log(`📺 Adding ${seriesMatches.length} matching TV series to search results`);
           filtered = [...filtered, ...seriesMatches];
         }
 
@@ -354,7 +377,7 @@ export default function BrowsePage() {
         console.error("Backend search failed, falling back to client-side search:", searchError);
         // Fallback to client-side search
         filtered = allMedia.filter(media =>
-          media.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          titleMatches(media.title, searchQuery) ||
           (media.description || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
           (media.genres || []).some(genre =>
             genre.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -402,6 +425,11 @@ export default function BrowsePage() {
       }
     }
 
+    // Movies or TV shows
+    if (kind !== 'all') {
+      filtered = filtered.filter(m => (kind === 'tv') === isSeriesItem(m));
+    }
+
     // Filter by year
     if (selectedYear !== "all") {
       const year = parseInt(selectedYear);
@@ -440,7 +468,7 @@ export default function BrowsePage() {
     }
 
     setFilteredMedia(filtered);
-  }, [allMedia, selectedGenre, sortBy, searchQuery, selectedYear]);
+  }, [allMedia, selectedGenre, sortBy, searchQuery, selectedYear, kind]);
 
   useEffect(() => {
     fetchData();
@@ -458,7 +486,35 @@ export default function BrowsePage() {
   // ISP titles for the same search, genre, year and order, a page at a time.
   const query = searchQuery.trim();
   const relevance = !!query && sortBy === 'recent';
-  const ispParams = queryString({ q: query, genre: selectedGenre, year: selectedYear, sort: relevance ? '' : ISP_SORT[sortBy] });
+  const ispParams = queryString({ q: query, genre: selectedGenre, year: selectedYear, kind, sort: relevance ? '' : ISP_SORT[sortBy] });
+
+  // The ISP catalog's genres and size, so the genre list covers both libraries.
+  useEffect(() => {
+    const controller = new AbortController();
+    ispData<ISPGenres>('genres', controller.signal).then(setIspGenres).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  // One genre list for both libraries: library genres first, then the ones only
+  // the ISP catalog has. Counts add both (an ISP title the library also has
+  // counts twice, which is rare and only affects the number).
+  const genreList = useMemo(() => {
+    const local = new Map<string, number>();
+    for (const m of allMedia) {
+      for (const g of m.genres || []) {
+        const k = genreKey(g.name);
+        if (k) local.set(k, (local.get(k) || 0) + 1);
+      }
+    }
+    const isp = new Map((ispGenres?.genres || []).map(g => [genreKey(g.name), g]));
+    const list = genres.map(g => ({ key: String(g.id), name: g.name, count: (local.get(genreKey(g.name)) || 0) + (isp.get(genreKey(g.name))?.count || 0) }));
+    const have = new Set(genres.map(g => genreKey(g.name)));
+    for (const g of ispGenres?.genres || []) {
+      if (!have.has(genreKey(g.name)) && g.count > 0) list.push({ key: 'isp-' + g.name, name: g.name, count: g.count });
+    }
+    return list.filter(g => g.count > 0 || genres.some(x => x.name === g.name));
+  }, [genres, allMedia, ispGenres]);
+  const totalCount = allMedia.length + (ispGenres?.total || 0);
   const loadIsp = useCallback((key: string, page: number) => {
     ispRequest.current?.abort();
     const controller = new AbortController();
@@ -618,16 +674,14 @@ export default function BrowsePage() {
                   : "bg-black/50 text-gray-300 hover:bg-white/10 hover:text-white"
                   }`}
               >
-                All ({allMedia.length})
+                All ({totalCount})
               </button>
-              {genres.map((genre) => {
-                const genreCount = allMedia.filter(media =>
-                  media.genres?.some(g => g.name === genre.name)
-                ).length;
+              {genreList.map((genre) => {
+                const genreCount = genre.count;
 
                 return (
                   <button
-                    key={genre.id}
+                    key={genre.key}
                     onClick={() => setSelectedGenre(genre.name)}
                     className={`flex-shrink-0 px-4 py-2 rounded-full text-sm transition-all ${selectedGenre === genre.name
                       ? "bg-white text-black font-semibold"
@@ -659,20 +713,18 @@ export default function BrowsePage() {
                 >
                   <div className="flex items-center justify-between">
                     <span>All Genres</span>
-                    <span className="text-xs opacity-70">{allMedia.length}</span>
+                    <span className="text-xs opacity-70">{totalCount}</span>
                   </div>
                 </button>
 
                 {/* Genre List - All items visible without scrollbar */}
                 <div className="space-y-1">
-                  {genres.map((genre) => {
-                    const genreCount = allMedia.filter(media =>
-                      media.genres?.some(g => g.name === genre.name)
-                    ).length;
+                  {genreList.map((genre) => {
+                    const genreCount = genre.count;
 
                     return (
                       <button
-                        key={genre.id}
+                        key={genre.key}
                         onClick={() => setSelectedGenre(genre.name)}
                         className={`w-full text-left px-4 py-2 rounded-lg transition-all text-sm ${selectedGenre === genre.name
                           ? "bg-white text-black font-semibold"
@@ -699,7 +751,7 @@ export default function BrowsePage() {
                 Library
               </h1>
               <p className="text-[15px] text-[var(--tv-text-secondary)]">
-                Discover your next favorite from {allMedia.length} titles{ispTiles.length ? ' and more to stream' : ''}
+                Discover your next favorite from {totalCount} titles, in your library and to stream
               </p>
             </div>
 
@@ -732,6 +784,20 @@ export default function BrowsePage() {
             </div>
             {/* Controls */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 mb-4">
+              {/* Movies or TV shows, from the library and the ISP catalog alike */}
+              <div className="flex w-full sm:w-auto bg-black/50 backdrop-blur-md border border-white/20 rounded-lg overflow-hidden" role="group" aria-label="Type">
+                {([['all', 'All'], ['movie', 'Movies'], ['tv', 'TV Shows']] as [Kind, string][]).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => setKind(value)}
+                    aria-pressed={kind === value}
+                    className={`flex-1 sm:flex-none px-4 py-2 text-sm transition-all ${kind === value ? "bg-white text-black font-semibold" : "text-gray-300 hover:text-white"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
               {/* Sort Filter */}
               <div className="relative w-full sm:w-auto">
                 <select
@@ -754,7 +820,7 @@ export default function BrowsePage() {
                   className="w-full sm:w-auto bg-black/50 backdrop-blur-md border border-white/20 text-white px-4 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-white text-sm"
                 >
                   <option value="all">All Years</option>
-                  {Array.from({ length: 10 }, (_, i) => 2025 - i).map(year => (
+                  {YEARS.map(year => (
                     <option key={year} value={year}>{year}</option>
                   ))}
                 </select>
@@ -783,6 +849,7 @@ export default function BrowsePage() {
             <div className="flex flex-wrap items-center gap-4 mb-4">
               <p className="text-gray-400 text-sm">
                 Showing {merged.length}{ispMore && !settling ? '+' : ''} {merged.length === 1 ? 'title' : 'titles'}
+                {kind !== 'all' && (kind === 'tv' ? ' (TV shows)' : ' (movies)')}
                 {selectedGenre !== "all" && ` in ${selectedGenre}`}
                 {selectedYear !== "all" && ` from ${selectedYear}`}
                 {searchQuery && <> matching &quot;{searchQuery}&quot;</>}

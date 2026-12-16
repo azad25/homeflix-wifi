@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,6 +121,37 @@ func TestPublishedLibrary(t *testing.T) {
 	list("surface=recommended", 24)
 	list("surface=related", 24)
 	list("language=en", 1)
+	// Provider genre spellings match the library's genre names.
+	if err = db.Model(&Item{}).Where("title = ?", "Bare Film").Update("genres", "Sci-Fi, drama").Error; err != nil {
+		t.Fatal(err)
+	}
+	list("genre=Science%20Fiction", 1)
+	var genres genreList
+	if json.Unmarshal([]byte(request("GET", "isp/genres", "", 200)), &genres) != nil || genres.Total != 29 ||
+		!slices.Contains(genres.Genres, genreCount{"Science Fiction", 1}) || !slices.Contains(genres.Genres, genreCount{"Drama", 1}) {
+		t.Fatalf("genres %+v", genres)
+	}
+	// More Like This: same kind, shared genre first, never the title itself.
+	if err = db.Model(&Item{}).Where("title IN ?", []string{"Film 01", "Film 07", "Film 12"}).Update("genres", "Drama").Error; err != nil {
+		t.Fatal(err)
+	}
+	var related catalogPage
+	if json.Unmarshal([]byte(request("GET", "isp/related/1", "", 200)), &related) != nil || len(related.Items) != 18 {
+		t.Fatalf("related %d", len(related.Items))
+	}
+	firstThree := []string{related.Items[0].Title, related.Items[1].Title, related.Items[2].Title}
+	slices.Sort(firstThree)
+	if !slices.Equal(firstThree, []string{"Bare Film", "Film 07", "Film 12"}) {
+		t.Fatalf("related order %v", firstThree)
+	}
+	for _, v := range related.Items {
+		if v.Title == "Film 01" || v.Season != nil {
+			t.Fatalf("related listed %s", v.Title)
+		}
+	}
+	if json.Unmarshal([]byte(request("GET", fmt.Sprintf("isp/related/%d", TVBase+2*29), "", 200)), &related) != nil || len(related.Items) != 0 {
+		t.Fatalf("series related %+v", related.Items)
+	}
 	result := request("GET", "isp/1/items/30", "", 200)
 	if !strings.Contains(result, `"local":[{"id":77`) || !strings.Contains(result, `"episode":2`) || !strings.Contains(result, `"captions":["bn"]`) {
 		t.Fatal(result)

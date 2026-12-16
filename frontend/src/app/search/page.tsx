@@ -6,8 +6,7 @@ import Navbar from "../../components/Navbar";
 import { getApiUrl } from "../../lib/api";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
-import { ISPTile, useISP } from "@/components/isp/ISPShelf";
-import { ispKey } from "@/lib/ispLibrary";
+import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
 import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type TrailerSource } from "@/components/tv/TileTrailer";
 
 /*
@@ -15,9 +14,11 @@ import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type 
  * a search field and a genre list on the left, a poster grid on the right.
  * There is no on-screen keyboard: the field is a normal text box.
  *
- *   empty field  -> "Your Search Recommendations" (trending + newest films + newest shows)
- *   typing       -> library results (episodes fold into their show), then more sources
- *   a genre      -> that genre's films and shows
+ *   empty field  -> "Your Search Recommendations" (trending + newest films + newest shows,
+ *                   with titles to stream from the ISP catalog mixed in)
+ *   typing       -> one grid: library films and shows (episodes fold into their show),
+ *                   then ISP titles the library doesn't have; TMDB titles below
+ *   a genre      -> that genre's films and shows, library and ISP together
  */
 
 const GENRES = [
@@ -122,12 +123,61 @@ function tmdbTile(r: Media): Tile {
   };
 }
 
+function ispTile(i: ISPTitle): Tile {
+  const tv = i.episode != null || i.season != null;
+  return {
+    key: `i-${ispKey(i)}`,
+    title: i.title,
+    href: ispHref(i),
+    poster: [i.poster || "", i.banner || ""].filter(Boolean),
+    caption: [i.year || null, tv ? "TV Show" : "Movie", rating(i.rating), i.provider].filter(Boolean).join(" · "),
+    trailer: { trailer: i.trailer || null, tmdb: i.trailer_match || null, series: tv },
+  };
+}
+
+/** Every word of the query appears in the title; spaces and punctuation are
+ * ignored, so "spiderman" finds "Spider-Man" (as the server's search does). */
+const words = (q: string) => q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+function titleMatches(title: string, q: string): boolean {
+  const t = (title || "").toLowerCase();
+  const spaced = " " + t.replace(/[^a-z0-9]+/g, " ") + " ";
+  const compact = t.replace(/[^a-z0-9]/g, "");
+  const ws = words(q);
+  if (!ws.length) return t.includes(q.toLowerCase());
+  return compact.includes(ws.join("")) || ws.every((w) => spaced.includes(" " + w) || compact.includes(w));
+}
+
+/** ISP catalog pages for one search or genre (one page is 24 titles). */
+async function ispTitles(query: ISPQuery, pages: number, signal: AbortSignal): Promise<ISPTitle[]> {
+  const out: ISPTitle[] = [];
+  for (let page = 1; page <= pages; page++) {
+    try {
+      const data = await ispData<ISPPage>("titles?" + queryString({ ...query, page: String(page) }), signal);
+      out.push(...(data.items || []));
+      if (!data.more) break;
+    } catch {
+      break; // no ISP catalog, or it is offline: the library alone
+    }
+  }
+  return out;
+}
+
+/** ISP titles that the library doesn't already have under the same name. */
+function ispExtras(items: ISPTitle[], have: Set<string>): Tile[] {
+  return items.filter((i) => {
+    const k = titleKey(i.title);
+    return !!k && !have.has(k) && (have.add(k), true);
+  }).map(ispTile);
+}
+
 const uniq = (tiles: Tile[]) => {
   const seen = new Set<string>();
   return tiles.filter((t) => (seen.has(t.key) ? false : (seen.add(t.key), true)));
 };
 const titleKey = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const isEpisode = (m: Media) => m.series_id != null || m.type === "episode" || m.type === "tv" || m.type === "series";
+// The library search returns whole shows as { type: "tv", id, series_id } rows.
+const isShowHit = (m: Media) => m.type === "tv" && m.series_id != null && Number(m.series_id) === Number(m.id);
 
 async function getJSON<T>(url: string, signal: AbortSignal, ms = 8000): Promise<T | null> {
   try {
@@ -173,10 +223,11 @@ export default function SearchPage() {
   useEffect(() => {
     const ctl = new AbortController();
     (async () => {
-      const [trending, latest, shows] = await Promise.all([
+      const [trending, latest, shows, streams] = await Promise.all([
         getJSON<Media[]>(`${api}/api/recommendations/trending?limit=30`, ctl.signal, 6000),
         getJSON<Media[]>(`${api}/api/media/movies?limit=40`, ctl.signal),
         getJSON<Series[]>(`${api}/api/series`, ctl.signal, 10000),
+        ispTitles({ surface: "search" }, 1, ctl.signal),
       ]);
       if (ctl.signal.aborted) return;
       const allShows = (Array.isArray(shows) ? shows : [])
@@ -191,7 +242,16 @@ export default function SearchPage() {
       );
       setSeries(allShows);
       setMovies(films);
-      setRecommendations(uniq([...films.slice(0, 24).map((m) => movieTile(m, api)), ...allShows.slice(0, 8).map((s) => seriesTile(s, api))]));
+      const local = [...films.slice(0, 24).map((m) => movieTile(m, api)), ...allShows.slice(0, 8).map((s) => seriesTile(s, api))];
+      const have = new Set(local.map((t) => titleKey(t.title)));
+      // Mix the titles to stream in among the library's, one in every three tiles.
+      const extra = ispExtras(streams, have).slice(0, 16);
+      const mixed: Tile[] = [];
+      local.forEach((t, n) => {
+        mixed.push(t);
+        if (n % 2 === 1 && extra.length) mixed.push(extra.shift()!);
+      });
+      setRecommendations(uniq([...mixed, ...extra]));
     })();
     return () => ctl.abort();
   }, [api]);
@@ -204,24 +264,28 @@ export default function SearchPage() {
     setLoading(true);
     setDone(false);
     const timer = setTimeout(async () => {
-      const [found, tmdb] = await Promise.all([
-        getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=40`, ctl.signal),
+      const [found, tmdb, streams] = await Promise.all([
+        getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=60`, ctl.signal),
         getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000),
+        ispTitles({ surface: "search", q }, 3, ctl.signal),
       ]);
       if (ctl.signal.aborted) return;
-      const lower = q.toLowerCase();
-      const shows = series.filter((s) => (s.title || "").toLowerCase().includes(lower));
+      const shows = series.filter((s) => titleMatches(s.title, q));
       const library: Tile[] = [...shows.map((s) => seriesTile(s, api))];
       for (const m of Array.isArray(found) ? found : []) {
-        if (isEpisode(m)) {
+        if (isShowHit(m)) {
+          // A show the search found: use the full record when it is loaded.
+          library.push(seriesTile(series.find((s) => s.id === m.series_id) || m, api));
+        } else if (isEpisode(m)) {
           const show = series.find((s) => s.id === m.series_id);
           if (show) library.push(seriesTile(show, api));
         } else library.push(movieTile(m, api));
       }
       const local = uniq(library);
       const have = new Set(local.map((t) => titleKey(t.title)));
+      const all = [...local, ...ispExtras(streams, have)];
       const fromTmdb = uniq((tmdb?.results || []).filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile));
-      setResults(local);
+      setResults(all);
       setMore(fromTmdb);
       setLoading(false);
       setDone(true);
@@ -240,12 +304,25 @@ export default function SearchPage() {
     setLoading(true);
     setDone(false);
     (async () => {
-      const found = await getJSON<Media[]>(`${api}/api/media/genre/${encodeURIComponent(genre)}?limit=40`, ctl.signal);
+      const [found, streams] = await Promise.all([
+        getJSON<Media[]>(`${api}/api/media/genre/${encodeURIComponent(genre)}?limit=40`, ctl.signal),
+        ispTitles({ surface: "search", genre }, 3, ctl.signal),
+      ]);
       if (ctl.signal.aborted) return;
       const fromServer = (Array.isArray(found) ? found : []).filter((m) => !isEpisode(m));
       const films = fromServer.length ? fromServer : movies.filter((m) => genreMatches(genre, genreNames(m)));
       const shows = series.filter((s) => genreMatches(genre, genreNames(s)));
-      setResults(uniq([...films.map((m) => movieTile(m, api)), ...shows.map((s) => seriesTile(s, api))]));
+      // Films and shows alternate, so a genre's shows aren't all at the bottom.
+      const filmTiles = films.map((m) => movieTile(m, api));
+      const showTiles = shows.map((s) => seriesTile(s, api));
+      const local: Tile[] = [];
+      for (let n = 0; n < Math.max(filmTiles.length, showTiles.length); n++) {
+        if (filmTiles[n]) local.push(filmTiles[n]);
+        if (showTiles[n]) local.push(showTiles[n]);
+      }
+      const unique = uniq(local);
+      const have = new Set(unique.map((t) => titleKey(t.title)));
+      setResults([...unique, ...ispExtras(streams, have)]);
       setMore([]);
       setLoading(false);
       setDone(true);
@@ -272,8 +349,7 @@ export default function SearchPage() {
   const tiles = browsing ? recommendations || [] : results;
   const busy = browsing ? recommendations === null : loading || !done;
 
-  const [streams, setStreams] = useState(0);
-  const nothing = !browsing && done && !tiles.length && !more.length && !streams;
+  const nothing = !browsing && done && !tiles.length && !more.length;
   const title = browsing ? RECOMMENDATIONS : genre ? (nothing ? `Nothing in ${genre} yet` : genre) : nothing ? `No results for “${q}”` : `Results for “${q}”`;
 
   return (
@@ -366,8 +442,6 @@ export default function SearchPage() {
             </PosterGrid>
           )}
 
-          {!browsing && <MoreToStream q={q} genre={genre} onCount={setStreams} />}
-
           {more.length > 0 && (
             <section className="mt-12">
               <h2 className="text-lg font-semibold text-white md:text-xl">More Titles from TMDB</h2>
@@ -382,27 +456,6 @@ export default function SearchPage() {
         </main>
       </div>
     </div>
-  );
-}
-
-/** ISP titles for the same search or genre, in their own section under the library's. */
-function MoreToStream({ q, genre, onCount }: { q: string; genre: string | null; onCount: (n: number) => void }) {
-  const isp = useISP(q ? { surface: "search", q } : { surface: "search", genre: genre || undefined });
-  const items = isp?.data?.items || [];
-  useEffect(() => {
-    onCount(items.length);
-    return () => onCount(0);
-  }, [items.length, onCount]);
-  if (!items.length) return null;
-  return (
-    <section className="mt-12">
-      <h2 className="text-lg font-semibold text-white md:text-xl">More to Stream</h2>
-      <PosterGrid>
-        {items.map((item) => (
-          <ISPTile key={ispKey(item)} item={item} grid />
-        ))}
-      </PosterGrid>
-    </section>
   );
 }
 

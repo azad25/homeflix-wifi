@@ -386,13 +386,13 @@ export const fetchUniqueRecommendations = async (type: string = 'mixed', limit: 
 };
 
 // Smart search with enhanced backend
-export const smartSearch = async (query: string) => {
+export const smartSearch = async (query: string, limit?: number) => {
   if (!query.trim()) {
     return [];
   }
 
   try {
-    return await apiCall(`/api/media/search?q=${encodeURIComponent(query.trim())}`);
+    return await apiCall(`/api/media/search?q=${encodeURIComponent(query.trim())}${limit ? `&limit=${limit}` : ''}`);
   } catch (error) {
     console.error('Smart search failed:', error);
     throw error;
