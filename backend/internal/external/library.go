@@ -403,7 +403,9 @@ func (s *service) titles(c *gin.Context) {
 			}
 		}
 	}
-	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": newestYear, "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC"}[c.Query("sort")]; sort != "" {
+	// "added" is newest-first by the day a title arrived, like the home rows; the
+	// web library merges it with its own recently added titles.
+	if sort := map[string]string{"title": "MIN(lower(t.title)), MIN(t.id)", "year": newestYear, "rating": "MAX(" + ratingField + ") DESC, MIN(t.id) DESC", "added": recentBatchOrder}[c.Query("sort")]; sort != "" {
 		order = sort
 	}
 	// Limit before loading large fields. One extra result indicates another page.

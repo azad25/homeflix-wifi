@@ -8,6 +8,7 @@ import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
 import { ISPTile, useISP } from "@/components/isp/ISPShelf";
 import { ispKey } from "@/lib/ispLibrary";
+import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type TrailerSource } from "@/components/tv/TileTrailer";
 
 /*
  * Netflix-style search, laid out like the TV app's search screen:
@@ -34,6 +35,8 @@ type Tile = {
   poster: string[];
   caption: string;
   badge?: string | null;
+  /** Trailer played in the tile on hover. */
+  trailer?: TrailerSource;
 };
 
 type Media = Record<string, any>;
@@ -92,6 +95,7 @@ function movieTile(m: Media, api: string): Tile {
     ].filter(Boolean),
     caption: [yearOf(m), "Movie", rating(m.rating)].filter(Boolean).join(" · "),
     badge: isNew(m) ? "Recently Added" : null,
+    trailer: mediaTrailer({ ...m, type: "movie" }),
   };
 }
 
@@ -102,6 +106,7 @@ function seriesTile(s: Series, api: string): Tile {
     href: `/tv-series/${s.id}`,
     poster: [`${api}/api/series/${s.id}/poster`],
     caption: [yearOf(s), "TV Show", rating(s.rating)].filter(Boolean).join(" · "),
+    trailer: mediaTrailer({ ...s, type: "series" }),
   };
 }
 
@@ -113,6 +118,7 @@ function tmdbTile(r: Media): Tile {
     href: `/tmdb-movie/${r.id}?type=${tv ? "tv" : "movie"}`,
     poster: [r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : "", r.backdrop_path ? `https://image.tmdb.org/t/p/w342${r.backdrop_path}` : ""].filter(Boolean),
     caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average)].filter(Boolean).join(" · "),
+    trailer: { tmdb: r.id, series: tv },
   };
 }
 
@@ -413,7 +419,9 @@ function PosterGrid({ children }: { children: React.ReactNode }) {
 function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
   const [idx, setIdx] = useState(0);
   const src = tile.poster[idx];
+  const trailer = useTileTrailer(tile.trailer || {}, !!tile.trailer);
   return (
+    <div className="relative" onMouseEnter={trailer.start} onMouseLeave={trailer.stop} onFocus={trailer.start} onBlur={trailer.stop}>
     <a
       href={tile.href}
       onClick={(e) => {
@@ -433,6 +441,7 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
           <span className="line-clamp-2 text-xs font-semibold text-white/60">{tile.title}</span>
         </div>
       )}
+      <TileTrailerLayer trailer={trailer} portrait />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-2 pt-8 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
         <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-white">{tile.title}</p>
         {tile.caption && <p className="mt-0.5 truncate text-[11px] text-white/70">{tile.caption}</p>}
@@ -443,5 +452,7 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
         </span>
       )}
     </a>
+    <TileTrailerSound trailer={trailer} className="absolute right-1.5 top-1.5 z-20" />
+    </div>
   );
 }

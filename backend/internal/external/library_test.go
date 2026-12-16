@@ -93,7 +93,7 @@ func TestPublishedLibrary(t *testing.T) {
 	list("", 0)
 	request("GET", "isp/1/items/1/stream", "", 404)
 	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"prefer_local":true}}`, 204)
-	for _, query := range []string{"", "sort=recent", "kind=movie", "surface=home&kind=movie", "sort=year"} {
+	for _, query := range []string{"", "sort=recent", "kind=movie", "surface=home&kind=movie", "sort=year", "sort=added"} {
 		if first := list(query, 24)[0]; first.Year != 2026 {
 			t.Fatalf("%q led with %s (%d)", query, first.Title, first.Year)
 		}

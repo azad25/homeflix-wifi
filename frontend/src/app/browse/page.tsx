@@ -1,8 +1,8 @@
 "use client";
 
-import ISPShelf from "@/components/isp/ISPShelf";
+import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPTitle } from "@/lib/ispLibrary";
 import { TVPageHeader, TVPageShell, TVGridSkeleton } from '@/components/tv/TVPage';
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { Film, Search, X, Grid, List } from "lucide-react";
 import { useNavigate } from '@/hooks/useNavigate';
@@ -26,16 +26,104 @@ interface Genre {
   description: string;
 }
 
+// ISP titles sit in the same grid as library ones. They keep their ISP row
+// so each tile opens its own copy.
+type LibraryItem = Media & { isp?: ISPTitle };
+const ispOf = (m: Media) => (m as LibraryItem).isp;
+
 // Series and media rows come from separate tables with overlapping ids.
 const isSeriesItem = (m: Media) => (m as any).type === 'series';
-const browseKey = (m: Media) => `${isSeriesItem(m) ? 'series' : 'media'}-${m.id}`;
+const browseKey = (m: Media) => {
+  const isp = ispOf(m);
+  return isp ? `isp-${ispKey(isp)}` : `${isSeriesItem(m) ? 'series' : 'media'}-${m.id}`;
+};
+
+const ISP_BASE = 1600000000;
+const PAGE = 24;
+const normTitle = (t?: string) => (t || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+const ispKind = (i: ISPTitle) => (i.episode != null ? 'tv' : 'movie');
+
+function ispMedia(i: ISPTitle): LibraryItem {
+  const tv = i.episode != null;
+  const genres = (i.genres || '').split(/[,|/]/).map(g => g.trim()).filter(Boolean);
+  return {
+    // A string id keeps the card from falling back to a library poster.
+    id: `isp-${i.source_id}-${i.id}` as unknown as number,
+    type: tv ? 'series' : 'movie',
+    title: i.title,
+    description: i.description || '',
+    year: i.year || undefined,
+    rating: i.rating || 0,
+    poster_url: i.poster || i.banner || '',
+    tmdb_backdrop_url: i.banner || '',
+    genres: genres.map(name => ({ name })),
+    genre_names: genres,
+    created_at: i.added ? new Date(i.added * 1000).toISOString() : '',
+    view_count: 0,
+    quality: tv ? undefined : i.quality,
+    isp: i,
+  } as unknown as LibraryItem;
+}
+
+// The library copy wins: same TMDB title, same title and year, or an ISP
+// title the server already links to a library movie.
+function libraryIndex(all: Media[]) {
+  const keys = new Set<string>();
+  const ids = new Set<number>();
+  for (const m of all) {
+    const kind = isSeriesItem(m) ? 'tv' : 'movie';
+    if (kind === 'movie') ids.add(Number(m.id));
+    const tmdb = Number((m as any).tmdb_id) || 0;
+    if (tmdb > 0) keys.add(`tmdb:${kind}:${tmdb}`);
+    if (m.title) keys.add(`t:${kind}:${normTitle(m.title)}:${m.year || 0}`);
+  }
+  return { keys, ids };
+}
+function inLibrary(i: ISPTitle, lib: ReturnType<typeof libraryIndex>) {
+  const kind = ispKind(i);
+  const linked = /^\/movie\/(\d+)$/.exec(i.href || '');
+  if (linked && Number(linked[1]) < ISP_BASE && lib.ids.has(Number(linked[1]))) return true;
+  if (i.trailer_match && lib.keys.has(`tmdb:${kind}:${i.trailer_match}`)) return true;
+  const title = normTitle(i.title);
+  return lib.keys.has(`t:${kind}:${title}:${i.year || 0}`) || (kind === 'tv' && lib.keys.has(`t:tv:${title}:0`));
+}
+
+// One order for both kinds of tile, matching how the server orders ISP pages.
+const dayOf = (m: Media) => {
+  const t = Date.parse(String(m.created_at || ''));
+  return Number.isFinite(t) ? Math.floor(t / 86400000) : 0;
+};
+const lowerTitle = (m: Media) => (m.title || '').toLowerCase();
+function compareFor(sortBy: string): (a: Media, b: Media) => number {
+  switch (sortBy) {
+    case 'title':
+      return (a, b) => (lowerTitle(a) < lowerTitle(b) ? -1 : lowerTitle(a) > lowerTitle(b) ? 1 : 0);
+    case 'rating':
+      return (a, b) => (b.rating || 0) - (a.rating || 0);
+    case 'popular':
+      return (a, b) => (b.view_count || 0) - (a.view_count || 0) || (b.rating || 0) - (a.rating || 0);
+    default:
+      return (a, b) => dayOf(b) - dayOf(a) || (b.year || 0) - (a.year || 0);
+  }
+}
+const ISP_SORT: Record<string, string> = { recent: 'added', title: 'title', rating: 'rating', popular: 'rating' };
+
+// Search results: exact title, then title start, then a word start, then the rest.
+function searchScore(m: Media, q: string) {
+  const t = (m.title || '').toLowerCase();
+  if (t === q) return 0;
+  if (t.startsWith(q)) return 1;
+  if ((' ' + t.replace(/[^a-z0-9]+/g, ' ')).includes(' ' + q)) return 2;
+  return t.includes(q) ? 3 : 4;
+}
+
+type ISPState = { key: string; items: ISPTitle[]; page: number; more: boolean; loading: boolean };
 
 export default function BrowsePage() {
   usePageTitle('Browse Collection');
   const navigate = useNavigate();
   const [allMedia, setAllMedia] = useState<Media[]>([]);
   const [filteredMedia, setFilteredMedia] = useState<Media[]>([]);
-  const [displayedMedia, setDisplayedMedia] = useState<Media[]>([]);
   const [featuredMedia, setFeaturedMedia] = useState<Media[]>([]);
   const [genres, setGenres] = useState<Genre[]>([]);
   const [selectedGenre, setSelectedGenre] = useState<string>("all");
@@ -46,11 +134,11 @@ export default function BrowsePage() {
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-  const ITEMS_PER_PAGE = 24;
+  const [visible, setVisible] = useState(PAGE);
+  const [isp, setIsp] = useState<ISPState>({ key: '', items: [], page: 0, more: false, loading: false });
+  const [ispPatient, setIspPatient] = useState(false);
+  const ispRequest = useRef<AbortController | null>(null);
 
   const normalizeGenre = useCallback((value: string) => {
     return value
@@ -207,6 +295,8 @@ export default function BrowsePage() {
               poster_url: `${apiUrl}/api/series/${s.id}/poster`,
               backdrop_path: s.backdrop_path || '',
               tmdb_backdrop_url: s.tmdb_backdrop_url || '',
+              tmdb_id: s.tmdb_id || undefined,
+              tmdb_trailer_url: s.tmdb_trailer_url || '',
               genres: (s.genre_names || []).map((n: string) => ({ name: n })),
               genre_names: s.genre_names || [],
               created_at: s.created_at,
@@ -352,21 +442,6 @@ export default function BrowsePage() {
     setFilteredMedia(filtered);
   }, [allMedia, selectedGenre, sortBy, searchQuery, selectedYear]);
 
-  const loadMoreMedia = useCallback((page: number = currentPage) => {
-    const startIndex = (page - 1) * ITEMS_PER_PAGE;
-    const endIndex = startIndex + ITEMS_PER_PAGE;
-    const newItems = filteredMedia.slice(startIndex, endIndex);
-
-    if (page === 1) {
-      setDisplayedMedia(newItems);
-    } else {
-      setDisplayedMedia(prev => [...prev, ...newItems]);
-    }
-
-    setHasMore(endIndex < filteredMedia.length);
-    setLoadingMore(false);
-  }, [filteredMedia, currentPage, ITEMS_PER_PAGE]);
-
   useEffect(() => {
     fetchData();
   }, [fetchData]);
@@ -380,19 +455,97 @@ export default function BrowsePage() {
     return () => clearTimeout(timeoutId);
   }, [allMedia, selectedGenre, sortBy, searchQuery, selectedYear, filterAndSortMedia]);
 
+  // ISP titles for the same search, genre, year and order, a page at a time.
+  const query = searchQuery.trim();
+  const relevance = !!query && sortBy === 'recent';
+  const ispParams = queryString({ q: query, genre: selectedGenre, year: selectedYear, sort: relevance ? '' : ISP_SORT[sortBy] });
+  const loadIsp = useCallback((key: string, page: number) => {
+    ispRequest.current?.abort();
+    const controller = new AbortController();
+    ispRequest.current = controller;
+    setIsp(s => (s.key === key ? { ...s, loading: true } : { key, items: [], page: 0, more: true, loading: true }));
+    ispData<ISPPage>('titles?' + (key ? key + '&' : '') + 'page=' + page, controller.signal)
+      .then(data => setIsp(s => (s.key !== key ? s : {
+        key, page, more: data.more, loading: false,
+        items: page === 1 ? data.items : [...s.items, ...data.items],
+      })))
+      .catch(() => {
+        // Without the ISP catalog the grid is the library alone.
+        if (!controller.signal.aborted) setIsp(s => (s.key !== key ? s : { ...s, more: false, loading: false }));
+      });
+  }, []);
   useEffect(() => {
-    // Reset pagination when filters change
-    setCurrentPage(1);
+    setVisible(PAGE);
+    setIspPatient(false);
+    const patience = setTimeout(() => setIspPatient(true), 1200);
+    const timer = setTimeout(() => loadIsp(ispParams, 1), query ? 300 : 0);
+    return () => { clearTimeout(timer); clearTimeout(patience); };
+  }, [ispParams, query, loadIsp]);
+  useEffect(() => () => ispRequest.current?.abort(), []);
 
-    // Initialize displayed media directly to avoid dependency cycle
-    const initialItems = filteredMedia.slice(0, ITEMS_PER_PAGE);
-    setDisplayedMedia(initialItems);
-    setHasMore(filteredMedia.length > ITEMS_PER_PAGE);
+  const lib = useMemo(() => libraryIndex(allMedia), [allMedia]);
+  const ispNow = isp.key === ispParams ? isp : null;
+  const ispItems = ispNow?.items;
+  const ispTiles = useMemo(() => {
+    const seen = new Set<string>();
+    return (ispItems || []).filter(i => {
+      const k = `${ispKind(i)}:${normTitle(i.title)}:${i.year || 0}`;
+      if (seen.has(k) || inLibrary(i, lib)) return false;
+      seen.add(k);
+      return true;
+    }).map(ispMedia);
+  }, [ispItems, lib]);
+  const ispWaiting = !!ispNow ? ispNow.page === 0 && ispNow.loading : true;
+  const ispMore = !ispNow || ispNow.more;
 
-    // Don't call loadMoreMedia here to avoid dependency cycle
-  }, [filteredMedia, ITEMS_PER_PAGE]);
+  const merged = useMemo(() => {
+    if (relevance) {
+      const q = query.toLowerCase();
+      const ranked = [
+        ...filteredMedia.map((m, i) => ({ m, i })),
+        ...ispTiles.map((m, i) => ({ m, i })),
+      ];
+      return ranked
+        .sort((a, b) => searchScore(a.m, q) - searchScore(b.m, q) || a.i - b.i)
+        .map(r => r.m);
+    }
+    const compare = compareFor(sortBy);
+    return [...filteredMedia, ...ispTiles].sort(compare);
+  }, [filteredMedia, ispTiles, relevance, query, sortBy]);
+
+  // Show tiles only up to the last ISP title loaded so far, so a later ISP
+  // page never has to slot in above tiles already on screen.
+  const ready = useMemo(() => {
+    if (ispWaiting && !ispPatient) return [];
+    if (relevance || !ispMore || !ispItems?.length) return merged;
+    const compare = compareFor(sortBy);
+    const last = ispMedia(ispItems[ispItems.length - 1]);
+    const cut = merged.findIndex(m => compare(m, last) > 0);
+    return cut < 0 ? merged : merged.slice(0, cut);
+  }, [merged, relevance, ispMore, ispItems, ispWaiting, ispPatient, sortBy]);
+
+  const displayedMedia = ready.slice(0, visible);
+  const hasMore = ready.length > visible || merged.length > ready.length || (!!ispNow && ispNow.more);
+  const loadingMore = !!ispNow?.loading && ready.length < visible;
+  // A short wait for the first ISP page, so tiles don't jump about.
+  const settling = (ispWaiting && !ispPatient) || (displayedMedia.length === 0 && merged.length > 0 && ispMore);
+
+  // Fetch the next ISP page when the tiles on screen need it.
+  useEffect(() => {
+    if (!ispNow || ispNow.loading || !ispNow.more || ispNow.page === 0 || ispNow.page >= 400) return;
+    const short = relevance ? merged.length < visible : ready.length < visible;
+    if (short) loadIsp(ispNow.key, ispNow.page + 1);
+  }, [ispNow, relevance, merged.length, ready.length, visible, loadIsp]);
+
+  const handleLoadMore = useCallback(() => setVisible(v => v + PAGE), []);
 
   const handlePlay = (media: Media) => {
+    // An ISP tile opens its ISP title page, which plays the stream.
+    const stream = ispOf(media);
+    if (stream) {
+      navigate.push(ispHref(stream));
+      return;
+    }
     // TV series have no direct stream - open the series page instead
     if (media.type === 'episode' || media.type === 'tv' || media.type === 'series') {
       navigate.push(`/tv-series/${media.series_id || media.id}`);
@@ -403,6 +556,11 @@ export default function BrowsePage() {
   };
 
   const handleInfo = (media: Media) => {
+    const stream = ispOf(media);
+    if (stream) {
+      navigate.push(ispHref(stream));
+      return;
+    }
     if (media.type === 'episode' || media.type === 'tv' || media.type === 'series') {
       navigate.push(`/tv-series/${media.series_id || media.id}`);
     } else {
@@ -413,15 +571,6 @@ export default function BrowsePage() {
   const handleSearch = (query: string) => {
     setSearchQuery(query);
   };
-
-  const handleLoadMore = useCallback(() => {
-    if (!loadingMore && hasMore) {
-      setLoadingMore(true);
-      const nextPage = currentPage + 1;
-      setCurrentPage(nextPage);
-      setTimeout(() => loadMoreMedia(nextPage), 100); // Small delay for better UX
-    }
-  }, [loadingMore, hasMore, currentPage, loadMoreMedia]);
 
   if (loading) {
     return (
@@ -550,7 +699,7 @@ export default function BrowsePage() {
                 Library
               </h1>
               <p className="text-[15px] text-[var(--tv-text-secondary)]">
-                Discover your next favorite from {allMedia.length} titles
+                Discover your next favorite from {allMedia.length} titles{ispTiles.length ? ' and more to stream' : ''}
               </p>
             </div>
 
@@ -630,11 +779,10 @@ export default function BrowsePage() {
               </div>
             </div>
 
-            <ISPShelf title="More to Stream" q={searchQuery.trim()} genre={selectedGenre} year={selectedYear} sort={sortBy} />
             {/* Results Count and Active Filters */}
             <div className="flex flex-wrap items-center gap-4 mb-4">
               <p className="text-gray-400 text-sm">
-                Showing {filteredMedia.length} {filteredMedia.length === 1 ? 'title' : 'titles'}
+                Showing {merged.length}{ispMore && !settling ? '+' : ''} {merged.length === 1 ? 'title' : 'titles'}
                 {selectedGenre !== "all" && ` in ${selectedGenre}`}
                 {selectedYear !== "all" && ` from ${selectedYear}`}
                 {searchQuery && <> matching &quot;{searchQuery}&quot;</>}
@@ -691,7 +839,9 @@ export default function BrowsePage() {
             {/* Content Grid - Responsive grid */}
             <div className="pb-20">
               <div>
-                {filteredMedia.length > 0 ? (
+                {settling ? (
+                  <TVGridSkeleton count={12} />
+                ) : displayedMedia.length > 0 ? (
                   <div className={viewMode === "grid"
                     ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-5 gap-y-8"
                     : "space-y-3"
@@ -705,7 +855,11 @@ export default function BrowsePage() {
                             onInfo={handleInfo}
                             priority={index < 15 ? 'high' : 'normal'}
                             showPreviewOnHover={false}
-                            disableHover={true}
+                            trailer={ispOf(media) ? {
+                              trailer: ispOf(media)!.trailer,
+                              tmdb: ispOf(media)!.trailer_match,
+                              series: ispOf(media)!.episode != null,
+                            } : undefined}
                           />
                         </div>
                       </div>
