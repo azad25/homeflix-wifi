@@ -204,15 +204,20 @@ func TestLANOriginAndArrivals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A title with stand-in artwork is never a notification.
+	// Stand-in artwork is left off the tile: this one shows its banner only.
 	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "No Art", Year: 2026, Path: "/x.mp4", PosterPath: "/images/no-image.jpg", BannerPath: "/b.jpg"}}).Error; err != nil {
 		t.Fatal(err)
 	}
-	b := tvBridge{service: &service{db: db, get: artServer(map[string][2]int{"/p.jpg": {400, 600}, "/b.jpg": {1280, 720}}, nil)}}
+	// With no proper image at all it is never a notification.
+	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "Bad Art", Year: 2026, Path: "/y.mp4", PosterPath: "/images/no-image.jpg", BannerPath: "/tiny.jpg"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	b := tvBridge{service: &service{db: db, get: artServer(map[string][2]int{"/p.jpg": {400, 600}, "/b.jpg": {1280, 720}, "/tiny.jpg": {120, 90}}, nil)}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/api/notifications", nil)
 	list := b.arrivals(c, false)
-	if len(list) != 2 || list[0].Series != tvID(3)+1 || list[1].Movie == 0 {
+	if len(list) != 3 || list[0].Title != "No Art" || list[0].Poster != "" || list[0].Banner == "" ||
+		list[1].Series != tvID(3)+1 || list[2].Movie == 0 || list[2].Poster == "" {
 		t.Fatalf("%+v", list)
 	}
 	if len(b.arrivals(c, true)) != 0 {

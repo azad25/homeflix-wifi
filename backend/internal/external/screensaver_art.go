@@ -196,9 +196,20 @@ func (s *service) checkArt(ctx context.Context, assets map[string]artAsset) map[
 // are proper artwork for the screen saver (see the rule above). complete is
 // false when some checks ran out of time (those titles are left out).
 func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem) (_ []bool, complete bool) {
-	keep := make([]bool, len(views))
+	art, complete := s.artFor(ctx, rows, views)
+	keep := make([]bool, len(art))
+	for i, a := range art {
+		keep[i] = a[0] && a[1]
+	}
+	return keep, complete
+}
+
+// artFor reports, for each presented row, whether its poster ([0]) and its
+// backdrop ([1]) are proper artwork by the rule above.
+func (s *service) artFor(ctx context.Context, rows []Item, views []viewerItem) (_ [][2]bool, complete bool) {
+	art := make([][2]bool, len(views))
 	if len(rows) != len(views) {
-		return keep, true
+		return art, true
 	}
 	var list []Source
 	s.db.WithContext(ctx).Where("id IN ?", sourceIDs(rows)).Find(&list)
@@ -207,40 +218,37 @@ func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem
 		sources[src.ID] = src
 	}
 	need := map[string]artAsset{}
-	checks := make([][]string, len(views))
+	checks := make([][2]string, len(views))
 	for i, v := range views {
 		row := rows[i]
-		keep[i] = true
-		for _, a := range []struct {
+		for n, a := range []struct {
 			url, path, asset string
 			poster           bool
 		}{{v.Poster, row.PosterPath, "poster", true}, {v.Banner, row.BannerPath, "banner", false}} {
 			switch {
 			case strings.HasPrefix(a.url, tmdbImages) && len(a.url) > len(tmdbImages):
 				// TMDB artwork, checked when its details were saved.
+				art[i][n] = true
 			case a.url != "" && strings.HasSuffix(a.url, "/art/"+a.asset) && !placeholderPath(a.path):
 				src, ok := sources[row.SourceID]
 				if !ok {
-					keep[i] = false
 					continue
 				}
 				asset := artAsset{src, a.path, a.poster}
 				need[asset.key()] = asset
-				checks[i] = append(checks[i], asset.key())
-			default:
-				keep[i] = false
+				checks[i][n] = asset.key()
 			}
 		}
 	}
 	verdicts := s.checkArt(ctx, need)
 	for i := range views {
-		for _, key := range checks[i] {
-			if !verdicts[key] {
-				keep[i] = false
+		for n, key := range checks[i] {
+			if key != "" {
+				art[i][n] = verdicts[key]
 			}
 		}
 	}
-	return keep, len(verdicts) == len(need)
+	return art, len(verdicts) == len(need)
 }
 
 // IsTMDBImage reports an absolute TMDB image URL (accepted as proper art).

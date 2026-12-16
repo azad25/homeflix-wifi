@@ -59,14 +59,22 @@ func (b tvBridge) arrivals(c *gin.Context, tv bool) []Arrival {
 	if err != nil {
 		return nil
 	}
-	// Same artwork rule as the screen saver: a notification tile shows the
-	// title's poster or its banner, so both must be the title's own image.
-	keep, _ := b.properArt(c.Request.Context(), rows, views)
+	// A notification tile shows the title's poster or its banner, so one
+	// proper image (same rule as the screen saver) is enough; an image that
+	// fails the rule is left out of the tile. Requiring both used to drop
+	// nearly every ISP title, since many have a poster and no banner.
+	art, _ := b.artFor(c.Request.Context(), rows, views)
 	seen := map[string]bool{}
 	var out []Arrival
 	for i, v := range views {
-		if i < len(keep) && !keep[i] {
+		if i >= len(art) || !art[i][0] && !art[i][1] {
 			continue
+		}
+		if !art[i][0] {
+			v.Poster = ""
+		}
+		if !art[i][1] {
+			v.Banner = ""
 		}
 		key := strings.ToLower(strings.TrimSpace(v.Title)) + "/" + decimal(uint(v.Year))
 		if v.Season != nil {

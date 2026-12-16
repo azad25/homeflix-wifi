@@ -74,7 +74,11 @@ func TestMatchedExtras(t *testing.T) {
 	if body := call("media/movies", 200).Body.String(); strings.Contains(body, "Hawa") {
 		t.Fatal("movie without a banner listed", body)
 	}
-	if body := call("isp/titles", 200).Body.String(); strings.Contains(body, "Hawa") || !strings.Contains(body, "Show") {
+	// The library grid shows posters, so there it is enough.
+	if body := call("isp/titles", 200).Body.String(); !strings.Contains(body, "Hawa") || !strings.Contains(body, "Show") {
+		t.Fatal(body)
+	}
+	if body := call("isp/titles?surface=home", 200).Body.String(); strings.Contains(body, "Hawa") || !strings.Contains(body, "Show") {
 		t.Fatal(body)
 	}
 	overview := func() libraryCounts {

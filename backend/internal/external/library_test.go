@@ -51,8 +51,9 @@ func TestPublishedLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// No banner from the provider and no TMDB match: kept, but out of every feed.
-	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "Bare Film", Year: 2023, PosterPath: "/secret.jpg", Path: "/secret/bare.mp4"}}).Error; err != nil {
+	// No banner from the provider and no TMDB match: out of the art-led rows
+	// (home, TV), but listed in the library grid and search, which show posters.
+	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "Bare Film", Year: 2023, PosterPath: "/secret.jpg", Path: "/secret/bare.mp4"}, AddedAt: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -98,10 +99,10 @@ func TestPublishedLibrary(t *testing.T) {
 			t.Fatalf("%q led with %s (%d)", query, first.Title, first.Year)
 		}
 	}
-	if first := list("sort=title", 24)[0]; first.Title != "Film 01" {
-		t.Fatalf("alphabetical order lost: %s", first.Title)
+	if byTitle := list("sort=title", 24); byTitle[0].Title != "Bare Film" || byTitle[1].Title != "Film 01" {
+		t.Fatalf("alphabetical order lost: %s, %s", byTitle[0].Title, byTitle[1].Title)
 	}
-	list("page=2", 4)
+	list("page=2", 5) // 24 + 4 titles + Bare Film
 	list("kind=tv", 1)
 	list("surface=search&q=film", 0)
 	list("surface=tv", 0)
@@ -109,7 +110,12 @@ func TestPublishedLibrary(t *testing.T) {
 	list("surface=related", 0)
 	request("PATCH", "admin/1", `{"visibility":{"published":true,"home":true,"search":true,"tv":true,"recommendations":true}}`, 204)
 	list("q=Film%2001", 1)
-	list("q=Bare", 0)
+	list("q=Bare", 1)
+	list("surface=home&q=Bare", 1)
+	list("surface=home", 24)
+	if home := list("surface=home&page=2", 4); home[len(home)-1].Title == "Bare Film" {
+		t.Fatal("poster-only title in the home rows")
+	}
 	list("surface=tv", 24)
 	list("surface=recommended", 24)
 	list("surface=related", 24)

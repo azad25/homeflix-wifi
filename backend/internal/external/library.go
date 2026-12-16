@@ -361,11 +361,17 @@ func (s *service) titles(c *gin.Context) {
 		bad(c, "invalid surface")
 		return
 	}
-	if surface := c.Query("surface"); surface != "saved" && surface != "continue" {
+	switch surface := c.Query("surface"); {
+	case surface == "saved" || surface == "continue":
+	case surface == "" || surface == "library" || surface == "search" || q != "":
+		// Poster grids: one image is enough.
+		db = db.Where(anyArt)
+	default:
 		db = db.Where(artReady)
 	}
 	if q != "" {
-		db = db.Where("s.search AND instr(lower(t.title||' '||coalesce(d.name,'')||' '||coalesce(d.actors,'')||' '||coalesce(d.directors,'')),lower(?))>0", q)
+		where, args := searchMatch(q, "t.title||' '||coalesce(d.name,'')", "coalesce(d.actors,'')||' '||coalesce(d.directors,'')")
+		db = db.Where("s.search AND "+where, args...)
 		if c.Query("sort") == "" {
 			order = "MIN(length(t.title)), MIN(t.id) DESC"
 		}

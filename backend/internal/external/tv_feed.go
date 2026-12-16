@@ -137,7 +137,11 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			db = db.Where("a.position>0 AND a.duration>a.position").Order("a.played DESC")
 		}
 	} else {
-		db = db.Where(artReady)
+		if path == "media/search" {
+			db = db.Where(anyArt) // a poster grid: one image is enough
+		} else {
+			db = db.Where(artReady)
+		}
 		if series {
 			db = db.Where("t.season IS NOT NULL")
 		} else {
@@ -148,7 +152,8 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			if q == "" || len(q) > 256 {
 				return
 			}
-			db = db.Where("s.search AND instr(lower(t.title||' '||coalesce(d.actors,'')||' '||coalesce(d.directors,'')),lower(?))>0", q).Order("length(t.title)")
+			where, args := searchMatch(q, "t.title||' '||coalesce(d.name,'')", "coalesce(d.actors,'')||' '||coalesce(d.directors,'')")
+			db = db.Where("s.search AND "+where, args...).Order("length(t.title)")
 		}
 		if genre := c.Param("genre") + c.Query("genre"); genre != "" {
 			db = db.Where("instr(lower("+genreField+"),lower(?))>0", genre)

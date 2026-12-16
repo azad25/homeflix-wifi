@@ -36,6 +36,11 @@ const enrichPause = 250 * time.Millisecond
 // and appear once a match brings artwork.
 const artReady = "(coalesce(t.poster_path,'')!='' OR coalesce(d.poster,'')!='') AND (coalesce(t.banner_path,'')!='' OR coalesce(d.backdrop,'')!='')"
 
+// anyArt is enough for poster grids (the web library and search): a title
+// with a poster and no banner, or the other way round, still gets a tile.
+// Requiring both there hid every ISP title that TMDB had not matched yet.
+const anyArt = "(coalesce(t.poster_path,'')!='' OR coalesce(d.poster,'')!='' OR coalesce(t.banner_path,'')!='' OR coalesce(d.backdrop,'')!='')"
+
 func (s *service) enrichOne(resolve Enrich, now time.Time) time.Duration {
 	var row Item
 	q := s.db.Table("external_titles t").Select("t.*").Joins("JOIN external_sources s ON s.id=t.source_id").
