@@ -1,594 +1,422 @@
 "use client";
 
-import { TVGridSkeleton } from '@/components/tv/TVPage';
-import React, { useState, useEffect, useCallback } from "react";
-import { usePageTitle } from '@/hooks/usePageTitle';
-import { Search, Filter, X, Film, Tv, Star, Calendar, Clock, Grid, List, SortAsc, SortDesc } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Search, X } from "lucide-react";
 import Navbar from "../../components/Navbar";
-import RedLoader from "../../components/RedLoader";
 import { getApiUrl } from "../../lib/api";
-import { 
-  ScrollReveal, 
-  MagneticButton,
-  FloatingElement
-} from '@/components/scrollx';
+import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
-import { motion, AnimatePresence } from "framer-motion";
 
-interface SearchResult {
-  id: number;
+/*
+ * Netflix-style search, laid out like the TV app's search screen:
+ * a search field and a genre list on the left, a poster grid on the right.
+ * There is no on-screen keyboard: the field is a normal text box.
+ *
+ *   empty field  -> "Your Search Recommendations" (trending + newest films + newest shows)
+ *   typing       -> library results (episodes fold into their show), then TMDB titles
+ *   a genre      -> that genre's films and shows
+ */
+
+const GENRES = [
+  "Action", "Comedy", "Drama", "Thriller", "Science Fiction", "Horror", "Romance",
+  "Animation", "Crime", "Adventure", "Family", "Mystery", "Documentary",
+];
+
+const RECOMMENDATIONS = "Your Search Recommendations";
+const NEW_WINDOW_MS = 14 * 24 * 3600 * 1000;
+
+type Tile = {
+  key: string;
   title: string;
-  original_title?: string;
-  name?: string;
-  overview: string;
-  release_date?: string;
-  first_air_date?: string;
-  poster_path: string;
-  backdrop_path: string;
-  vote_average: number;
-  vote_count: number;
-  popularity: number;
-  media_type: "movie" | "tv";
-  adult: boolean;
-  genre_ids: number[];
-  type?: string;
-  year?: number;
-  duration?: number;
-  description?: string;
-  _source?: 'tmdb' | 'local';
-  genres?: Array<{ id: number; name: string }>;
-  quality?: string;
-  view_count?: number;
-  is_local?: boolean;
-}
+  href: string;
+  poster: string[];
+  caption: string;
+  badge?: string | null;
+};
 
-interface TMDBSearchResponse {
-  page: number;
-  results: SearchResult[];
-  total_pages: number;
-  total_results: number;
-}
+type Media = Record<string, any>;
+type Series = Record<string, any>;
 
-interface SearchFilters {
-  type: string;
-  rating: string;
-  year: string;
-  sortBy: string;
-  source: string;
-}
-
-export default function SearchPage() {
-  usePageTitle('Search');
-  const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
-  const [totalResults, setTotalResults] = useState(0);
-  const [showFilters, setShowFilters] = useState(false);
-  const [filters, setFilters] = useState<SearchFilters>({
-    type: "all",
-    rating: "all",
-    year: "all",
-    sortBy: "relevance",
-    source: "all"
+// ---------------------------------------------------------------- genre matching
+// Movie (TMDB) and series genre names differ ("Science Fiction" vs "Sci-Fi & Fantasy"),
+// so match on words and a few aliases, as the TV app does.
+const GENRE_GROUPS = [
+  ["science fiction", "sci fi", "scifi"],
+  ["war", "war & politics"],
+  ["action", "action & adventure"],
+  ["adventure", "action & adventure"],
+];
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9& ]/g, " ").replace(/\s+/g, " ").trim();
+const parts = (s: string) => norm(s).split(" & ").map((p) => p.trim()).filter(Boolean);
+const expand = (t: string) => new Set([t, ...GENRE_GROUPS.filter((g) => g.includes(t)).flat()]);
+function genreMatches(genre: string, names: string[]): boolean {
+  const g = norm(genre);
+  if (!g) return false;
+  const wanted = new Set<string>();
+  [g, ...parts(g)].forEach((t) => expand(t).forEach((w) => wanted.add(w)));
+  return names.some((raw) => {
+    const n = norm(raw);
+    return !!n && [n, ...parts(n)].some((p) => wanted.has(p));
   });
+}
 
-  // Get search query from URL on mount
+const genreNames = (m: Media): string[] => [
+  ...((m.genres || []) as any[]).map((g) => (typeof g === "string" ? g : g?.name)).filter(Boolean),
+  ...((m.genre_names || []) as string[]),
+];
+
+// ---------------------------------------------------------------- tiles
+const yearOf = (m: Media): number | null => {
+  if (m.year) return m.year;
+  const d = m.release_date || m.first_air_date;
+  const y = d ? new Date(d).getFullYear() : NaN;
+  return Number.isFinite(y) && y > 1900 ? y : null;
+};
+const rating = (r?: number) => (r && r > 0 ? `★ ${r.toFixed(1)}` : null);
+const isNew = (m: Media) => {
+  const t = m.created_at ? new Date(m.created_at).getTime() : NaN;
+  return Number.isFinite(t) && Date.now() - t < NEW_WINDOW_MS;
+};
+
+function movieTile(m: Media, api: string): Tile {
+  return {
+    key: `m-${m.id}`,
+    title: m.title,
+    href: `/movie/${m.id}`,
+    poster: [
+      m.poster_path ? `${api}/api/posters/${m.id}` : "",
+      m.poster_path && !String(m.poster_path).startsWith("/api/") ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : "",
+      `${api}/api/thumbnails/${m.id}`,
+    ].filter(Boolean),
+    caption: [yearOf(m), "Movie", rating(m.rating)].filter(Boolean).join(" · "),
+    badge: isNew(m) ? "Recently Added" : null,
+  };
+}
+
+function seriesTile(s: Series, api: string): Tile {
+  return {
+    key: `s-${s.id}`,
+    title: s.title,
+    href: `/tv-series/${s.id}`,
+    poster: [`${api}/api/series/${s.id}/poster`],
+    caption: [yearOf(s), "TV Show", rating(s.rating)].filter(Boolean).join(" · "),
+  };
+}
+
+function tmdbTile(r: Media): Tile {
+  const tv = r.media_type === "tv";
+  return {
+    key: `t-${r.media_type}-${r.id}`,
+    title: r.title || r.name,
+    href: `/tmdb-movie/${r.id}?type=${tv ? "tv" : "movie"}`,
+    poster: [r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : "", r.backdrop_path ? `https://image.tmdb.org/t/p/w342${r.backdrop_path}` : ""].filter(Boolean),
+    caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average)].filter(Boolean).join(" · "),
+  };
+}
+
+const uniq = (tiles: Tile[]) => {
+  const seen = new Set<string>();
+  return tiles.filter((t) => (seen.has(t.key) ? false : (seen.add(t.key), true)));
+};
+const titleKey = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const isEpisode = (m: Media) => m.series_id != null || m.type === "episode" || m.type === "tv" || m.type === "series";
+
+async function getJSON<T>(url: string, signal: AbortSignal, ms = 8000): Promise<T | null> {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) });
+    return r.ok ? ((await r.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- page
+export default function SearchPage() {
+  usePageTitle("Search");
+  const navigate = useNavigate();
+  const api = getApiUrl();
+  const input = useRef<HTMLInputElement>(null);
+
+  const [query, setQuery] = useState("");
+  const [genre, setGenre] = useState<string | null>(null);
+  const [series, setSeries] = useState<Series[]>([]);
+  const [movies, setMovies] = useState<Media[]>([]);
+  const [recommendations, setRecommendations] = useState<Tile[] | null>(null);
+  const [results, setResults] = useState<Tile[]>([]);
+  const [more, setMore] = useState<Tile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [done, setDone] = useState(false);
+
+  // A query in the address (?q=, from the nav bar) starts a search.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const queryParam = urlParams.get('q') || '';
-      if (queryParam) {
-        setSearchQuery(queryParam);
-        performSearch(queryParam);
-      }
-    }
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setQuery(q);
   }, []);
 
-  // Debounced search effect
+  // Keep the address in step with the field, without adding history entries.
   useEffect(() => {
-    if (searchQuery.trim()) {
-      const timeoutId = setTimeout(() => {
-        performSearch(searchQuery.trim());
-      }, 300);
-      
-      return () => clearTimeout(timeoutId);
-    } else {
-      setSearchResults([]);
-      setHasSearched(false);
-      setTotalResults(0);
-    }
-  }, [searchQuery, filters]);
+    const url = new URL(window.location.href);
+    if (query.trim()) url.searchParams.set("q", query.trim());
+    else url.searchParams.delete("q");
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [query]);
 
-  const performSearch = useCallback(async (query: string) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      setHasSearched(false);
-      setTotalResults(0);
-      return;
-    }
-
-    setLoading(true);
-    setHasSearched(true);
-
-    try {
-      const apiUrl = getApiUrl();
-      
-      // Search both local and TMDB in parallel
-      const [localResponse, tmdbResponse] = await Promise.allSettled([
-        fetch(`${apiUrl}/api/media/search?q=${encodeURIComponent(query)}`),
-        fetch(`${apiUrl}/api/tmdb/suggestions?q=${encodeURIComponent(query)}`)
+  // Recommendations, like the TV app: trending, then the newest films, then the newest shows.
+  useEffect(() => {
+    const ctl = new AbortController();
+    (async () => {
+      const [trending, latest, shows] = await Promise.all([
+        getJSON<Media[]>(`${api}/api/recommendations/trending?limit=30`, ctl.signal, 6000),
+        getJSON<Media[]>(`${api}/api/media/movies?limit=40`, ctl.signal),
+        getJSON<Series[]>(`${api}/api/series`, ctl.signal, 10000),
       ]);
+      if (ctl.signal.aborted) return;
+      const allShows = (Array.isArray(shows) ? shows : [])
+        .slice()
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+      const newest = (Array.isArray(latest) ? latest : [])
+        .slice()
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+      const seen = new Set<number>();
+      const films = [...(Array.isArray(trending) ? trending : []), ...newest].filter(
+        (m) => m && !isEpisode(m) && !seen.has(m.id) && (seen.add(m.id), true),
+      );
+      setSeries(allShows);
+      setMovies(films);
+      setRecommendations(uniq([...films.slice(0, 24).map((m) => movieTile(m, api)), ...allShows.slice(0, 8).map((s) => seriesTile(s, api))]));
+    })();
+    return () => ctl.abort();
+  }, [api]);
 
-      let combinedResults: SearchResult[] = [];
-
-      // Process local results
-      if (localResponse.status === 'fulfilled' && localResponse.value.ok) {
-        const localData = await localResponse.value.json();
-        if (Array.isArray(localData)) {
-          const localMapped: SearchResult[] = localData.map((item: any) => ({
-            id: item.id,
-            title: item.title,
-            name: item.title,
-            overview: item.description || item.long_desc || item.short_desc || '',
-            release_date: item.release_date || '',
-            first_air_date: item.first_air_date || '',
-            poster_path: item.poster_path ? `/api/posters/${item.id}` : '',
-            backdrop_path: item.backdrop_path ? `/api/backdrops/${item.id}` : '',
-            vote_average: item.rating || 0,
-            vote_count: item.vote_count || 0,
-            popularity: item.popularity || 0,
-            media_type: (item.type === 'tv' || item.type === 'series' || item.type === 'episode') ? 'tv' as const : 'movie' as const,
-            adult: false,
-            genre_ids: [],
-            type: item.type,
-            year: item.year,
-            duration: item.duration,
-            description: item.description,
-            _source: 'local' as const,
-            genres: item.genres || [],
-            quality: item.quality,
-            view_count: item.view_count || 0,
-            is_local: true
-          }));
-          combinedResults = [...localMapped];
-        }
+  // Typing: library search (debounced), shows matched by title, then TMDB titles not in the library.
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || genre) return;
+    const ctl = new AbortController();
+    setLoading(true);
+    setDone(false);
+    const timer = setTimeout(async () => {
+      const [found, tmdb] = await Promise.all([
+        getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=40`, ctl.signal),
+        getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000),
+      ]);
+      if (ctl.signal.aborted) return;
+      const lower = q.toLowerCase();
+      const shows = series.filter((s) => (s.title || "").toLowerCase().includes(lower));
+      const library: Tile[] = [...shows.map((s) => seriesTile(s, api))];
+      for (const m of Array.isArray(found) ? found : []) {
+        if (isEpisode(m)) {
+          const show = series.find((s) => s.id === m.series_id);
+          if (show) library.push(seriesTile(show, api));
+        } else library.push(movieTile(m, api));
       }
-
-      // Process TMDB results
-      if (tmdbResponse.status === 'fulfilled' && tmdbResponse.value.ok) {
-        const tmdbData = await tmdbResponse.value.json();
-        const tmdbResults = tmdbData.results || [];
-        
-        // Filter out TMDB results that are already in local results
-        const localTitles = new Set(combinedResults.map(r => `${r.title.toLowerCase()}-${r.media_type}`));
-        
-        const newTmdbResults = tmdbResults.filter((item: any) => 
-          !localTitles.has(`${item.title.toLowerCase()}-${item.media_type}`)
-        ).map((item: any) => ({
-          ...item,
-          _source: 'tmdb' as const,
-          is_local: false
-        }));
-        
-        combinedResults = [...combinedResults, ...newTmdbResults];
-      }
-
-      // Apply filters
-      const filteredResults = applyFilters(combinedResults);
-      
-      // Sort results
-      const sortedResults = sortResults(filteredResults);
-
-      setSearchResults(sortedResults);
-      setTotalResults(sortedResults.length);
-      
-      console.log(`🔍 Search returned ${combinedResults.length} total results for "${query}"`);
-      
-    } catch (error) {
-      console.error("Error performing search:", error);
-      setSearchResults([]);
-      setTotalResults(0);
-    } finally {
+      const local = uniq(library);
+      const have = new Set(local.map((t) => titleKey(t.title)));
+      const fromTmdb = uniq((tmdb?.results || []).filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile));
+      setResults(local);
+      setMore(fromTmdb);
       setLoading(false);
-    }
-  }, [filters]);
+      setDone(true);
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [query, genre, series, api]);
 
-  const applyFilters = useCallback((results: SearchResult[]) => {
-    return results.filter(result => {
-      // Type filter
-      if (filters.type !== 'all' && result.media_type !== filters.type) {
-        return false;
-      }
+  // A genre: the server's films in that genre (or, if it sends none, the films
+  // already loaded) and the shows whose genres match.
+  useEffect(() => {
+    if (!genre) return;
+    const ctl = new AbortController();
+    setLoading(true);
+    setDone(false);
+    (async () => {
+      const found = await getJSON<Media[]>(`${api}/api/media/genre/${encodeURIComponent(genre)}?limit=40`, ctl.signal);
+      if (ctl.signal.aborted) return;
+      const fromServer = (Array.isArray(found) ? found : []).filter((m) => !isEpisode(m));
+      const films = fromServer.length ? fromServer : movies.filter((m) => genreMatches(genre, genreNames(m)));
+      const shows = series.filter((s) => genreMatches(genre, genreNames(s)));
+      setResults(uniq([...films.map((m) => movieTile(m, api)), ...shows.map((s) => seriesTile(s, api))]));
+      setMore([]);
+      setLoading(false);
+      setDone(true);
+    })();
+    return () => ctl.abort();
+  }, [genre, movies, series, api]);
 
-      // Source filter
-      if (filters.source !== 'all' && result._source !== filters.source) {
-        return false;
-      }
+  const type = useCallback((value: string) => {
+    setGenre(null);
+    setQuery(value);
+  }, []);
+  const pickGenre = useCallback((g: string) => {
+    setQuery("");
+    setGenre((current) => (current === g ? null : g));
+  }, []);
+  const clear = useCallback(() => {
+    setQuery("");
+    setGenre(null);
+    input.current?.focus();
+  }, []);
 
-      // Rating filter
-      if (filters.rating !== 'all') {
-        const minRating = parseFloat(filters.rating);
-        if (result.vote_average < minRating) {
-          return false;
-        }
-      }
+  const q = query.trim();
+  const browsing = !q && !genre;
+  const tiles = browsing ? recommendations || [] : results;
+  const busy = browsing ? recommendations === null : loading || !done;
 
-      // Year filter
-      if (filters.year !== 'all') {
-        const releaseYear = result.release_date ? new Date(result.release_date).getFullYear() : 
-                           result.first_air_date ? new Date(result.first_air_date).getFullYear() : 
-                           result.year;
-        if (releaseYear !== parseInt(filters.year)) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [filters]);
-
-  const sortResults = useCallback((results: SearchResult[]) => {
-    return [...results].sort((a, b) => {
-      switch (filters.sortBy) {
-        case 'title':
-          return a.title.localeCompare(b.title);
-        case 'rating':
-          return (b.vote_average || 0) - (a.vote_average || 0);
-        case 'year':
-          const yearA = a.release_date ? new Date(a.release_date).getFullYear() : 
-                      a.first_air_date ? new Date(a.first_air_date).getFullYear() : 
-                      a.year || 0;
-          const yearB = b.release_date ? new Date(b.release_date).getFullYear() : 
-                      b.first_air_date ? new Date(b.first_air_date).getFullYear() : 
-                      b.year || 0;
-          return yearB - yearA;
-        case 'popularity':
-          return (b.popularity || 0) - (a.popularity || 0);
-        case 'views':
-          return (b.view_count || 0) - (a.view_count || 0);
-        case 'relevance':
-        default:
-          // Local results first, then by popularity/rating
-          if (a._source === 'local' && b._source !== 'local') return -1;
-          if (a._source !== 'local' && b._source === 'local') return 1;
-          return (b.popularity || 0) - (a.popularity || 0) || 
-                 (b.vote_average || 0) - (a.vote_average || 0);
-      }
-    });
-  }, [filters.sortBy]);
-
-  const handleResultClick = (result: SearchResult) => {
-    if (result._source === 'local') {
-      // Navigate to local content page
-      if (result.media_type === 'movie') {
-        navigate.push(`/movie/${result.id}`);
-      } else {
-        // For TV series, use series_id if available, otherwise use id
-        const seriesId = (result as any).series_id || result.id;
-        navigate.push(`/tv-series/${seriesId}`);
-      }
-    } else {
-      // Navigate to TMDB content page
-      navigate.push(`/tmdb-movie/${result.id}?type=${result.media_type}`);
-    }
-  };
-
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
-    performSearch(query);
-  };
-
-  const clearFilters = () => {
-    setFilters({
-      type: "all",
-      rating: "all",
-      year: "all",
-      sortBy: "relevance",
-      source: "all"
-    });
-  };
-
-  const getPosterUrl = (result: SearchResult) => {
-    const apiUrl = getApiUrl();
-    
-    // Handle local API poster paths
-    if (result._source === 'local') {
-      // For TV series, use the series poster endpoint (same as TV series page)
-      if (result.media_type === 'tv' || result.type === 'tv' || result.type === 'series' || result.type === 'episode') {
-        const seriesId = (result as any).series_id || result.id;
-        return `${apiUrl}/api/series/${seriesId}/poster`;
-      }
-      
-      // For movies, use the existing poster path logic
-      if (result.poster_path) {
-        if (result.poster_path.startsWith('/api/')) {
-          return `${apiUrl}${result.poster_path}`;
-        }
-        return result.poster_path;
-      }
-    }
-    
-    // Handle TMDB poster paths
-    if (result.poster_path) {
-      return `https://image.tmdb.org/t/p/w500${result.poster_path}`;
-    }
-    
-    // Fallback to backdrop if available
-    if (result.backdrop_path) {
-      if (result._source === 'local' && result.backdrop_path.startsWith('/api/')) {
-        return `${apiUrl}${result.backdrop_path}`;
-      }
-      return `https://image.tmdb.org/t/p/w500${result.backdrop_path}`;
-    }
-    
-    // Default placeholder
-    return 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgdmlld0JveD0iMCAwIDMwMCA0NTAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIzMDAiIGhlaWdodD0iNDUwIiBmaWxsPSIjMzc0MTUxIi8+CjxwYXRoIGQ9Ik0xNTAgMjAwQzE4Ny4yNzkgMjAwIDIxOCAxNjkuMjc5IDIxOCAxMzJDMjE4IDk0LjcyMDggMTg3LjI3OSA2NCAxNTAgNjRDMTEyLjcyMSA2NCA4MiA5NC43MjA4IDgyIDEzMkM4MiAxNjkuMjc5IDExMi43MjEgMjAwIDE1MCAyMDBaIiBmaWxsPSIjNkI3Mjg4Ii8+CjxwYXRoIGQ9Ik04MiAyNzZDODIgMjM4LjY4IDExMi42OCAyMDggMTUwIDIwOEgxNTBDMTg3LjMyIDIwOCAyMTggMjM4LjY4IDIxOCAyNzZWMzUwSDgyVjI3NloiIGZpbGw9IiM2QjcyODgiLz4KPHN2Zz4K';
-  };
-
-  const formatDate = (dateString?: string | null): string => {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    const year = date.getFullYear();
-    return isNaN(year) ? '' : year.toString();
-  };
-
-  const activeFiltersCount = Object.values(filters).filter(value => 
-    value !== "all" && value !== "relevance"
-  ).length;
+  const nothing = !browsing && done && !tiles.length && !more.length;
+  const title = browsing ? RECOMMENDATIONS : genre ? (nothing ? `Nothing in ${genre} yet` : genre) : nothing ? `No results for “${q}”` : `Results for “${q}”`;
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <Navbar onSearch={handleSearch} />
+      <Navbar onSearch={type} />
 
-      {/* Main Content Container */}
-      <div className="relative bg-black min-h-screen pt-24">
-        <div className="container mx-auto px-4 py-8 max-w-7xl">
-          {/* Search Header */}
-          <div className="mb-8">
-            <div className="mb-8">
-              <h1 className="mb-5 text-[34px] font-bold tracking-[-0.03em] text-white md:text-5xl">Search</h1>
-
-              {/* Search Bar */}
-              <div className="relative max-w-3xl">
-                <Search className="pointer-events-none absolute left-5 top-1/2 z-10 h-5 w-5 -translate-y-1/2 text-white/50" />
-                <input
-                  type="search"
-                  autoFocus
-                  placeholder="Movies, TV shows, genres…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value || '')}
-                  aria-label="Search"
-                  className="w-full rounded-2xl border border-white/10 bg-white/[0.08] py-4 pl-14 pr-5 text-lg text-white placeholder-white/40 backdrop-blur-xl transition-colors focus:border-white/40 focus:bg-white/[0.12] focus:outline-none md:text-xl"
-                />
-              </div>
-            </div>
-
-            {/* Filter Controls */}
-            <div className="mb-8 flex flex-wrap gap-3">
+      <div className="mx-auto flex max-w-[1800px] flex-col gap-6 px-4 pb-24 pt-24 md:flex-row md:gap-10 md:px-10 md:pt-28">
+        {/* ------------------------------------------------ search field + genres */}
+        <aside className="md:sticky md:top-28 md:h-[calc(100vh-8rem)] md:w-[280px] md:shrink-0 md:overflow-y-auto">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-white/45" />
+            <input
+              ref={input}
+              type="search"
+              autoFocus
+              enterKeyHint="search"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => type(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") clear();
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+              placeholder="Search movies & shows"
+              aria-label="Search movies and shows"
+              className="h-11 w-full rounded-md border border-white/10 bg-[#1b1b1d] pl-10 pr-10 text-[15px] text-white placeholder-white/45 outline-none transition-colors focus:border-white/60 focus:bg-[#232326] [&::-webkit-search-cancel-button]:hidden"
+            />
+            {(query || genre) && (
               <button
                 type="button"
-                onClick={() => setShowFilters(!showFilters)}
-                aria-expanded={showFilters}
-                className={`tv-btn ${showFilters ? 'tv-btn-primary' : 'tv-btn-secondary'}`}
+                onClick={clear}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
               >
-                <Filter className="h-4 w-4" />
-                Filters
-                {activeFiltersCount > 0 && (
-                  <span className={`rounded-full px-1.5 text-xs font-bold leading-5 ${showFilters ? 'bg-black/10' : 'bg-white/20'}`}>
-                    {activeFiltersCount}
-                  </span>
-                )}
+                <X className="h-4 w-4" />
               </button>
-
-              {activeFiltersCount > 0 && (
-                <button type="button" onClick={clearFilters} className="tv-btn tv-btn-secondary">
-                  <X className="h-4 w-4" />
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {/* Advanced Filters */}
-            {showFilters && (
-              <ScrollReveal direction="up" delay={0.2}>
-                <div className="bg-black/50 backdrop-blur-md p-8 rounded-2xl border border-white/20 max-w-4xl mx-auto">
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {/* Type Filter */}
-                    <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Content Type</label>
-                      <select
-                        value={filters.type}
-                        onChange={(e) => setFilters(prev => ({ ...prev, type: e.target.value }))}
-                        className="w-full bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white px-4 py-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-white/40"
-                      >
-                        <option value="all">All Types</option>
-                        <option value="movie">Movies Only</option>
-                        <option value="tv">TV Shows Only</option>
-                      </select>
-                    </div>
-
-                    {/* Source Filter */}
-                    <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Source</label>
-                      <select
-                        value={filters.source}
-                        onChange={(e) => setFilters(prev => ({ ...prev, source: e.target.value }))}
-                        className="w-full bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white px-4 py-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-white/40"
-                      >
-                        <option value="all">All Sources</option>
-                        <option value="local">Local Library</option>
-                        <option value="tmdb">TMDB Database</option>
-                      </select>
-                    </div>
-
-                    {/* Rating Filter */}
-                    <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Min Rating</label>
-                      <select
-                        value={filters.rating}
-                        onChange={(e) => setFilters(prev => ({ ...prev, rating: e.target.value }))}
-                        className="w-full bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white px-4 py-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-white/40"
-                      >
-                        <option value="all">Any Rating</option>
-                        <option value="7">7+ Stars</option>
-                        <option value="8">8+ Stars</option>
-                        <option value="9">9+ Stars</option>
-                      </select>
-                    </div>
-
-                    {/* Year Filter */}
-                    <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Release Year</label>
-                      <select
-                        value={filters.year}
-                        onChange={(e) => setFilters(prev => ({ ...prev, year: e.target.value }))}
-                        className="w-full bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white px-4 py-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-white/40"
-                      >
-                        <option value="all">Any Year</option>
-                        <option value="2024">2024</option>
-                        <option value="2023">2023</option>
-                        <option value="2022">2022</option>
-                        <option value="2021">2021</option>
-                        <option value="2020">2020</option>
-                        <option value="2019">2019</option>
-                        <option value="2018">2018</option>
-                      </select>
-                    </div>
-
-                    {/* Sort Filter */}
-                    <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Sort By</label>
-                      <select
-                        value={filters.sortBy}
-                        onChange={(e) => setFilters(prev => ({ ...prev, sortBy: e.target.value }))}
-                        className="w-full bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white px-4 py-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-white/40"
-                      >
-                        <option value="relevance">Most Relevant</option>
-                        <option value="popularity">Most Popular</option>
-                        <option value="title">Title A-Z</option>
-                        <option value="rating">Highest Rated</option>
-                        <option value="year">Newest First</option>
-                        <option value="views">Most Viewed</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              </ScrollReveal>
             )}
           </div>
 
-          {/* Results Section */}
-          <div className="flex-1 min-w-0">
-            {loading ? (
-              <TVGridSkeleton count={12} />
-            ) : hasSearched ? (
-              <div>
-                {/* Results Header */}
-                <div className="mb-6">
-                  <p className="text-[15px] text-[var(--tv-text-secondary)]">
-                    {totalResults} result{totalResults !== 1 ? 's' : ''} 
-                    {searchQuery && ` for "${searchQuery}"`}
-                  </p>
-                </div>
-
-                {/* Results Display */}
-                {searchResults.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                    {searchResults.map((result) => {
-                      const d = result.release_date || result.first_air_date;
-                      const y = result.year || (d ? new Date(d).getFullYear() : null);
-                      const isTv = result.media_type !== 'movie';
-                      return (
-                        <SearchResultCard
-                          key={`${result._source}-${result.media_type}-${result.id}`}
-                          title={result.title}
-                          src={getPosterUrl(result)}
-                          fallbacks={[
-                            result._source === 'local' && result.poster_path ? `https://image.tmdb.org/t/p/w500${result.poster_path}` : null,
-                            result._source === 'local' ? `${getApiUrl()}/api/thumbnails/${result.id}` : null,
-                          ]}
-                          caption={[Number.isFinite(y) ? y : null, isTv ? 'TV Show' : 'Movie', result.vote_average > 0 ? `★ ${result.vote_average.toFixed(1)}` : null].filter(Boolean).join(' · ')}
-                          badge={result._source === 'local' ? 'In Library' : null}
-                          onSelect={() => handleResultClick(result)}
-                        />
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="text-center py-16">
-                    <FloatingElement>
-                      <Search className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                    </FloatingElement>
-                    <h3 className="text-2xl text-white mb-4">No results found</h3>
-                    <p className="text-gray-400 mb-8">
-                      {searchQuery 
-                        ? `No results for "${searchQuery}". Try different search terms or adjust your filters.`
-                        : "Try adjusting your search terms or filters"
-                      }
-                    </p>
-                    <button type="button" onClick={clearFilters} className="tv-btn tv-btn-primary">
-                      Clear Filters
+          <nav aria-label="Genres" className="mt-4 md:mt-5">
+            <ul className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:block md:space-y-0.5 md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
+              {GENRES.map((g) => {
+                const selected = genre === g;
+                return (
+                  <li key={g} className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => pickGenre(g)}
+                      aria-pressed={selected}
+                      className={[
+                        "whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors md:w-full md:rounded md:border-0 md:px-3 md:py-2 md:text-left md:text-[17px]",
+                        "outline-none focus-visible:bg-white focus-visible:text-black md:hover:bg-white md:hover:text-black",
+                        selected
+                          ? "border-white bg-white font-semibold text-black md:bg-transparent md:text-white"
+                          : "border-white/15 text-white/65 hover:text-white",
+                      ].join(" ")}
+                    >
+                      {g}
                     </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-center py-16">
-                <FloatingElement>
-                  <Search className="w-20 h-20 text-gray-600 mx-auto mb-6" />
-                </FloatingElement>
-                <h3 className="text-3xl text-white mb-4">Search Your Library</h3>
-                <p className="text-gray-400 text-lg max-w-md mx-auto">
-                  Enter a search term above to discover movies and TV shows in your collection and from TMDB
-                </p>
-              </div>
-            )}
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </aside>
+
+        {/* ------------------------------------------------ results */}
+        <main className="min-w-0 flex-1">
+          <div className="flex items-center gap-3.5">
+            <h1 className="text-xl font-semibold text-white md:text-2xl" aria-live="polite">{title}</h1>
+            {busy && <span className="h-5 w-5 animate-spin rounded-full border-[3px] border-[#e50914] border-t-transparent" aria-label="Loading" />}
           </div>
-        </div>
+
+          {busy && !tiles.length ? (
+            <PosterGrid>
+              {Array.from({ length: 18 }, (_, i) => (
+                <div key={i} className="aspect-[2/3] animate-pulse rounded-md bg-white/[0.06]" />
+              ))}
+            </PosterGrid>
+          ) : nothing ? (
+            <p className="mt-4 max-w-md text-[15px] text-white/55">
+              {genre ? "Try another genre, or search for a title." : "Check the spelling, or try a title, an actor or a genre."}
+            </p>
+          ) : (
+            <PosterGrid>
+              {tiles.map((t) => (
+                <ResultTile key={t.key} tile={t} onOpen={() => navigate.push(t.href)} />
+              ))}
+            </PosterGrid>
+          )}
+
+
+          {more.length > 0 && (
+            <section className="mt-12">
+              <h2 className="text-lg font-semibold text-white md:text-xl">More Titles from TMDB</h2>
+              <p className="mt-1 text-sm text-white/50">Not in your library yet</p>
+              <PosterGrid>
+                {more.map((t) => (
+                  <ResultTile key={t.key} tile={t} onOpen={() => navigate.push(t.href)} />
+                ))}
+              </PosterGrid>
+            </section>
+          )}
+        </main>
       </div>
     </div>
   );
 }
 
-/** Apple TV poster result. Image fallbacks are tried in order without
- * touching the DOM directly (the old card overwrote innerHTML on error). */
-function SearchResultCard({ title, src, fallbacks, caption, badge, onSelect }: {
-  title: string;
-  src: string;
-  fallbacks: (string | null)[];
-  caption: string;
-  badge?: string | null;
-  onSelect: () => void;
-}) {
-  const chain = React.useMemo(() => [src, ...fallbacks].filter(Boolean) as string[], [src, fallbacks]);
-  const [idx, setIdx] = useState(0);
-  const current = chain[idx];
+function PosterGrid({ children }: { children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onSelect} className="tv-card-group block w-full text-left outline-none" aria-label={title}>
-      <div className="tv-card aspect-[2/3] w-full">
-        {current ? (
-          <img
-            src={current}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setIdx((i) => i + 1)}
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-zinc-800 to-zinc-900 p-3 text-center">
-            <span className="text-3xl font-bold text-white/30">{title?.charAt(0)?.toUpperCase() || '?'}</span>
-            <span className="line-clamp-2 text-xs font-semibold text-white/60">{title}</span>
-          </div>
-        )}
-        {badge && (
-          <span className="absolute left-2 top-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">{badge}</span>
-        )}
+    <div className="mt-4 grid grid-cols-3 gap-x-2.5 gap-y-3.5 sm:grid-cols-4 md:gap-x-3 lg:grid-cols-5 2xl:grid-cols-6">
+      {children}
+    </div>
+  );
+}
+
+/** Poster tile like the TV app's: grows a little and gets a white ring on
+ * hover or keyboard focus, and shows the title over the bottom of the art. */
+function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
+  const [idx, setIdx] = useState(0);
+  const src = tile.poster[idx];
+  return (
+    <a
+      href={tile.href}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen();
+      }}
+      aria-label={[tile.title, tile.caption].filter(Boolean).join(", ")}
+      title={tile.title}
+      className="group relative block aspect-[2/3] overflow-hidden rounded-md bg-[#1b1b1d] outline-none ring-white transition-transform duration-200 ease-out hover:z-10 hover:scale-[1.06] hover:ring-[3px] focus-visible:z-10 focus-visible:scale-[1.06] focus-visible:ring-[3px]"
+    >
+      {src ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setIdx((i) => i + 1)} className="absolute inset-0 h-full w-full object-cover" />
+      ) : (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-zinc-800 to-zinc-900 p-3 text-center">
+          <span className="text-3xl font-bold text-white/30">{tile.title?.charAt(0)?.toUpperCase() || "?"}</span>
+          <span className="line-clamp-2 text-xs font-semibold text-white/60">{tile.title}</span>
+        </div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-2 pt-8 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
+        <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-white">{tile.title}</p>
+        {tile.caption && <p className="mt-0.5 truncate text-[11px] text-white/70">{tile.caption}</p>}
       </div>
-      <p className="mt-2.5 truncate text-[14px] font-semibold text-[var(--tv-text)]">{title}</p>
-      {caption && <p className="tv-caption mt-0.5 truncate">{caption}</p>}
-    </button>
+      {tile.badge && (
+        <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[3px] bg-[#e50914] px-1.5 py-0.5 text-[10px] font-bold text-white transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+          {tile.badge}
+        </span>
+      )}
+    </a>
   );
 }
