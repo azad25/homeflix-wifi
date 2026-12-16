@@ -51,6 +51,24 @@ func TestMixLimitsDedupesAndDropsArtlessSlides(t *testing.T) {
 	}
 }
 
+func TestInterleaveTakesTurnsAndSkipsEmptyLists(t *testing.T) {
+	ispNew := []Item{it("isp:1", false), it("isp:2", false)}
+	ispHot := []Item{it("isp:2", false), it("isp:3", false), it("isp:4", false)}
+	arrivals := []Item{it("n1", true)}
+	upcoming := []Item{it("u1", true), it("u2", true)}
+	// One from each list per round; a title already shown (isp:2) is skipped.
+	eq(t, keys(Interleave(10, ispNew, ispHot, arrivals, upcoming)),
+		[]string{"isp:1", "isp:2", "n1", "u1", "isp:3", "u2", "isp:4"})
+	eq(t, keys(Interleave(3, ispNew, ispHot, arrivals, upcoming)), []string{"isp:1", "isp:2", "n1"})
+	// Without ISP titles the order is the same as Mix.
+	a := []Item{it("n1", false), it("n2", true), it("n3", true)}
+	u := []Item{it("u1", true), it("u2", false)}
+	eq(t, keys(Interleave(10, nil, nil, a, u)), keys(Mix(a, u, 10)))
+	if got := Interleave(5); got == nil || len(got) != 0 {
+		t.Fatal("no lists must give an empty (non-nil) list")
+	}
+}
+
 func TestHighlightSkipsStudioCards(t *testing.T) {
 	if s, l := Highlight(150); s != 12 || l != 30 {
 		t.Fatalf("2.5 min trailer: got start %v len %v", s, l)

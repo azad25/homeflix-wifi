@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/services"
 	"homeflix-backend/internal/services/comingsoon"
@@ -19,8 +20,11 @@ import (
 //
 // The TV app's idle screen saver: trailers of upcoming movies and series
 // (Coming Soon) mixed with preview clips of movies recently added to the
-// library, each with its backdrop, poster and title logo. Slides with a video
-// come first; the rest show their art. cs may be nil (no TMDB key).
+// library, each with its backdrop, poster and title logo. For the Android TV
+// app the ISP catalog adds its newest and trending titles (see
+// external.ScreensaverFeed); those slides show their art. Lists take turns:
+// ISP new, ISP trending, library new, coming soon. Slides with a video come
+// first within each list. cs may be nil (no TMDB key).
 func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := 24
@@ -48,8 +52,22 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService)
 			}
 		}
 
+		// Set by the ISP catalog for the Android TV app.
+		var ispNew, ispTrending []screensaver.Item
+		if v, ok := c.Get("ispScreensaver"); ok {
+			if feed, ok := v.(external.ScreensaverFeed); ok {
+				for _, t := range feed.New {
+					ispNew = append(ispNew, screensaverISP(t, false))
+				}
+				for _, t := range feed.Trending {
+					ispTrending = append(ispTrending, screensaverISP(t, true))
+				}
+			}
+		}
+
 		c.Header("Cache-Control", "no-cache")
-		c.JSON(http.StatusOK, gin.H{"items": screensaver.Mix(arrivals, upcoming, limit)})
+		c.Writer.Header().Add("Vary", "User-Agent")
+		c.JSON(http.StatusOK, gin.H{"items": screensaver.Interleave(limit, ispNew, ispTrending, arrivals, upcoming)})
 	}
 }
 
@@ -91,6 +109,30 @@ func screensaverArrival(m models.Media) screensaver.Item {
 	// Same rule as the TV app's tiles: a movie with a preview has a clip to play.
 	if strings.TrimSpace(m.PreviewClipPath) != "" || strings.TrimSpace(m.PreviewPath) != "" {
 		it.VideoURL = fmt.Sprintf("/api/preview-clips/%d", m.ID)
+	}
+	return it
+}
+
+// screensaverISP is an ISP title as a "new" slide, so the TV app shows it like
+// a library arrival. A movie the source plays from the local copy keeps the
+// local key, so it isn't shown twice.
+func screensaverISP(t external.ScreensaverTitle, trending bool) screensaver.Item {
+	key := "isp:" + strconv.FormatUint(uint64(t.ID), 10)
+	if t.Local {
+		key = "new:" + strconv.FormatUint(uint64(t.ID), 10)
+	}
+	mediaType := "movie"
+	if t.Type == "series" {
+		mediaType = "tv"
+	}
+	it := screensaver.Item{
+		Key: key, Kind: screensaver.KindNew, MediaType: mediaType, MediaID: t.ID, TMDBID: t.TMDB,
+		Title: strings.TrimSpace(t.Title), Overview: strings.TrimSpace(t.Overview), Year: t.Year, Rating: t.Rating,
+		Genres: firstN(t.Genres, 3), PosterURL: t.Poster, BackdropURL: t.Backdrop, LogoURL: t.Logo,
+		ISP: true, Trending: trending,
+	}
+	if t.Added > 0 {
+		it.AddedAt = time.Unix(t.Added, 0).UTC().Format(time.RFC3339)
 	}
 	return it
 }

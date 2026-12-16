@@ -28,7 +28,8 @@ title logo and the HomeFlix logo.
       "backdrop_url": "/api/backdrops/812",
       "logo_url": "/api/logos/812.png",
       "video_url": "/api/preview-clips/812",
-      "video_start": 12, "video_duration": 30       // trailers: play a 30 s highlight
+      "video_start": 12, "video_duration": 30,      // trailers: play a 30 s highlight
+      "isp": true, "trending": true                 // ISP titles only (see below)
     }
   ]
 }
@@ -39,8 +40,24 @@ title logo and the HomeFlix logo.
 - **Coming soon**: the Coming Soon lineup (docs/COMING_SOON.md). `video_url` is the
   downloaded trailer once its state is `ready`. Trailers start past the studio cards
   (`video_start`) and play about 30 seconds (`video_duration`).
-- Order: new and coming soon alternate, new first; slides with a video come before
-  slides that only have art. Slides with no art at all are left out.
+- **ISP new and trending** (Android TV app only, when the ISP catalog is set up): titles
+  from published sources with "Include in TV feed" on, and with artwork, as the TV lists
+  show them (best encode of a movie, one slide per series).
+  - *New*: the newest additions, in the order of the TV "Recently added" row (day added,
+    then year, then newest); a series counts from its latest episode. Up to 12 movies and
+    12 series, newest first.
+  - *Trending*: the titles that compete for the TV Top 10 (`/api/charts/top10`): what the
+    household played most recently, then the best rated. Up to 12 movies and 12 series,
+    taking turns. These carry `"trending": true`.
+  - Both are `kind: "new"`, so apps that only know `new | coming_soon` show them as new
+    arrivals. They carry `"isp": true`; `media_id` is the ID the TV app's lists use
+    (a virtual ISP ID, or the local movie when the source prefers local copies, whose
+    key is then `new:<id>` so it isn't shown twice). Their key is otherwise `isp:<id>`.
+    They have no `video_url` yet, so they show their backdrop and logo.
+- Order: the lists take turns, one slide each: ISP new, ISP trending, library new,
+  coming soon. Within each list, slides with a video come before slides that only have
+  art. A title already shown is skipped. Slides with no art at all are left out.
+  Without ISP titles, new and coming soon alternate, new first, as before.
 - URLs are server-relative (`/api/...`) or absolute TMDB image URLs.
 
 ## Title logos for Coming Soon

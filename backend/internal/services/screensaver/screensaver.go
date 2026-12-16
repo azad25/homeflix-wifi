@@ -37,6 +37,11 @@ type Item struct {
 	// skip their studio cards and play a highlight instead of the whole thing.
 	VideoStart    float64 `json:"video_start,omitempty"`
 	VideoDuration float64 `json:"video_duration,omitempty"`
+	// Set on titles from the ISP catalog. Trending: picked because it is
+	// being watched or rated highly, not because it is new. Both are kind
+	// "new" so apps that only know new | coming_soon show them as before.
+	ISP      bool `json:"isp,omitempty"`
+	Trending bool `json:"trending,omitempty"`
 }
 
 // HasVideo reports whether the slide can play a clip (else the app shows its art).
@@ -64,24 +69,31 @@ func Highlight(duration float64) (start, length float64) {
 // video before still-only ones in each list, and keeps at most [limit] slides.
 // Duplicate keys and slides with no art at all are dropped.
 func Mix(arrivals, upcoming []Item, limit int) []Item {
+	return Interleave(limit, arrivals, upcoming)
+}
+
+// Interleave takes one slide from each list in turn, in the order given,
+// with slides that have a video before still-only ones in each list, and
+// keeps at most [limit] slides. A key already shown is skipped, and
+// slides with no art at all are dropped. Empty lists are skipped.
+func Interleave(limit int, lists ...[]Item) []Item {
 	if limit <= 0 {
 		return []Item{}
 	}
-	a, u := videoFirst(usable(arrivals)), videoFirst(usable(upcoming))
+	ordered := make([][]Item, len(lists))
+	longest := 0
+	for i, l := range lists {
+		ordered[i] = videoFirst(usable(l))
+		longest = max(longest, len(ordered[i]))
+	}
 	out := make([]Item, 0, limit)
 	seen := map[string]bool{}
-	add := func(it Item) {
-		if len(out) < limit && !seen[it.Key] {
-			seen[it.Key] = true
-			out = append(out, it)
-		}
-	}
-	for i := 0; i < len(a) || i < len(u); i++ {
-		if i < len(a) {
-			add(a[i])
-		}
-		if i < len(u) {
-			add(u[i])
+	for i := 0; i < longest && len(out) < limit; i++ {
+		for _, l := range ordered {
+			if i < len(l) && len(out) < limit && !seen[l[i].Key] {
+				seen[l[i].Key] = true
+				out = append(out, l[i])
+			}
 		}
 	}
 	return out

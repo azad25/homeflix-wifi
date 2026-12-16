@@ -127,6 +127,13 @@ func (b tvBridge) handle(c *gin.Context) {
 		}
 		return
 	}
+	if c.Request.Method == "GET" && tv && path == "screensaver" {
+		// New and trending ISP titles join the TV screen saver's slides.
+		if b.service != nil && b.available(c, 0) {
+			c.Set("ispScreensaver", b.screensaver(c))
+		}
+		return
+	}
 	if c.Request.Method == "GET" && (tv && tvFeed(path) || !tv && webFeed(path)) {
 		if b.service != nil && b.available(c, 0) {
 			b.feed(c, path, tv)
