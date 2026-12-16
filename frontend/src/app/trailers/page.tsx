@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -7,7 +8,6 @@ import {
   Volume2,
   VolumeX,
   Star,
-  Info,
   ChevronLeft,
   ChevronRight,
   X,
@@ -692,17 +692,23 @@ export default function TrailersPage() {
                     transition={{ duration: 0.4, ease: "easeOut" }}
                     className="max-w-2xl"
                   >
-                    {activeMovie.logoUrl ? (
-                      <img
-                        src={activeMovie.logoUrl}
-                        alt={activeMovie.title}
-                        className="mb-5 max-h-20 w-auto max-w-[78%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
-                      />
-                    ) : (
-                      <h1 className="mb-4 text-4xl font-black leading-[1.05] tracking-tight drop-shadow-lg md:text-6xl">
-                        {activeMovie.title}
-                      </h1>
-                    )}
+                    <Link
+                      href={`/tmdb-movie/${activeMovie.id}?type=movie`}
+                      title={`More about ${activeMovie.title}`}
+                      className="block w-fit rounded-md transition hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      {activeMovie.logoUrl ? (
+                        <img
+                          src={activeMovie.logoUrl}
+                          alt={activeMovie.title}
+                          className="mb-5 max-h-20 w-auto max-w-[78%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
+                        />
+                      ) : (
+                        <h1 className="mb-4 text-4xl font-black leading-[1.05] tracking-tight drop-shadow-lg md:text-6xl">
+                          {activeMovie.title}
+                        </h1>
+                      )}
+                    </Link>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-white/85">
                       {isUpcoming(activeMovie.release_date) ? (
@@ -735,14 +741,8 @@ export default function TrailersPage() {
                       </p>
                     )}
 
+                    {(activeMovie.local || activeMovie.isp) && (
                     <div className="mt-6 flex flex-wrap items-center gap-3">
-                      <button
-                        onClick={() => openPlayer(activeMovie, activeVideo?.key)}
-                        className="inline-flex items-center gap-2 rounded-md bg-white px-6 py-3 text-base font-bold text-black transition hover:bg-white/85"
-                      >
-                        <Play className="h-5 w-5 fill-black" />
-                        Watch Trailer
-                      </button>
                       {activeMovie.local && (
                         <button
                           onClick={() => router.push(activeMovie.local!.href)}
@@ -763,14 +763,8 @@ export default function TrailersPage() {
                           {activeMovie.isp.provider ? `On ${activeMovie.isp.provider}` : "On ISP"}
                         </button>
                       )}
-                      <button
-                        onClick={() => router.push(`/tmdb-movie/${activeMovie.id}?type=movie`)}
-                        className="inline-flex items-center gap-2 rounded-md bg-white/20 px-5 py-3 text-base font-semibold text-white backdrop-blur-md transition hover:bg-white/30"
-                      >
-                        <Info className="h-5 w-5" />
-                        More Info
-                      </button>
                     </div>
+                    )}
                   </motion.div>
                 </AnimatePresence>
 
