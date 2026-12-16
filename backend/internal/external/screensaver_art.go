@@ -1,6 +1,7 @@
 package external
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -8,6 +9,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -39,7 +41,7 @@ const (
 	tmdbImages         = "https://image.tmdb.org/t/p/"
 	artCheckTTL        = 12 * time.Hour
 	artFailureTTL      = 30 * time.Minute
-	artCheckBudget     = 6 * time.Second
+	artCheckBudget     = 3 * time.Second
 	artCheckWorkers    = 6
 	minPosterWidth     = 200
 	minPosterHeight    = 300
@@ -191,11 +193,12 @@ func (s *service) checkArt(ctx context.Context, assets map[string]artAsset) map[
 }
 
 // properArt reports, for each presented row, whether its poster and backdrop
-// are proper artwork for the screen saver (see the rule above).
-func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem) []bool {
+// are proper artwork for the screen saver (see the rule above). complete is
+// false when some checks ran out of time (those titles are left out).
+func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem) (_ []bool, complete bool) {
 	keep := make([]bool, len(views))
 	if len(rows) != len(views) {
-		return keep
+		return keep, true
 	}
 	var list []Source
 	s.db.WithContext(ctx).Where("id IN ?", sourceIDs(rows)).Find(&list)
@@ -237,5 +240,52 @@ func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem
 			}
 		}
 	}
-	return keep
+	return keep, len(verdicts) == len(need)
+}
+
+// IsTMDBImage reports an absolute TMDB image URL (accepted as proper art).
+func IsTMDBImage(url string) bool {
+	return strings.HasPrefix(url, tmdbImages) && len(url) > len(tmdbImages) && !placeholderPath(url[len(tmdbImages):])
+}
+
+type fileVerdict struct {
+	size, mod int64
+	ok        bool
+}
+
+var fileArt sync.Map
+
+// ArtFileOK applies the screen saver's artwork rule to an image file on this
+// server: not a stand-in by name, a JPEG, PNG or WebP, and the poster or
+// backdrop size and shape. Only the header is read; the verdict is kept until
+// the file changes.
+func ArtFileOK(name string, poster bool) bool {
+	if name == "" || placeholderPath(name) {
+		return false
+	}
+	info, err := os.Stat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	key := name + "|" + map[bool]string{true: "poster", false: "banner"}[poster]
+	if v, ok := fileArt.Load(key); ok {
+		if f := v.(fileVerdict); f.size == info.Size() && f.mod == info.ModTime().UnixNano() {
+			return f.ok
+		}
+	}
+	ok := false
+	if f, err := os.Open(name); err == nil {
+		r := bufio.NewReaderSize(f, 64<<10)
+		head, _ := r.Peek(30)
+		if len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP" {
+			if w, h, decoded := imageSize(head); decoded {
+				ok = properSize(w, h, poster)
+			}
+		} else if cfg, _, err := image.DecodeConfig(r); err == nil {
+			ok = properSize(cfg.Width, cfg.Height, poster)
+		}
+		f.Close()
+	}
+	fileArt.Store(key, fileVerdict{info.Size(), info.ModTime().UnixNano(), ok})
+	return ok
 }

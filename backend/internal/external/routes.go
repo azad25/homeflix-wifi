@@ -31,6 +31,8 @@ type service struct {
 	catalog *TVCatalog
 	// Screensaver artwork verdicts by asset (see screensaver_art.go).
 	artChecks sync.Map
+	// The TV screen saver's ISP titles, kept for a while.
+	saver screensaverCache
 }
 
 func Register(api *gin.RouterGroup, lookup MovieLookup, enrich Enrich, local ...LocalLookup) {

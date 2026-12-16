@@ -1,7 +1,11 @@
 package handlers
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,38 +22,47 @@ import (
 
 // GetScreensaver — GET /api/screensaver?limit=24
 //
-// The TV app's idle screen saver: trailers of upcoming movies and series
-// (Coming Soon) mixed with preview clips of movies recently added to the
-// library, each with its backdrop, poster and title logo. For the Android TV
-// app the ISP catalog adds its newest and trending titles (see
-// external.ScreensaverFeed); those slides show their art. Lists take turns:
-// ISP new, ISP trending, library new, coming soon. Slides with a video come
-// first within each list. cs may be nil (no TMDB key).
-func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService) gin.HandlerFunc {
+// The TV app's idle screen saver. It can run for hours, so it draws from
+// every list the server has (see docs/TV_SCREENSAVER.md): the library's
+// recently played, TMDB-trending, newest, best rated, best of each genre, a
+// random sample and its series; for the Android TV app the ISP catalog's new
+// and trending titles; Coming Soon trailers and TMDB's upcoming films. Each
+// title appears once (library first, then ISP, then TMDB) and only with
+// proper artwork. Every answer is a new shuffle, with the lists spread
+// evenly through it.
+//
+// The Android TV app reads one answer per screen saver run and loops it, so
+// it gets the whole rotation (up to saverTVSlides) whatever limit it asks for.
+// Other callers get limit slides (24 by default, at most saverMaxSlides).
+// cs and tmdb may be nil (no TMDB key).
+func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService, tmdb ...*services.TMDBService) gin.HandlerFunc {
+	var tmdbService *services.TMDBService
+	if len(tmdb) > 0 {
+		tmdbService = tmdb[0]
+	}
 	return func(c *gin.Context) {
 		limit := 24
-		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 && l <= 60 {
+		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 && l <= saverMaxSlides {
 			limit = l
+		}
+		if external.IsTVClient(c) {
+			limit = max(limit, saverTVSlides)
 		}
 
 		var upcoming []screensaver.Item
 		if cs != nil {
 			snap := cs.Snapshot(false)
 			for _, e := range append(append([]comingsoon.Entry{}, snap.Movies...), snap.Series...) {
-				upcoming = append(upcoming, screensaverUpcoming(comingSoonView(e, nil)))
+				it := screensaverUpcoming(comingSoonView(e, nil))
+				if external.IsTMDBImage(it.BackdropURL) && external.IsTMDBImage(it.PosterURL) {
+					upcoming = append(upcoming, it)
+				}
 			}
 		}
 
-		var arrivals []screensaver.Item
-		if mediaService != nil {
-			if recent, err := mediaService.GetRecentlyAdded(limit * 2); err == nil {
-				for _, m := range recent {
-					if m.Adult {
-						continue
-					}
-					arrivals = append(arrivals, screensaverArrival(m))
-				}
-			}
+		var library saverLists
+		if mediaService != nil || tmdbService != nil {
+			library = librarySaverLists(mediaService, tmdbService)
 		}
 
 		// Set by the ISP catalog for the Android TV app.
@@ -65,11 +78,38 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService)
 			}
 		}
 
+		lists := append(library.all(), ispNew, ispTrending, upcoming, library.Upcoming)
+		lists = dedupeSaverLists(lists...)
+		items := screensaver.Spread(limit, rand.New(rand.NewSource(time.Now().UnixNano())), lists...)
+
 		c.Header("Cache-Control", "no-cache")
 		c.Writer.Header().Add("Vary", "User-Agent")
-		c.JSON(http.StatusOK, gin.H{"items": screensaver.Interleave(limit, ispNew, ispTrending, arrivals, upcoming)})
+		c.Writer.Header().Add("Vary", "Accept-Encoding")
+		body, err := json.Marshal(gin.H{"items": items})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "screensaver"})
+			return
+		}
+		// A long rotation is a few hundred kilobytes of JSON; the TV's HTTP
+		// client asks for gzip and unpacks it itself.
+		if strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") && len(body) > 4096 {
+			var buf bytes.Buffer
+			zw := gzip.NewWriter(&buf)
+			if _, err := zw.Write(body); err == nil && zw.Close() == nil {
+				c.Header("Content-Encoding", "gzip")
+				body = buf.Bytes()
+			}
+		}
+		c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 	}
 }
+
+// Slides in one answer: the Android TV app's whole rotation (about two hours
+// of slides before it repeats), and the most anyone can ask for.
+const (
+	saverTVSlides  = 400
+	saverMaxSlides = 400
+)
 
 func screensaverUpcoming(v ComingSoonItem) screensaver.Item {
 	it := screensaver.Item{

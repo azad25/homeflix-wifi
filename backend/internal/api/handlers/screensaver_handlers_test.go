@@ -39,31 +39,30 @@ func TestGetScreensaverAddsISPNewAndTrending(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
+	byKey := map[string]screensaver.Item{}
 	var keys []string
 	for _, it := range res.Items {
 		keys = append(keys, it.Key)
+		byKey[it.Key] = it
 	}
-	// New and trending take turns; Fresh Film is shown once, as new.
-	want := []string{"isp:1600000010", "isp:1600000021", "isp:1600000030", "new:812"}
-	if len(keys) != len(want) {
-		t.Fatalf("keys = %v, want %v", keys, want)
+	// Each title once; Fresh Film is shown as new (its first list).
+	if len(keys) != 4 {
+		t.Fatalf("keys = %v", keys)
 	}
-	for i := range want {
-		if keys[i] != want[i] {
-			t.Fatalf("keys = %v, want %v", keys, want)
-		}
-	}
-	first := res.Items[0]
-	if first.Kind != screensaver.KindNew || first.MediaType != "movie" || first.MediaID != 1600000010 || first.Title != "Fresh Film" ||
+	first, ok := byKey["isp:1600000010"]
+	if !ok || first.Kind != screensaver.KindNew || first.MediaType != "movie" || first.MediaID != 1600000010 || first.Title != "Fresh Film" ||
 		first.AddedAt != "2026-12-14T08:00:00Z" || len(first.Genres) != 3 || first.TMDBID != 99 || !first.ISP || first.Trending ||
 		first.LogoURL == "" || first.PosterURL == "" || first.BackdropURL == "" || first.VideoURL != "" {
 		t.Fatalf("first = %+v", first)
 	}
-	if hot := res.Items[2]; !hot.Trending || hot.Kind != screensaver.KindNew {
+	if hot := byKey["isp:1600000030"]; !hot.Trending || hot.Kind != screensaver.KindNew {
 		t.Fatalf("trending = %+v", hot)
 	}
-	if show := res.Items[1]; show.MediaType != "tv" || show.MediaID != 1600000021 {
+	if show := byKey["isp:1600000021"]; show.MediaType != "tv" || show.MediaID != 1600000021 {
 		t.Fatalf("series = %+v", show)
+	}
+	if _, ok := byKey["new:812"]; !ok {
+		t.Fatalf("local copy missing: %v", keys)
 	}
 }
 

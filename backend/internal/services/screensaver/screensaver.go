@@ -3,7 +3,10 @@
 // each with the art the screen saver draws (backdrop, poster, title logo).
 package screensaver
 
-import "strings"
+import (
+	"math/rand"
+	"strings"
+)
 
 // Kinds of slide.
 const (
@@ -126,6 +129,54 @@ func videoFirst(in []Item) []Item {
 	}
 	for _, it := range in {
 		if !it.HasVideo() {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// Spread mixes lists for a long run: each list is shuffled with rng (nil
+// keeps its order), then slides are taken from the lists in proportion to
+// their sizes, so every list keeps turning up from the first slide to the
+// last instead of the short ones running out early. A key already taken is
+// skipped, slides with no art at all are dropped, and at most [limit] slides
+// are kept, which samples every list evenly when there are more.
+func Spread(limit int, rng *rand.Rand, lists ...[]Item) []Item {
+	if limit <= 0 {
+		return []Item{}
+	}
+	pools := make([][]Item, 0, len(lists))
+	for _, l := range lists {
+		l = usable(l)
+		if rng != nil {
+			rng.Shuffle(len(l), func(i, j int) { l[i], l[j] = l[j], l[i] })
+		}
+		if len(l) > 0 {
+			pools = append(pools, l)
+		}
+	}
+	taken := make([]int, len(pools))
+	out := make([]Item, 0, min(limit, 512))
+	seen := map[string]bool{}
+	for len(out) < limit {
+		// The list furthest behind its share goes next.
+		next, best := -1, 0.0
+		for i, l := range pools {
+			if taken[i] >= len(l) {
+				continue
+			}
+			share := (float64(taken[i]) + 0.5) / float64(len(l))
+			if next < 0 || share < best {
+				next, best = i, share
+			}
+		}
+		if next < 0 {
+			break
+		}
+		it := pools[next][taken[next]]
+		taken[next]++
+		if !seen[it.Key] {
+			seen[it.Key] = true
 			out = append(out, it)
 		}
 	}

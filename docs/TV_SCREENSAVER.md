@@ -7,7 +7,11 @@ title logo and the HomeFlix logo.
 
 ## `GET /api/screensaver?limit=24`
 
-`limit` is 1 to 60 (default 24). The answer is never cached.
+`limit` is 1 to 400 (default 24). The Android TV app (`okhttp/…` or `homeflix-tv/…`
+User-Agent) reads one answer per screen saver run and loops it, so it always gets the
+whole rotation, up to 400 slides (roughly two hours before a slide comes round again),
+whatever limit it asks for. Each answer is a new shuffle and is never cached by
+clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
 
 ```json
 {
@@ -35,19 +39,32 @@ title logo and the HomeFlix logo.
 }
 ```
 
-- **New arrivals**: the newest movies by date added (`created_at`). `video_url` is the
-  preview clip when the movie has one, as for the app's tiles.
+- **Library** (each list rebuilt at most every 10 minutes):
+  - *Played lately*: continue watching and recently watched films, then the most played;
+    series whose episodes were played lately.
+  - *Trending*: library films and series that are on TMDB's trending or popular lists
+    this week.
+  - *New arrivals*: the 80 newest films by date added. `video_url` is the preview clip
+    when the film has one, as for the app's tiles.
+  - *Best rated*: the 60 best rated films.
+  - *Every genre*: the 6 best rated films of each genre.
+  - *Discover*: 80 random films, a new sample each rebuild.
+  - *Series*: the 40 newest and the 40 best rated series (key `series:<id>`).
+  Library slides are `kind: "new"`. Each needs a proper poster and backdrop: a local image
+  file that passes the artwork rule below, or a TMDB image URL. Adult titles are left out.
 - **Coming soon**: the Coming Soon lineup (docs/COMING_SOON.md). `video_url` is the
   downloaded trailer once its state is `ready`. Trailers start past the studio cards
-  (`video_start`) and play about 30 seconds (`video_duration`).
+  (`video_start`) and play about 30 seconds (`video_duration`). Plus films on TMDB's
+  upcoming list with a release date still ahead (art only, no trailer).
 - **ISP new and trending** (Android TV app only, when the ISP catalog is set up): titles
   from published sources with "Include in TV feed" on, and with artwork, as the TV lists
-  show them (best encode of a movie, one slide per series).
+  show them (best encode of a movie, one slide per series). The feed is kept 10 minutes
+  (1 minute when artwork checks ran out of time).
   - *New*: the newest additions, in the order of the TV "Recently added" row (day added,
-    then year, then newest); a series counts from its latest episode. Up to 12 movies and
-    12 series, newest first.
+    then year, then newest); a series counts from its latest episode. Up to 40 movies and
+    40 series, newest first.
   - *Trending*: the titles that compete for the TV Top 10 (`/api/charts/top10`): what the
-    household played most recently, then the best rated. Up to 12 movies and 12 series,
+    household played most recently, then the best rated. Up to 40 movies and 40 series,
     taking turns. These carry `"trending": true`.
   - Both are `kind: "new"`, so apps that only know `new | coming_soon` show them as new
     arrivals. They carry `"isp": true`; `media_id` is the ID the TV app's lists use
@@ -62,12 +79,22 @@ title logo and the HomeFlix logo.
     from and must be a JPEG, PNG or WebP; a poster at least 200x300 with height 1.3 to
     1.7 times its width, a banner at least 960 wide with width 1.5 to 2.5 times its
     height. Verdicts are kept 12 hours (30 minutes after a failed load); checks run 6 at
-    a time within 6 seconds per request. Twice as many titles are read as are kept, to
+    a time within 3 seconds per request. Twice as many titles are read as are kept, to
     make up for rejects.
-- Order: the lists take turns, one slide each: ISP new, ISP trending, library new,
-  coming soon. Within each list, slides with a video come before slides that only have
-  art. A title already shown is skipped. Slides with no art at all are left out.
-  Without ISP titles, new and coming soon alternate, new first, as before.
+- Each title once: a title in an earlier list is left out of the later ones (same key,
+  same TMDB ID, or same title, year and type). The order is library (as listed above),
+  ISP new, ISP trending, Coming Soon, TMDB upcoming. A Coming Soon series is only
+  compared with other Coming Soon slides, so a library series still gets its new-season
+  trailer.
+- Rotation: every list is shuffled, then slides are taken from the lists in proportion
+  to their sizes, so each list keeps turning up from the first slide to the last. When
+  there are more slides than the limit, every list is sampled evenly. Slides with no
+  art at all are dropped.
+- Artwork rule for local files and ISP provider images: not a stand-in by file name
+  (no-image, placeholder, default, not-found, 1x1, 404 and the like, or GIF/SVG), a
+  JPEG, PNG or WebP, a poster at least 200x300 with height 1.3 to 1.7 times its width,
+  a backdrop at least 960 wide with width 1.5 to 2.5 times its height. TMDB images are
+  accepted as they are.
 - URLs are server-relative (`/api/...`) or absolute TMDB image URLs.
 
 ## Title logos for Coming Soon

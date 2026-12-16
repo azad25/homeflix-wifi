@@ -8,9 +8,13 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 // artServer answers artwork requests with a PNG of the given size, 404 for
@@ -181,7 +185,11 @@ func TestScreensaverRejectsImproperArt(t *testing.T) {
 	}
 	titles := func() map[string]ScreensaverTitle {
 		out := map[string]ScreensaverTitle{}
-		for _, x := range b.screensaverTitles(ctx, anchors, false) {
+		list, complete := b.screensaverTitles(ctx, anchors, false)
+		if !complete {
+			t.Fatal("artwork checks cut short")
+		}
+		for _, x := range list {
 			out[x.Title] = x
 		}
 		return out
@@ -201,5 +209,62 @@ func TestScreensaverRejectsImproperArt(t *testing.T) {
 	calls.Store(0)
 	if again := titles(); len(again) != 2 || calls.Load() != 0 {
 		t.Fatalf("second pass: %d slides, %d requests", len(again), calls.Load())
+	}
+}
+
+func TestArtFileOKAndTMDBImages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, w, h int) string {
+		t.Helper()
+		var buf bytes.Buffer
+		png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h)))
+		p := dir + "/" + name
+		if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	poster, banner := write("poster.png", 400, 600), write("banner.png", 1920, 1080)
+	if !ArtFileOK(poster, true) || ArtFileOK(poster, false) || !ArtFileOK(banner, false) || ArtFileOK(banner, true) {
+		t.Fatal("size rule on files")
+	}
+	if ArtFileOK(write("placeholder.png", 1920, 1080), false) || ArtFileOK(dir+"/missing.png", false) || ArtFileOK("", true) {
+		t.Fatal("placeholder or missing file accepted")
+	}
+	// A replaced file is checked again.
+	write("banner.png", 500, 500)
+	if ArtFileOK(banner, false) {
+		t.Fatal("stale verdict after the file changed")
+	}
+	if !IsTMDBImage("https://image.tmdb.org/t/p/w780/abc.jpg") || IsTMDBImage("https://image.tmdb.org/t/p/") || IsTMDBImage("/api/x") || IsTMDBImage("") {
+		t.Fatal("TMDB image check")
+	}
+}
+
+func TestScreensaverFeedIsKept(t *testing.T) {
+	db, err := openCatalog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	src := Source{Name: "ISP", Enabled: true, Visibility: Visibility{Published: true, TV: true}, Origin: Origin{Address: "https://private.example", IP: "192.168.1.12"}}
+	db.Create(&src)
+	db.Create(&Item{SourceID: src.ID, AddedAt: time.Now().Unix(), Entry: Entry{Title: "Film", Year: 2025, Path: "/f.mp4", PosterPath: "/p.jpg", BannerPath: "/b.jpg"}})
+	var calls atomic.Int32
+	b := tvBridge{&service{db: db, get: artServer(map[string][2]int{"/p.jpg": {400, 600}, "/b.jpg": {1280, 720}}, &calls)}, TVCatalog{Occupied: func() (bool, error) { return false, nil }}}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/api/screensaver", nil)
+	if f := b.screensaver(c); len(f.New) != 1 {
+		t.Fatalf("feed = %+v", f)
+	}
+	// Kept: a new title doesn't show until the feed is rebuilt.
+	db.Create(&Item{SourceID: src.ID, AddedAt: time.Now().Unix(), Entry: Entry{Title: "Later", Year: 2025, Path: "/l.mp4", PosterPath: "/p.jpg", BannerPath: "/b.jpg"}})
+	if f := b.screensaver(c); len(f.New) != 1 {
+		t.Fatalf("feed rebuilt early: %+v", f)
+	}
+	b.saver.until = time.Time{}
+	if f := b.screensaver(c); len(f.New) != 2 {
+		t.Fatalf("rebuilt feed = %+v", f)
 	}
 }

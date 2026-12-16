@@ -1,6 +1,10 @@
 package screensaver
 
-import "testing"
+import (
+	"math/rand"
+	"strconv"
+	"testing"
+)
 
 func it(key string, video bool) Item {
 	i := Item{Key: key, Title: key, BackdropURL: "/b/" + key}
@@ -81,5 +85,56 @@ func TestHighlightSkipsStudioCards(t *testing.T) {
 	}
 	if s, l := Highlight(0); s != 0 || l != 0 {
 		t.Fatalf("unknown duration plays whole: got %v %v", s, l)
+	}
+}
+
+func TestSpreadKeepsEveryListThroughTheRun(t *testing.T) {
+	list := func(prefix string, n int) []Item {
+		var out []Item
+		for i := 0; i < n; i++ {
+			out = append(out, Item{Key: prefix + strconv.Itoa(i), Title: prefix, BackdropURL: "/b"})
+		}
+		return out
+	}
+	big, small := list("big", 30), list("small", 3)
+	got := Spread(100, rand.New(rand.NewSource(1)), big, small, append(list("big", 2), Item{Key: "bare", Title: "No art"}))
+	if len(got) != 33 {
+		t.Fatalf("len = %d, want 33 (duplicates and artless dropped)", len(got))
+	}
+	// The three small slides are spread out, not bunched at the start.
+	var at []int
+	for i, it := range got {
+		if it.Title == "small" {
+			at = append(at, i)
+		}
+	}
+	if len(at) != 3 || at[0] > 8 || at[2] < 22 {
+		t.Fatalf("small slides at %v", at)
+	}
+	// A limit samples both lists in proportion.
+	part := Spread(11, nil, big, small)
+	n := 0
+	for _, it := range part {
+		if it.Title == "small" {
+			n++
+		}
+	}
+	if len(part) != 11 || n != 1 || part[0].Key != "big0" {
+		t.Fatalf("part = %+v", part)
+	}
+	// Two shuffles differ.
+	a := Spread(30, rand.New(rand.NewSource(1)), big)
+	b := Spread(30, rand.New(rand.NewSource(2)), big)
+	same := true
+	for i := range a {
+		if a[i].Key != b[i].Key {
+			same = false
+		}
+	}
+	if same {
+		t.Fatal("two shuffles gave the same order")
+	}
+	if len(Spread(0, nil, big)) != 0 {
+		t.Fatal("limit 0")
 	}
 }

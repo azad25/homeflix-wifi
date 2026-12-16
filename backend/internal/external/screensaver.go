@@ -3,6 +3,8 @@ package external
 import (
 	"context"
 	"sort"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -32,8 +34,22 @@ type ScreensaverFeed struct {
 	Trending []ScreensaverTitle
 }
 
-// Per kind (movies, series) and list. The handler keeps at most 60 slides.
-const screensaverPerKind = 12
+// Per kind (movies, series) and list. The screen saver runs for hours, so the
+// lists are long; the handler mixes them with the library and Coming Soon.
+const screensaverPerKind = 40
+
+// The feed is kept this long (a minute when artwork checks were cut short,
+// so the titles still being checked join soon).
+const (
+	screensaverFeedTTL  = 10 * time.Minute
+	screensaverRetryTTL = time.Minute
+)
+
+type screensaverCache struct {
+	mu    sync.Mutex
+	until time.Time
+	feed  ScreensaverFeed
+}
 
 // screensaver lists the ISP titles for the TV screen saver from the same
 // selection as the TV feed: published, TV-visible, online sources and titles
@@ -41,13 +57,29 @@ const screensaverPerKind = 12
 // screen saver's artwork rule (screensaver_art.go). Any error leaves that
 // part out.
 func (b tvBridge) screensaver(c *gin.Context) ScreensaverFeed {
-	ctx := c.Request.Context()
+	b.saver.mu.Lock()
+	defer b.saver.mu.Unlock()
+	if time.Now().Before(b.saver.until) {
+		return b.saver.feed
+	}
+	feed, complete := b.buildScreensaver(c.Request.Context())
+	ttl := screensaverFeedTTL
+	if !complete {
+		ttl = screensaverRetryTTL
+	}
+	b.saver.until, b.saver.feed = time.Now().Add(ttl), feed
+	return feed
+}
+
+func (b tvBridge) buildScreensaver(ctx context.Context) (ScreensaverFeed, bool) {
 	var feed ScreensaverFeed
+	complete := true
 	var newMovies, newSeries, hotMovies, hotSeries []ScreensaverTitle
 	for _, series := range []bool{false, true} {
 		fresh, err := b.newestAnchors(ctx, series, screensaverPerKind*screensaverArtPool)
 		if err == nil {
-			titles := b.screensaverTitles(ctx, fresh, series)
+			titles, done := b.screensaverTitles(ctx, fresh, series)
+			complete = complete && done
 			if series {
 				newSeries = titles
 			} else {
@@ -59,7 +91,8 @@ func (b tvBridge) screensaver(c *gin.Context) ScreensaverFeed {
 			if len(hot) > screensaverPerKind*screensaverArtPool {
 				hot = hot[:screensaverPerKind*screensaverArtPool]
 			}
-			titles := b.screensaverTitles(ctx, hot, series)
+			titles, done := b.screensaverTitles(ctx, hot, series)
+			complete = complete && done
 			if series {
 				hotSeries = titles
 			} else {
@@ -79,7 +112,7 @@ func (b tvBridge) screensaver(c *gin.Context) ScreensaverFeed {
 			feed.Trending = append(feed.Trending, hotSeries[i])
 		}
 	}
-	return feed
+	return feed, complete
 }
 
 // newestAnchors are the title groups most recently added, in the order of the
@@ -97,9 +130,10 @@ func (b tvBridge) newestAnchors(ctx context.Context, series bool, limit int) ([]
 }
 
 // screensaverTitles presents anchors (one row per title group) as slides.
-func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, series bool) []ScreensaverTitle {
+// complete is false when artwork checks ran out of time.
+func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, series bool) (_ []ScreensaverTitle, complete bool) {
 	if len(anchors) == 0 {
-		return nil
+		return nil, true
 	}
 	ids := make([]uint, 0, len(anchors))
 	for _, a := range anchors {
@@ -107,7 +141,7 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 	}
 	var items []Item
 	if b.db.WithContext(ctx).Where("id IN ?", ids).Find(&items).Error != nil {
-		return nil
+		return nil, true
 	}
 	byID := map[uint]Item{}
 	for _, it := range items {
@@ -149,7 +183,7 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 	}
 	views, err := b.presentItems(rows)
 	if err != nil || len(views) != len(rows) {
-		return nil
+		return nil, true
 	}
 	// The TV movie list shows the local copy when a source prefers it.
 	var matches map[uint]uint
@@ -174,7 +208,7 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 			matches = b.localCatalog.Movies(local)
 		}
 	}
-	keep := b.properArt(ctx, rows, views)
+	keep, complete := b.properArt(ctx, rows, views)
 	out := make([]ScreensaverTitle, 0, screensaverPerKind)
 	for i, v := range views {
 		if !keep[i] {
@@ -203,5 +237,5 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 		}
 		out = append(out, t)
 	}
-	return out
+	return out, complete
 }
