@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The HomeFlix web app is plain http on the home network
+       (for example http://192.168.0.109:3008). This lets the window load
+       LAN and .local addresses without opening up the rest of the web. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <!-- macOS 15 asks once before the app may look for the server. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>HomeFlix looks for your HomeFlix server on the home network.</string>
+</dict>
+</plist>

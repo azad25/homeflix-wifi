@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HomeFlix</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- macOS draws the window buttons over this strip; it also drags the window. -->
+  <div class="titlebar" data-tauri-drag-region></div>
+
+  <main class="stage">
+    <div class="glow" aria-hidden="true"></div>
+
+    <h1 class="wordmark" data-tauri-drag-region>HOME<span>FLIX</span></h1>
+
+    <!-- Splash: shown while connecting or searching -->
+    <section id="splash" class="panel is-active" aria-live="polite">
+      <div class="loader" aria-hidden="true"><span></span></div>
+      <p id="splash-text" class="status">Starting HomeFlix</p>
+    </section>
+
+    <!-- Picker: servers found on the network, and typing an address -->
+    <section id="picker" class="panel" aria-live="polite">
+      <h2 id="picker-title">Choose your HomeFlix</h2>
+      <p id="picker-hint" class="hint">Found on your home network</p>
+      <ul id="servers" class="servers"></ul>
+
+      <form id="manual" class="manual" autocomplete="off">
+        <label for="address">Server address</label>
+        <div class="field">
+          <input id="address" name="address" type="text" spellcheck="false" autocapitalize="off"
+                 placeholder="192.168.0.109:3008" />
+          <button id="connect" type="submit" class="primary">Connect</button>
+        </div>
+        <p id="error" class="error" role="alert"></p>
+      </form>
+
+      <button id="again" type="button" class="ghost">Search the network again</button>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

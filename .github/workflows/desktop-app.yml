@@ -1,0 +1,47 @@
+# Builds the HomeFlix desktop app (desktop/) for macOS on every push that
+# touches it. The .dmg is ad-hoc signed, not notarized: see desktop/README.md.
+name: Desktop app
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust for Apple silicon and Intel
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: desktop-macos-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - name: Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Build universal app
+        run: npx tauri build --target universal-apple-darwin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeFlix-macOS
+          path: |
+            desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
