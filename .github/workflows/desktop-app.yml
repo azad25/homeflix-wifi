@@ -1,5 +1,8 @@
 # Builds the HomeFlix desktop app (desktop/) for macOS on every push that
-# touches it. The .dmg is ad-hoc signed, not notarized: see desktop/README.md.
+# touches it, and publishes the .dmg on the GitHub prerelease desktop-v<version>
+# (version from desktop/src-tauri/tauri.conf.json). The .dmg is ad-hoc signed,
+# not notarized: see desktop/README.md. Server auto-update follows branch
+# commits, never releases, so this release can't reach a server.
 name: Desktop app
 
 on:
@@ -10,7 +13,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # to publish the prerelease
+
+concurrency:
+  group: desktop-app-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   macos:
@@ -45,3 +52,24 @@ jobs:
           path: |
             desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          tag="desktop-v$version"
+          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          cat > notes.txt <<NOTES
+          HomeFlix desktop app for macOS 11 or later (Apple silicon and Intel), built from commit $GITHUB_SHA.
+
+          Install: open the .dmg and drag HomeFlix to Applications. The app is not notarized by Apple, so the first time, right-click HomeFlix in Applications and choose Open, then Open again. If macOS says the app is damaged, run: xattr -dr com.apple.quarantine /Applications/HomeFlix.app
+
+          This is the desktop app only. It does not update the HomeFlix server.
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$dmg" --clobber
+            gh release edit "$tag" --notes-file notes.txt --prerelease
+          else
+            gh release create "$tag" "$dmg" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "HomeFlix for Mac $version (preview)" --notes-file notes.txt
+          fi
