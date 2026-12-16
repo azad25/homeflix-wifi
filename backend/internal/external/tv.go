@@ -58,6 +58,8 @@ func RegisterTV(api *gin.RouterGroup, catalog TVCatalog, lookup MovieLookup, enr
 		api.GET("/admin/external-overview", guard(key), func(c *gin.Context) { s.overview(c, auto != nil) })
 		go s.runEnrichment(auto)
 		LibraryVersion = s.libraryVersion
+		MatchTMDB = s.matchTMDB
+		MatchTMDBIDs = s.matchTMDBIDs
 		go s.monitor()
 	}
 	if catalog.Play != nil && s != nil {

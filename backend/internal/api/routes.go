@@ -540,7 +540,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/tmdb/movie/:id/images", handlers.GetMovieImagesList(tmdbService))
 
 		// TMDB movie details endpoint (cached for 6 hours)
-		api.GET("/tmdb-movie/:id", handlers.GetTMDBMovieDetails(tmdbService))
+		api.GET("/tmdb-movie/:id", handlers.GetTMDBMovieDetails(tmdbService, db))
 
 		// TMDB search endpoints
 		api.GET("/tmdb/search", handlers.SearchTMDB(tmdbService))

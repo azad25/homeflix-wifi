@@ -18,6 +18,9 @@ export interface ShelfItem {
   date?: string;
   rating?: number;
   local_id?: number;
+  /** Web page of the same title in an ISP catalog (server: isp_href). */
+  isp_href?: string;
+  isp_id?: number;
 }
 
 // One request per shelf / trailer for the whole session.
@@ -67,11 +70,14 @@ function TrailerCard({ item }: { item: ShelfItem }) {
   const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const year = item.date ? item.date.slice(0, 4) : "";
+  // The library copy first, then the ISP one, else the TMDB page.
   const href = item.local_id
     ? item.media_type === "tv"
       ? `/tv-series/${item.local_id}`
       : `/movie/${item.local_id}`
-    : `/tmdb-movie/${item.id}?type=${item.media_type}`;
+    : item.isp_href && item.isp_href.startsWith("/")
+      ? item.isp_href
+      : `/tmdb-movie/${item.id}?type=${item.media_type}`;
 
   const stop = useCallback(() => {
     if (dwell.current) clearTimeout(dwell.current);
@@ -188,6 +194,10 @@ function TrailerCard({ item }: { item: ShelfItem }) {
         {item.local_id ? (
           <span className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-black shadow">
             <CheckCircle2 className="h-3.5 w-3.5" /> In Library
+          </span>
+        ) : item.isp_href ? (
+          <span className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white shadow">
+            <CheckCircle2 className="h-3.5 w-3.5" /> On ISP
           </span>
         ) : item.media_type === "tv" ? (
           <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xl">Series</span>

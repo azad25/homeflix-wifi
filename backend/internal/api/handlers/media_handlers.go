@@ -2330,8 +2330,19 @@ func enrichTMDBTVWithGenreNames(tv map[string]interface{}) map[string]interface{
 }
 
 // GetTMDBMovieDetails gets detailed information for a TMDB movie or TV series
-func GetTMDBMovieDetails(tmdbService *services.TMDBService) gin.HandlerFunc {
+func GetTMDBMovieDetails(tmdbService *services.TMDBService, db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// send answers with the details and where else the title opens:
+		// "homeflix": {"local": {...}|null, "isp": {...}|null}.
+		send := func(kind string, data map[string]interface{}, tmdbID int) {
+			titles, year := tmdbTitleYear(data, kind == "tv")
+			c.Writer.Header().Add("Vary", "User-Agent")
+			c.JSON(http.StatusOK, gin.H{
+				"media_type": kind,
+				"data":       data,
+				"homeflix":   tmdbMatches(c, db, kind == "tv", tmdbID, titles, year),
+			})
+		}
 		idStr := c.Param("id")
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
@@ -2360,10 +2371,7 @@ func GetTMDBMovieDetails(tmdbService *services.TMDBService) gin.HandlerFunc {
 			movieMap := structToMap(movieDetails)
 			movieMap = enrichTMDBMovieWithGenreNames(movieMap)
 
-			c.JSON(http.StatusOK, gin.H{
-				"media_type": "movie",
-				"data":       movieMap,
-			})
+			send("movie", movieMap, id)
 			log.Printf("✅ TMDB movie details retrieved for ID: %d", id)
 			return
 		}
@@ -2383,10 +2391,7 @@ func GetTMDBMovieDetails(tmdbService *services.TMDBService) gin.HandlerFunc {
 			tvMap := structToMap(tvDetails)
 			tvMap = enrichTMDBTVWithGenreNames(tvMap)
 
-			c.JSON(http.StatusOK, gin.H{
-				"media_type": "tv",
-				"data":       tvMap,
-			})
+			send("tv", tvMap, id)
 			log.Printf("✅ TMDB TV details retrieved for ID: %d", id)
 			return
 		}
@@ -2399,10 +2404,7 @@ func GetTMDBMovieDetails(tmdbService *services.TMDBService) gin.HandlerFunc {
 			movieMap := structToMap(movieDetails)
 			movieMap = enrichTMDBMovieWithGenreNames(movieMap)
 
-			c.JSON(http.StatusOK, gin.H{
-				"media_type": "movie",
-				"data":       movieMap,
-			})
+			send("movie", movieMap, id)
 			log.Printf("✅ TMDB movie details retrieved for ID: %d", id)
 			return
 		}
@@ -2414,10 +2416,7 @@ func GetTMDBMovieDetails(tmdbService *services.TMDBService) gin.HandlerFunc {
 			tvMap := structToMap(tvDetails)
 			tvMap = enrichTMDBTVWithGenreNames(tvMap)
 
-			c.JSON(http.StatusOK, gin.H{
-				"media_type": "tv",
-				"data":       tvMap,
-			})
+			send("tv", tvMap, id)
 			log.Printf("✅ TMDB TV details retrieved for ID: %d", id)
 			return
 		}

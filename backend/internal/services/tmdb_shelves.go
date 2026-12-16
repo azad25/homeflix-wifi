@@ -27,6 +27,11 @@ type ShelfItem struct {
 	GenreIDs     []int   `json:"genre_ids,omitempty"`
 	// Set by the handler when the title is already in the library.
 	LocalID int `json:"local_id,omitempty"`
+	// Set by the handler when an ISP source has the title: the web page
+	// that opens it, and the ID the apps' lists carry for it (0 when only
+	// the ISP page can open it).
+	ISPHref string `json:"isp_href,omitempty"`
+	ISPID   uint   `json:"isp_id,omitempty"`
 }
 
 type shelfDef struct {

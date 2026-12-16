@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/services"
 )
@@ -49,7 +50,26 @@ func GetTMDBShelf(tmdb *services.TMDBService, db *gorm.DB) gin.HandlerFunc {
 		for i := range out {
 			out[i].LocalID = local[out[i].MediaType+":"+strconv.Itoa(out[i].ID)]
 		}
-		c.Header("Cache-Control", "public, max-age=600")
+		// The same titles in an ISP catalog, by TMDB id.
+		if external.MatchTMDBIDs != nil {
+			tv := external.IsTVClient(c)
+			isp := map[string]*external.TMDBMatch{}
+			for kind, ids := range map[string][]int{"movie": movieIDs, "tv": tvIDs} {
+				if len(ids) == 0 {
+					continue
+				}
+				for id, m := range external.MatchTMDBIDs(c.Request.Context(), kind == "tv", ids, tv) {
+					isp[kind+":"+strconv.Itoa(id)] = m
+				}
+			}
+			for i := range out {
+				if m := isp[out[i].MediaType+":"+strconv.Itoa(out[i].ID)]; m != nil {
+					out[i].ISPHref, out[i].ISPID = m.Href, m.ID
+				}
+			}
+		}
+		c.Header("Cache-Control", "private, max-age=600")
+		c.Writer.Header().Add("Vary", "User-Agent")
 		c.JSON(http.StatusOK, gin.H{"name": c.Param("name"), "title": title, "items": out})
 	}
 }

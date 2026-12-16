@@ -900,6 +900,20 @@ interface UnifiedMediaDetails {
   }>; // TV only
 }
 
+// "homeflix" on GET /api/tmdb-movie/:id: where else this title opens.
+interface TMDBMatch {
+  href: string;
+  id?: number;
+  type: 'movie' | 'series';
+  title?: string;
+  provider?: string;
+  matched_by?: 'tmdb' | 'title';
+}
+interface TMDBMatches {
+  local: TMDBMatch | null;
+  isp: TMDBMatch | null;
+}
+
 const TMDBMoviePage: React.FC = () => {
   const params = useParams();
   const router = useRouter();
@@ -924,6 +938,9 @@ const TMDBMoviePage: React.FC = () => {
     status?: string;
   }>({ isDownloading: false, progress: 0 });
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  // The same title in the HomeFlix library and in an ISP catalog, when the
+  // server finds it (by TMDB id, else title + year). Shown as small buttons.
+  const [homeflix, setHomeflix] = useState<TMDBMatches | null>(null);
 
   // Use the new backend-connected My List hook
   const { myList, collections, isInMyList: isInMyListHook, toggleMyList: toggleMyListHook, addToCollection, fetchCollections } = useMyList();
@@ -987,6 +1004,7 @@ const TMDBMoviePage: React.FC = () => {
         };
       }
       setMediaDetails(unifiedData);
+      setHomeflix(responseData?.homeflix ?? null);
 
       // Find the best trailer and auto-play it
       const trailer = findBestTrailer(unifiedData.videos?.results || []);
@@ -1590,6 +1608,28 @@ const TMDBMoviePage: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.8, duration: 0.4 }}
               >
+                {homeflix?.local?.href && (
+                  <button
+                    onClick={() => router.push(homeflix.local!.href)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 md:px-3.5 md:py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded shadow-lg transition-all duration-200 hover:scale-105 text-xs md:text-sm"
+                    title={`Open ${homeflix.local.title || "this title"} in your HomeFlix library`}
+                  >
+                    <Play className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
+                    <span>In Library</span>
+                  </button>
+                )}
+
+                {homeflix?.isp?.href && (
+                  <button
+                    onClick={() => router.push(homeflix.isp!.href)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 md:px-3.5 md:py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded shadow-lg transition-all duration-200 hover:scale-105 text-xs md:text-sm"
+                    title={`Open ${homeflix.isp.title || "this title"}${homeflix.isp.provider ? ` on ${homeflix.isp.provider}` : " from the ISP library"}`}
+                  >
+                    <Tv2 className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                    <span>{homeflix.isp.provider ? `On ${homeflix.isp.provider}` : "On ISP"}</span>
+                  </button>
+                )}
+
                 <button
                   onClick={handleDownload}
                   className={`flex items-center gap-2 px-4 py-2 md:px-5 md:py-2.5 font-bold rounded shadow-lg transition-all duration-200 hover:scale-105 text-sm md:text-base ${downloadStatus.isDownloading
