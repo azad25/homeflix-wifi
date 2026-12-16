@@ -37,7 +37,7 @@ const loadShelf = (name: string) => {
   return shelfCache.get(name)!;
 };
 
-const loadTrailer = (type: string, id: number) => {
+export const loadTrailer = (type: string, id: number) => {
   const k = `${type}:${id}`;
   if (!trailerCache.has(k)) {
     trailerCache.set(

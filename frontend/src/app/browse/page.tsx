@@ -205,6 +205,8 @@ export default function BrowsePage() {
               poster_url: `${apiUrl}/api/series/${s.id}/poster`,
               backdrop_path: s.backdrop_path || '',
               tmdb_backdrop_url: s.tmdb_backdrop_url || '',
+              tmdb_id: s.tmdb_id || undefined,
+              tmdb_trailer_url: s.tmdb_trailer_url || '',
               genres: (s.genre_names || []).map((n: string) => ({ name: n })),
               genre_names: s.genre_names || [],
               created_at: s.created_at,
@@ -701,7 +703,6 @@ export default function BrowsePage() {
                             onInfo={handleInfo}
                             priority={index < 15 ? 'high' : 'normal'}
                             showPreviewOnHover={false}
-                            disableHover={true}
                           />
                         </div>
                       </div>

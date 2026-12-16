@@ -14,6 +14,8 @@ import {
   RotateCcw,
   Film,
   CalendarClock,
+  CheckCircle2,
+  Pause,
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import { getApiUrl } from "@/lib/api";
@@ -35,16 +37,29 @@ const CATEGORIES: { key: CategoryKey; label: string; endpoint: string }[] = [
   { key: "popular", label: "Popular", endpoint: "/api/tmdb/movie/popular" },
 ];
 
-// How many titles per category get enriched with videos + logos.
-const ITEMS_PER_CATEGORY = 16;
-// Skip studio cards / black frames at the top of the background preview.
+// Titles per category that get their videos and logos looked up.
+const ITEMS_PER_CATEGORY = 20;
+// Lookups run a few at a time, in order, so the first trailer plays quickly.
+const LOOKUP_CONCURRENCY = 4;
+// Skip studio cards and black frames at the top of the background trailer.
 const HERO_START_SECONDS = 4;
+// Move on just before the end so YouTube's end screen never shows.
+const END_MARGIN_SECONDS = 1.5;
+// Fade between titles; the next trailer loads once the old one has faded.
+const FADE_MS = 450;
 
 interface TrailerVideo {
   key: string;
   name: string;
   type: string;
   official: boolean;
+}
+
+/** Where the same title opens in HomeFlix (server "homeflix" matches). */
+interface TitleMatch {
+  href: string;
+  title?: string;
+  provider?: string;
 }
 
 interface TrailerMovie {
@@ -58,6 +73,8 @@ interface TrailerMovie {
   genre_ids: number[];
   videos: TrailerVideo[];
   logoUrl?: string;
+  local?: TitleMatch;
+  isp?: TitleMatch;
 }
 
 const VIDEO_TYPE_RANK: Record<string, number> = { Trailer: 0, Teaser: 1, Clip: 2, Featurette: 3 };
@@ -93,46 +110,110 @@ const isUpcoming = (date?: string) => !!date && new Date(date).getTime() > Date.
 const formatRelease = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
-async function fetchCategory(category: CategoryKey, signal: AbortSignal): Promise<TrailerMovie[]> {
+const href = (m: any): TitleMatch | undefined =>
+  m && typeof m.href === "string" && m.href.startsWith("/") ? { href: m.href, title: m.title, provider: m.provider } : undefined;
+
+// Library movies by TMDB id, for servers that don't send "homeflix" matches.
+let libraryByTmdb: Promise<Map<number, number>> | null = null;
+function libraryIndex() {
+  if (!libraryByTmdb) {
+    // Shared by every category, so no single request's abort cancels it.
+    libraryByTmdb = fetch(`${getApiUrl()}/api/media/movies`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: any[]) => {
+        const map = new Map<number, number>();
+        for (const m of Array.isArray(list) ? list : []) {
+          const tmdb = Number(m?.tmdb_id) || 0;
+          if (tmdb > 0 && m.id && m.type !== "episode") map.set(tmdb, m.id);
+        }
+        return map;
+      })
+      .catch(() => {
+        libraryByTmdb = null;
+        return new Map<number, number>();
+      });
+  }
+  return libraryByTmdb;
+}
+
+async function enrich(movie: any, signal: AbortSignal): Promise<TrailerMovie> {
   const apiUrl = getApiUrl();
+  const [detail, logoUrl] = await Promise.all([
+    fetch(`${apiUrl}/api/tmdb-movie/${movie.id}?type=movie`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetch(`${apiUrl}/api/tmdb/movie/${movie.id}/images`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const logos: any[] = d?.logos || [];
+        const best = logos.find((l) => l.iso_639_1 === "en") || logos[0];
+        return best?.file_path ? tmdbImage(best.file_path, "w500") : undefined;
+      })
+      .catch(() => undefined),
+  ]);
+  const videos = rankVideos(detail?.data?.videos?.results || detail?.videos?.results || []);
+  let local = href(detail?.homeflix?.local);
+  const isp = href(detail?.homeflix?.isp);
+  if (!detail?.homeflix) {
+    const id = (await libraryIndex()).get(movie.id);
+    if (id) local = { href: `/movie/${id}` };
+  }
+  return {
+    id: movie.id,
+    title: movie.title || movie.name || "Untitled",
+    overview: movie.overview || "",
+    backdrop_path: movie.backdrop_path || "",
+    poster_path: movie.poster_path || "",
+    release_date: movie.release_date || "",
+    vote_average: Number(movie.vote_average) || 0,
+    genre_ids: movie.genre_ids || [],
+    videos,
+    logoUrl,
+    local,
+    isp,
+  };
+}
+
+/**
+ * Loads a category and reports titles as they're ready, in TMDB's order, so
+ * the page can start the first trailer while the rest are still loading.
+ */
+async function loadCategory(
+  category: CategoryKey,
+  signal: AbortSignal,
+  onReady: (list: TrailerMovie[]) => void
+): Promise<TrailerMovie[]> {
   const cat = CATEGORIES.find((c) => c.key === category)!;
-  const res = await fetch(`${apiUrl}${cat.endpoint}?page=1`, { signal });
+  const res = await fetch(`${getApiUrl()}${cat.endpoint}?page=1`, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   const results: any[] = (data.results || []).filter((m: any) => m && m.id).slice(0, ITEMS_PER_CATEGORY);
 
-  const enriched = await Promise.all(
-    results.map(async (movie): Promise<TrailerMovie> => {
-      const [videos, logoUrl] = await Promise.all([
-        fetch(`${apiUrl}/api/tmdb-movie/${movie.id}?type=movie`, { signal })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => rankVideos(d?.data?.videos?.results || d?.videos?.results || []))
-          .catch(() => [] as TrailerVideo[]),
-        fetch(`${apiUrl}/api/tmdb/movie/${movie.id}/images`, { signal })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            const logos: any[] = d?.logos || [];
-            const best = logos.find((l) => l.iso_639_1 === "en") || logos[0];
-            return best?.file_path ? tmdbImage(best.file_path, "w500") : undefined;
-          })
-          .catch(() => undefined),
-      ]);
-      return {
-        id: movie.id,
-        title: movie.title || movie.name || "Untitled",
-        overview: movie.overview || "",
-        backdrop_path: movie.backdrop_path || "",
-        poster_path: movie.poster_path || "",
-        release_date: movie.release_date || "",
-        vote_average: Number(movie.vote_average) || 0,
-        genre_ids: movie.genre_ids || [],
-        videos,
-        logoUrl,
-      };
-    })
-  );
+  const done: (TrailerMovie | null | undefined)[] = new Array(results.length).fill(undefined);
+  let published = 0;
+  const publish = () => {
+    let n = 0;
+    while (n < done.length && done[n] !== undefined) n++;
+    if (n === published) return;
+    published = n;
+    onReady(done.slice(0, n).filter((m): m is TrailerMovie => !!m && m.videos.length > 0));
+  };
 
-  return enriched.filter((m) => m.videos.length > 0);
+  let next = 0;
+  const worker = async () => {
+    while (next < results.length && !signal.aborted) {
+      const i = next++;
+      try {
+        done[i] = await enrich(results[i], signal);
+      } catch {
+        done[i] = null;
+      }
+      publish();
+    }
+  };
+  await Promise.all(Array.from({ length: LOOKUP_CONCURRENCY }, worker));
+  if (signal.aborted) throw new DOMException("aborted", "AbortError");
+  return done.filter((m): m is TrailerMovie => !!m && m.videos.length > 0);
 }
 
 export default function TrailersPage() {
@@ -146,26 +227,36 @@ export default function TrailersPage() {
   const cacheRef = useRef<Partial<Record<CategoryKey, TrailerMovie[]>>>({});
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const [videoIndex, setVideoIndex] = useState(0); // which of the movie's videos the hero plays
+  const [videoIndex, setVideoIndex] = useState(0); // which of the title's videos the background plays
   const [isMuted, setIsMuted] = useState(true);
-  const [heroPlaying, setHeroPlaying] = useState(false);
+  const [paused, setPaused] = useState(false); // the viewer paused the background
+  const [revealed, setRevealed] = useState(false); // trailer frames are on screen
   const [modal, setModal] = useState<{ movie: TrailerMovie; videoKey: string } | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
   const heroHostRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
   const playerReadyRef = useRef(false);
   const autoplayRef = useRef(true);
+  const inViewRef = useRef(true);
+  const switchTimer = useRef<number | undefined>(undefined);
+  const advancedRef = useRef(""); // video key we've already moved on from
+  const loadedKeyRef = useRef(""); // video key last sent to the player
+  const lastTimeRef = useRef(0);
 
   const activeMovie: TrailerMovie | undefined = items[activeIndex];
   const activeVideo = activeMovie?.videos[videoIndex];
+  const nextMovie: TrailerMovie | undefined = items.length > 1 ? items[(activeIndex + 1) % items.length] : undefined;
 
-  // Refs mirror the latest values for the YouTube event callbacks, which are
-  // bound once when the player is created.
-  const stateRef = useRef({ items, activeIndex, videoIndex, isMuted, modalOpen: false });
-  stateRef.current = { items, activeIndex, videoIndex, isMuted, modalOpen: !!modal };
+  // Refs mirror the latest values for the YouTube callbacks, bound once.
+  const stateRef = useRef({ items, activeIndex, videoIndex, isMuted, paused, modalOpen: false });
+  stateRef.current = { items, activeIndex, videoIndex, isMuted, paused, modalOpen: !!modal };
+
+  const shouldPlay = () =>
+    autoplayRef.current && inViewRef.current && !stateRef.current.paused && !stateRef.current.modalOpen && !document.hidden;
 
   // ---------- data ----------
   useEffect(() => {
@@ -179,9 +270,14 @@ export default function TrailersPage() {
       return;
     }
     const ctrl = new AbortController();
+    setItems([]);
     setLoading(true);
     setLoadError(null);
-    fetchCategory(category, ctrl.signal)
+    loadCategory(category, ctrl.signal, (list) => {
+      if (ctrl.signal.aborted) return;
+      setItems(list);
+      if (list.length) setLoading(false);
+    })
       .then((list) => {
         cacheRef.current[category] = list;
         setItems(list);
@@ -209,7 +305,17 @@ export default function TrailersPage() {
   const next = useCallback(() => goTo(stateRef.current.activeIndex + 1), [goTo]);
   const prev = useCallback(() => goTo(stateRef.current.activeIndex - 1), [goTo]);
 
-  // ---------- hero player (created once, reused for every trailer) ----------
+  // ---------- background player (created once, reused for every trailer) ----------
+  const loadHeroVideo = useCallback((key: string) => {
+    const player = playerRef.current;
+    if (!player || !playerReadyRef.current) return;
+    const opts = { videoId: key, startSeconds: HERO_START_SECONDS };
+    loadedKeyRef.current = key;
+    lastTimeRef.current = 0;
+    if (shouldPlay()) player.loadVideoById(opts);
+    else player.cueVideoById(opts);
+  }, []);
+
   useEffect(() => {
     autoplayRef.current = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     let cancelled = false;
@@ -247,17 +353,26 @@ export default function TrailersPage() {
               if (key) loadHeroVideo(key);
             },
             onStateChange: (e: any) => {
-              if (e.data === YT_STATE.PLAYING) setHeroPlaying(true);
               if (e.data === YT_STATE.ENDED) {
-                setHeroPlaying(false);
+                setRevealed(false);
                 if (stateRef.current.items.length > 1) next();
-                else playerRef.current?.seekTo(0, true);
+                else playerRef.current?.seekTo(HERO_START_SECONDS, true);
+              }
+            },
+            onAutoplayBlocked: () => {
+              // Browsers allow muted autoplay; fall back to that.
+              setIsMuted(true);
+              try {
+                playerRef.current?.mute();
+                playerRef.current?.playVideo();
+              } catch {
+                /* player gone */
               }
             },
             onError: () => {
-              // 101/150: embedding disabled; 100: removed. Try the movie's
+              // 101/150: embedding disabled; 100: removed. Try the title's
               // next video, then move on to the next title.
-              setHeroPlaying(false);
+              setRevealed(false);
               const { items, activeIndex, videoIndex } = stateRef.current;
               const movie = items[activeIndex];
               if (movie && videoIndex + 1 < movie.videos.length) setVideoIndex(videoIndex + 1);
@@ -271,6 +386,7 @@ export default function TrailersPage() {
     return () => {
       cancelled = true;
       playerReadyRef.current = false;
+      window.clearTimeout(switchTimer.current);
       try {
         playerRef.current?.destroy();
       } catch {
@@ -278,24 +394,22 @@ export default function TrailersPage() {
       }
       playerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadHeroVideo, next]);
 
-  const loadHeroVideo = (key: string) => {
-    const player = playerRef.current;
-    if (!player || !playerReadyRef.current) return;
-    const opts = { videoId: key, startSeconds: HERO_START_SECONDS };
-    if (autoplayRef.current && !stateRef.current.modalOpen && !document.hidden) player.loadVideoById(opts);
-    else player.cueVideoById(opts);
-  };
-
-  // Switch the hero trailer in place instead of rebuilding the player.
+  // Switch trailers in place: fade the old one out over the backdrop, then
+  // load the next, which fades in once its frames are actually playing.
   useEffect(() => {
-    setHeroPlaying(false);
+    setRevealed(false);
     rootRef.current?.style.setProperty("--trailer-progress", "0");
-    if (activeVideo?.key) loadHeroVideo(activeVideo.key);
-    else playerRef.current?.stopVideo?.();
-  }, [activeVideo?.key]);
+    window.clearTimeout(switchTimer.current);
+    const key = activeVideo?.key;
+    loadedKeyRef.current = ""; // nothing to reveal until the new trailer loads
+    switchTimer.current = window.setTimeout(() => {
+      if (key) loadHeroVideo(key);
+      else playerRef.current?.stopVideo?.();
+    }, FADE_MS);
+    return () => window.clearTimeout(switchTimer.current);
+  }, [activeVideo?.key, loadHeroVideo]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -304,48 +418,82 @@ export default function TrailersPage() {
     else player.unMute();
   }, [isMuted]);
 
-  // Pause the background trailer while the full player is open or the tab is hidden.
-  useEffect(() => {
+  // One place decides whether the background plays: pop-up open, tab hidden,
+  // hero scrolled away or the viewer's pause all stop it.
+  const syncPlayback = useCallback(() => {
     const player = playerRef.current;
     if (!player || !playerReadyRef.current) return;
-    if (modal) player.pauseVideo();
-    else if (autoplayRef.current && activeVideo) player.playVideo();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modal]);
-
-  useEffect(() => {
-    const onVisibility = () => {
-      const player = playerRef.current;
-      if (!player || !playerReadyRef.current) return;
-      if (document.hidden) player.pauseVideo();
-      else if (autoplayRef.current && !stateRef.current.modalOpen) player.playVideo();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    try {
+      if (shouldPlay()) player.playVideo();
+      else player.pauseVideo();
+    } catch {
+      /* player not ready */
+    }
   }, []);
 
-  // Progress is written to a CSS variable so the 4Hz updates don't re-render the page.
+  useEffect(syncPlayback, [modal, paused, syncPlayback]);
+
+  useEffect(() => {
+    document.addEventListener("visibilitychange", syncPlayback);
+    const hero = heroRef.current;
+    const io = hero
+      ? new IntersectionObserver(
+          ([entry]) => {
+            inViewRef.current = entry.intersectionRatio >= 0.3;
+            syncPlayback();
+          },
+          { threshold: [0, 0.3] }
+        )
+      : null;
+    if (hero && io) io.observe(hero);
+    return () => {
+      document.removeEventListener("visibilitychange", syncPlayback);
+      io?.disconnect();
+    };
+  }, [syncPlayback]);
+
+  // 4Hz: progress (a CSS variable, so no re-render), reveal once frames past
+  // the start are playing, and move on before YouTube's end screen.
   useEffect(() => {
     const id = setInterval(() => {
       const player = playerRef.current;
       if (!player || !playerReadyRef.current || typeof player.getDuration !== "function") return;
+      const state = player.getPlayerState?.();
       const duration = player.getDuration() || 0;
       const current = player.getCurrentTime() || 0;
       const ratio = duration > 0 ? Math.min(1, Math.max(0, current / duration)) : 0;
-      rootRef.current?.style.setProperty("--trailer-progress", ratio.toFixed(4));
+      const key = player.getVideoData?.()?.video_id || "";
+      if (key && key === loadedKeyRef.current) rootRef.current?.style.setProperty("--trailer-progress", ratio.toFixed(4));
+      // Reveal only the trailer we asked for (not the old one still fading
+      // out), once its time is moving, so YouTube's spinner never shows.
+      const moving = current > lastTimeRef.current + 0.05;
+      lastTimeRef.current = current;
+      if (state === YT_STATE.PLAYING && moving && key && key === loadedKeyRef.current) setRevealed(true);
+      if (
+        state === YT_STATE.PLAYING &&
+        duration > 10 &&
+        duration - current < END_MARGIN_SECONDS &&
+        advancedRef.current !== key &&
+        stateRef.current.items.length > 1
+      ) {
+        advancedRef.current = key;
+        setRevealed(false);
+        next();
+      }
     }, 250);
     return () => clearInterval(id);
-  }, []);
+  }, [next]);
 
-  // Size the iframe to "cover" the hero at any aspect ratio, slightly
-  // overscanned so YouTube's title/branding chrome is cropped out.
+  // Size the iframe to cover the hero at any shape. On a phone the hero is
+  // tall, so the trailer is zoomed and cropped to fill it (the portrait look
+  // of the title pages). A little overscan crops YouTube's own chrome.
   useEffect(() => {
     const host = heroHostRef.current;
     const sizer = sizerRef.current;
     if (!host || !sizer) return;
     const resize = () => {
       const { width: w, height: h } = host.getBoundingClientRect();
-      const overscan = 1.18;
+      const overscan = 1.2;
       let vw = w, vh = (w * 9) / 16;
       if (vh < h) {
         vh = h;
@@ -360,6 +508,12 @@ export default function TrailersPage() {
     return () => ro.disconnect();
   }, []);
 
+  // Warm the next backdrop so the crossfade never shows an empty frame.
+  useEffect(() => {
+    const path = nextMovie?.backdrop_path || nextMovie?.poster_path;
+    if (path) new Image().src = tmdbImage(path, "original");
+  }, [nextMovie]);
+
   // Keep the active card visible in the rail without scrolling the page.
   useEffect(() => {
     const rail = railRef.current;
@@ -371,11 +525,11 @@ export default function TrailersPage() {
     }
   }, [activeIndex]);
 
-  // ---------- modal ----------
+  // ---------- full player ----------
   const openPlayer = (movie: TrailerMovie, videoKey?: string) => {
     const key = videoKey || movie.videos[0]?.key;
     if (key) {
-      muteAllTrailers(); // the page hero goes quiet while the pop-up plays
+      muteAllTrailers(); // the background goes quiet while the pop-up plays
       setModal({ movie, videoKey: key });
     }
   };
@@ -394,6 +548,24 @@ export default function TrailersPage() {
     };
   }, [modal]);
 
+  // Arrow keys change title, M mutes, K or Space pauses (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (stateRef.current.modalOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(input|textarea|select|button)$/i.test(el.tagName))) return;
+      if (e.key === "ArrowRight") next();
+      else if (e.key === "ArrowLeft") prev();
+      else if (e.key === "m" || e.key === "M") setIsMuted((m) => !m);
+      else if (e.key === "k" || e.key === "K" || e.key === " ") {
+        e.preventDefault();
+        setPaused((p) => !p);
+      } else return;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [next, prev]);
+
   const genres = useMemo(
     () => (activeMovie?.genre_ids || []).map((id) => TMDB_GENRES[id]).filter(Boolean).slice(0, 3),
     [activeMovie]
@@ -405,6 +577,8 @@ export default function TrailersPage() {
   };
 
   const showEmpty = !loading && items.length === 0;
+  const roundButton =
+    "flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/35 text-white backdrop-blur-md transition hover:border-white hover:bg-white/15";
 
   return (
     <div
@@ -414,30 +588,31 @@ export default function TrailersPage() {
     >
       <Navbar />
 
-      {/* ---------- HERO ---------- */}
-      <section className="relative h-[78vh] min-h-[520px] w-full overflow-hidden md:h-[88vh]">
-        {/* Backdrop (shown until the trailer is actually playing) */}
-        <AnimatePresence>
+      {/* ---------- HERO: the trailer fills the screen ---------- */}
+      <section ref={heroRef} className="relative h-[100svh] min-h-[560px] w-full overflow-hidden">
+        {/* Backdrop, crossfading between titles, under the trailer */}
+        <AnimatePresence initial={false}>
           {activeMovie && (activeMovie.backdrop_path || activeMovie.poster_path) && (
             <motion.img
               key={activeMovie.id}
               src={tmdbImage(activeMovie.backdrop_path || activeMovie.poster_path, "original")}
               alt=""
-              initial={{ opacity: 0 }}
-              animate={{ opacity: heroPlaying ? 0 : 1 }}
+              initial={{ opacity: 0, scale: 1.04 }}
+              animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.8 }}
+              transition={{ duration: 0.9, ease: "easeOut" }}
               className="absolute inset-0 h-full w-full object-cover"
             />
           )}
         </AnimatePresence>
 
-        {/* Single persistent YouTube player */}
+        {/* One YouTube player for the whole page */}
         <div
           ref={heroHostRef}
-          className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-700 ${
-            heroPlaying ? "opacity-100" : "opacity-0"
+          className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity ease-in-out ${
+            revealed ? "opacity-100 duration-1000" : "opacity-0 duration-500"
           }`}
+          style={{ transitionDuration: revealed ? undefined : `${FADE_MS}ms` }}
           aria-hidden="true"
         >
           <div
@@ -446,15 +621,19 @@ export default function TrailersPage() {
           />
         </div>
 
-        {/* Scrims */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0b0b0d] via-[#0b0b0d]/60 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#0b0b0d] via-[#0b0b0d]/60 to-transparent" />
-        <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/70 to-transparent" />
+        {/* Scrims: readable text on the left and bottom, a soft vignette */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0b0b0d]/90 via-[#0b0b0d]/35 to-transparent max-md:from-[#0b0b0d]/40" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-[#0b0b0d] via-[#0b0b0d]/55 to-transparent md:h-2/3" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/75 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_180px_rgba(0,0,0,0.55)]" />
 
-        {/* Content */}
-        <div className="relative z-10 mx-auto flex h-full max-w-[1600px] flex-col justify-end px-4 pb-16 md:px-8 md:pb-24 lg:px-12">
-          {/* Category tabs */}
-          <div role="tablist" aria-label="Trailer categories" className="mb-6 flex flex-wrap gap-2">
+        {/* Category tabs, under the navbar */}
+        <div className="absolute inset-x-0 top-20 z-20 mx-auto max-w-[1600px] px-4 md:top-24 md:px-8 lg:px-12">
+          <div
+            role="tablist"
+            aria-label="Trailer categories"
+            className="inline-flex gap-1 rounded-full border border-white/15 bg-black/35 p-1 backdrop-blur-xl"
+          >
             {CATEGORIES.map((c) => (
               <button
                 key={c.key}
@@ -462,17 +641,18 @@ export default function TrailersPage() {
                 aria-selected={category === c.key}
                 onClick={() => setCategory(c.key)}
                 className={`rounded-full px-4 py-1.5 text-sm font-semibold transition ${
-                  category === c.key
-                    ? "bg-white text-black"
-                    : "border border-white/20 bg-black/30 text-white/80 backdrop-blur-sm hover:bg-white/10"
+                  category === c.key ? "bg-white text-black" : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 {c.label}
               </button>
             ))}
           </div>
+        </div>
 
-          {loading ? (
+        {/* Title, details and actions */}
+        <div className="relative z-10 mx-auto flex h-full max-w-[1600px] flex-col justify-end px-4 pb-44 md:px-8 md:pb-56 lg:px-12">
+          {loading && !activeMovie ? (
             <div className="max-w-2xl animate-pulse space-y-4">
               <div className="h-14 w-3/4 rounded-lg bg-white/10 md:h-20" />
               <div className="h-4 w-1/3 rounded bg-white/10" />
@@ -502,21 +682,21 @@ export default function TrailersPage() {
             </div>
           ) : (
             activeMovie && (
-              <div className="flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
+              <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeMovie.id}
-                    initial={{ opacity: 0, y: 16 }}
+                    initial={{ opacity: 0, y: 18 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.35 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.4, ease: "easeOut" }}
                     className="max-w-2xl"
                   >
                     {activeMovie.logoUrl ? (
                       <img
                         src={activeMovie.logoUrl}
                         alt={activeMovie.title}
-                        className="mb-5 max-h-24 w-auto max-w-[80%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
+                        className="mb-5 max-h-20 w-auto max-w-[78%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
                       />
                     ) : (
                       <h1 className="mb-4 text-4xl font-black leading-[1.05] tracking-tight drop-shadow-lg md:text-6xl">
@@ -524,7 +704,7 @@ export default function TrailersPage() {
                       </h1>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-white/80">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-white/85">
                       {isUpcoming(activeMovie.release_date) ? (
                         <span className="inline-flex items-center gap-1.5 rounded bg-red-600 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-white">
                           <CalendarClock className="h-3.5 w-3.5" />
@@ -541,21 +721,21 @@ export default function TrailersPage() {
                           {activeMovie.vote_average.toFixed(1)}
                         </span>
                       )}
-                      {genres.length > 0 && <span className="text-white/60">{genres.join(" · ")}</span>}
+                      {genres.length > 0 && <span className="text-white/65">{genres.join(" · ")}</span>}
                       {activeVideo && (
-                        <span className="rounded border border-white/30 px-1.5 py-px text-[11px] font-semibold uppercase tracking-wider text-white/70">
+                        <span className="rounded border border-white/30 px-1.5 py-px text-[11px] font-semibold uppercase tracking-wider text-white/75">
                           {activeVideo.type}
                         </span>
                       )}
                     </div>
 
                     {activeMovie.overview && (
-                      <p className="mt-4 line-clamp-3 max-w-xl text-base leading-relaxed text-white/85 md:text-lg">
+                      <p className="mt-4 line-clamp-2 max-w-xl text-[15px] leading-relaxed text-white/85 md:line-clamp-3 md:text-lg">
                         {activeMovie.overview}
                       </p>
                     )}
 
-                    <div className="mt-7 flex flex-wrap items-center gap-3">
+                    <div className="mt-6 flex flex-wrap items-center gap-3">
                       <button
                         onClick={() => openPlayer(activeMovie, activeVideo?.key)}
                         className="inline-flex items-center gap-2 rounded-md bg-white px-6 py-3 text-base font-bold text-black transition hover:bg-white/85"
@@ -563,9 +743,29 @@ export default function TrailersPage() {
                         <Play className="h-5 w-5 fill-black" />
                         Watch Trailer
                       </button>
+                      {activeMovie.local && (
+                        <button
+                          onClick={() => router.push(activeMovie.local!.href)}
+                          title="Open this title in your HomeFlix library"
+                          className="inline-flex items-center gap-2 rounded-md bg-white/20 px-5 py-3 text-base font-semibold text-white backdrop-blur-md transition hover:bg-white/30"
+                        >
+                          <CheckCircle2 className="h-5 w-5" />
+                          In Library
+                        </button>
+                      )}
+                      {activeMovie.isp && (
+                        <button
+                          onClick={() => router.push(activeMovie.isp!.href)}
+                          title={`Watch this title${activeMovie.isp.provider ? ` on ${activeMovie.isp.provider}` : " from the ISP library"}`}
+                          className="inline-flex items-center gap-2 rounded-md bg-sky-600/90 px-5 py-3 text-base font-semibold text-white backdrop-blur-md transition hover:bg-sky-600"
+                        >
+                          <Play className="h-5 w-5 fill-white" />
+                          {activeMovie.isp.provider ? `On ${activeMovie.isp.provider}` : "On ISP"}
+                        </button>
+                      )}
                       <button
                         onClick={() => router.push(`/tmdb-movie/${activeMovie.id}?type=movie`)}
-                        className="inline-flex items-center gap-2 rounded-md bg-white/20 px-6 py-3 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-white/30"
+                        className="inline-flex items-center gap-2 rounded-md bg-white/20 px-5 py-3 text-base font-semibold text-white backdrop-blur-md transition hover:bg-white/30"
                       >
                         <Info className="h-5 w-5" />
                         More Info
@@ -574,35 +774,56 @@ export default function TrailersPage() {
                   </motion.div>
                 </AnimatePresence>
 
-                {/* Hero controls */}
-                <div className="flex items-center gap-2 md:pb-1">
-                  <button
-                    onClick={() => setIsMuted((m) => !m)}
-                    aria-label={isMuted ? "Unmute preview" : "Mute preview"}
-                    className="rounded-full border border-white/40 bg-black/30 p-2.5 backdrop-blur-sm transition hover:border-white hover:bg-white/10"
-                  >
-                    {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-                  </button>
-                  {items.length > 1 && (
-                    <>
-                      <button
-                        onClick={prev}
-                        aria-label="Previous trailer"
-                        className="rounded-full border border-white/40 bg-black/30 p-2.5 backdrop-blur-sm transition hover:border-white hover:bg-white/10"
-                      >
-                        <ChevronLeft className="h-5 w-5" />
-                      </button>
-                      <span className="min-w-[3.5rem] text-center text-sm tabular-nums text-white/70">
-                        {activeIndex + 1} / {items.length}
+                {/* Background controls and what plays next */}
+                <div className="flex flex-col items-start gap-3 md:items-end md:pb-1">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setPaused((p) => !p)}
+                      aria-label={paused ? "Play background trailer" : "Pause background trailer"}
+                      className={roundButton}
+                    >
+                      {paused ? <Play className="ml-0.5 h-5 w-5" /> : <Pause className="h-5 w-5" />}
+                    </button>
+                    <button
+                      onClick={() => setIsMuted((m) => !m)}
+                      aria-label={isMuted ? "Unmute background trailer" : "Mute background trailer"}
+                      className={roundButton}
+                    >
+                      {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                    </button>
+                    {items.length > 1 && (
+                      <>
+                        <button onClick={prev} aria-label="Previous trailer" className={roundButton}>
+                          <ChevronLeft className="h-5 w-5" />
+                        </button>
+                        <span className="min-w-[3.5rem] text-center text-sm tabular-nums text-white/75">
+                          {activeIndex + 1} / {items.length}
+                        </span>
+                        <button onClick={next} aria-label="Next trailer" className={roundButton}>
+                          <ChevronRight className="h-5 w-5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {nextMovie && (
+                    <button
+                      onClick={next}
+                      className="hidden items-center gap-3 rounded-lg border border-white/15 bg-black/35 p-1.5 pr-3 text-left backdrop-blur-xl transition hover:bg-white/10 md:flex"
+                    >
+                      <span className="relative block h-12 w-20 shrink-0 overflow-hidden rounded-md bg-white/10">
+                        {(nextMovie.backdrop_path || nextMovie.poster_path) && (
+                          <img
+                            src={tmdbImage(nextMovie.backdrop_path || nextMovie.poster_path, "w300")}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        )}
                       </span>
-                      <button
-                        onClick={next}
-                        aria-label="Next trailer"
-                        className="rounded-full border border-white/40 bg-black/30 p-2.5 backdrop-blur-sm transition hover:border-white hover:bg-white/10"
-                      >
-                        <ChevronRight className="h-5 w-5" />
-                      </button>
-                    </>
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-white/55">Up next</span>
+                        <span className="block max-w-[14rem] truncate text-sm font-semibold">{nextMovie.title}</span>
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -610,7 +831,7 @@ export default function TrailersPage() {
           )}
         </div>
 
-        {/* Hero progress */}
+        {/* Progress of the background trailer */}
         <div className="absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/10">
           <div
             className="h-full origin-left bg-red-600 transition-transform duration-300 ease-linear"
@@ -619,25 +840,26 @@ export default function TrailersPage() {
         </div>
       </section>
 
-      {/* ---------- RAIL ---------- */}
+      {/* ---------- RAIL, rising over the bottom of the hero ---------- */}
       {items.length > 0 && (
-        <section className="relative mx-auto mt-6 max-w-[1600px] pb-20">
-          <div className="mb-4 flex items-end justify-between px-4 md:px-8 lg:px-12">
-            <h2 className="text-xl font-bold md:text-2xl">
+        <section className="relative z-20 mx-auto -mt-40 max-w-[1600px] pb-20 md:-mt-48">
+          <div className="mb-3 flex items-end justify-between px-4 md:px-8 lg:px-12">
+            <h2 className="text-lg font-bold md:text-xl">
               {CATEGORIES.find((c) => c.key === category)?.label} Trailers
+              {loading && <span className="ml-2 text-sm font-normal text-white/50">loading more…</span>}
             </h2>
             <div className="hidden gap-2 md:flex">
               <button
                 onClick={() => scrollRail(-1)}
                 aria-label="Scroll left"
-                className="rounded-full bg-white/10 p-2 transition hover:bg-white/20"
+                className="rounded-full bg-white/10 p-2 backdrop-blur-md transition hover:bg-white/20"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
               <button
                 onClick={() => scrollRail(1)}
                 aria-label="Scroll right"
-                className="rounded-full bg-white/10 p-2 transition hover:bg-white/20"
+                className="rounded-full bg-white/10 p-2 backdrop-blur-md transition hover:bg-white/20"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
@@ -646,7 +868,7 @@ export default function TrailersPage() {
 
           <div
             ref={railRef}
-            className="scrollbar-hide flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-px-4 px-4 pb-2 md:gap-4 md:scroll-px-8 md:px-8 lg:scroll-px-12 lg:px-12"
+            className="scrollbar-hide flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-px-4 px-4 pb-4 pt-2 md:gap-4 md:scroll-px-8 md:px-8 lg:scroll-px-12 lg:px-12"
           >
             {items.map((movie, index) => {
               const active = index === activeIndex;
@@ -654,8 +876,10 @@ export default function TrailersPage() {
                 <div
                   key={movie.id}
                   data-index={index}
-                  className={`group relative w-[260px] shrink-0 snap-start overflow-hidden rounded-lg bg-white/5 transition md:w-[320px] ${
-                    active ? "ring-2 ring-white" : "ring-1 ring-white/10 hover:ring-white/40"
+                  className={`group relative w-[220px] shrink-0 snap-start overflow-hidden rounded-xl bg-white/5 transition duration-300 md:w-[300px] ${
+                    active
+                      ? "ring-2 ring-white shadow-[0_18px_50px_rgba(0,0,0,0.6)]"
+                      : "ring-1 ring-white/10 hover:-translate-y-1 hover:ring-white/40"
                   }`}
                 >
                   <button
@@ -683,18 +907,26 @@ export default function TrailersPage() {
                           src={movie.logoUrl}
                           alt={movie.title}
                           loading="lazy"
-                          className="absolute bottom-3 left-3 max-h-10 max-w-[65%] object-contain object-left drop-shadow"
+                          className="absolute bottom-3 left-3 max-h-9 max-w-[65%] object-contain object-left drop-shadow"
                         />
                       ) : (
-                        <span className="absolute bottom-3 left-3 right-14 line-clamp-2 text-base font-bold drop-shadow">
+                        <span className="absolute bottom-3 left-3 right-14 line-clamp-2 text-sm font-bold drop-shadow md:text-base">
                           {movie.title}
                         </span>
                       )}
-                      {active && (
+                      {active ? (
                         <span className="absolute left-3 top-3 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                          Now previewing
+                          Now playing
                         </span>
-                      )}
+                      ) : movie.local ? (
+                        <span className="absolute left-3 top-3 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-black">
+                          In Library
+                        </span>
+                      ) : movie.isp ? (
+                        <span className="absolute left-3 top-3 rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                          On ISP
+                        </span>
+                      ) : null}
                     </div>
                     <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-white/60">
                       <span className="truncate">
@@ -708,7 +940,7 @@ export default function TrailersPage() {
                     </div>
                   </button>
 
-                  {/* Play full trailer */}
+                  {/* Play the full trailer */}
                   <button
                     onClick={() => openPlayer(movie)}
                     aria-label={`Watch ${movie.title} trailer`}

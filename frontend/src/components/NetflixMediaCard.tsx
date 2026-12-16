@@ -7,6 +7,7 @@ import { getApiUrl } from '@/lib/api';
 import { useImageWithFallback } from '@/lib/imageUtils';
 import { useNearViewport } from '@/hooks/useNearViewport';
 import { usePreference } from '@/lib/preferences';
+import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type TrailerSource } from '@/components/tv/TileTrailer';
 
 interface NetflixMediaCardProps {
   media: Media;
@@ -17,6 +18,8 @@ interface NetflixMediaCardProps {
   priority?: 'high' | 'normal' | 'low';
   showPreviewOnHover?: boolean;
   disableHover?: boolean;
+  /** YouTube trailer played in the tile on hover; defaults to the item's own. */
+  trailer?: TrailerSource;
 }
 
 const PREVIEW_DWELL_MS = 650;
@@ -42,6 +45,7 @@ const NetflixMediaCard: React.FC<NetflixMediaCardProps> = ({
   priority = 'normal',
   showPreviewOnHover = true,
   disableHover = false,
+  trailer,
 }) => {
   const [imageError, setImageError] = useState(false);
   const [fallbackError, setFallbackError] = useState(false);
@@ -63,18 +67,22 @@ const NetflixMediaCard: React.FC<NetflixMediaCardProps> = ({
   }, []);
 
   const previewsOn = usePreference('autoplayPreviews');
-  const canPreview = previewsOn && showPreviewOnHover && !disableHover && !previewFailed && hasLocalPreview(media);
+  const tileTrailer = useTileTrailer(trailer || mediaTrailer(media), !disableHover);
+  // The trailer, when there is one, plays instead of the local clip.
+  const canPreview = previewsOn && showPreviewOnHover && !disableHover && !previewFailed && !tileTrailer.videoId && hasLocalPreview(media);
   // A title without a clip yet gets one made at hover priority; ?wait lets
   // the server hold the request until it's ready (a few seconds) so the
   // preview still starts while the viewer is on the card.
   const previewUrl = `${getApiUrl()}/api/preview-clips/${media.id}?wait=10`;
 
   const startDwell = () => {
+    tileTrailer.start();
     if (!canPreview) return;
     if (dwellRef.current) clearTimeout(dwellRef.current);
     dwellRef.current = setTimeout(() => setPreviewOn(true), PREVIEW_DWELL_MS);
   };
   const stopDwell = () => {
+    tileTrailer.stop();
     if (dwellRef.current) clearTimeout(dwellRef.current);
     dwellRef.current = null;
     setPreviewOn(false);
@@ -157,6 +165,8 @@ const NetflixMediaCard: React.FC<NetflixMediaCardProps> = ({
             />
           )}
 
+          <TileTrailerLayer trailer={tileTrailer} portrait />
+
           {quality && (
             <span className="absolute left-2 top-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-md">
               {quality}
@@ -173,6 +183,8 @@ const NetflixMediaCard: React.FC<NetflixMediaCardProps> = ({
           </p>
         </div>
       </button>
+
+      <TileTrailerSound trailer={tileTrailer} className="absolute right-2 top-2 z-10" />
 
       {/* Quick actions over the artwork (siblings of the card button). */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-[2/3] items-end justify-between p-2.5 opacity-0 transition-opacity duration-200 group-hover/poster:opacity-100 group-focus-within/poster:opacity-100">
