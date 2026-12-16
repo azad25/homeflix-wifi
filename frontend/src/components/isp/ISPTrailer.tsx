@@ -197,16 +197,22 @@ function NativePreview({src, clip, userMuted, videoRef, onActive, onMute}: Previ
 
 // undefined means the verified TMDB lookup is pending. Don't open a second
 // connection to a full movie while its trailer is still being resolved.
-export default function StreamPreview({trailer, ...native}: PreviewProps & {trailer: string | null | undefined}) {
+// hero: the preview fills a title page's background. On phones its YouTube
+// trailer is zoomed and cropped the same way the local title pages size their
+// trailer (120vw x 120vh, at least 200vh wide and 70vw tall, centred), so it
+// fills the tall screen instead of sitting letterboxed. Desktop is unchanged.
+export default function StreamPreview({trailer, hero, ...native}: PreviewProps & {trailer: string | null | undefined; hero?: boolean}) {
   const [failed, setFailed] = useState<string>();
   if (trailer === undefined) return null;
   if (!trailer || failed === trailer) return <NativePreview {...native}/>;
-  return <TrailerBackground key={trailer} id={trailer} onFailure={setFailed}
+  return <TrailerBackground key={trailer} id={trailer} onFailure={setFailed} hero={hero}
     userMuted={native.userMuted} soundRef={native.soundRef} onMute={native.onMute} onActive={native.onActive}/>;
 }
 
-function TrailerBackground({id, onFailure, userMuted, soundRef, onMute, onActive}: PreviewProps & {
-  id: string; onFailure: (id: string) => void;
+const heroFrame = "overflow-hidden md:[&>iframe]:h-full md:[&>iframe]:w-full max-md:[&>iframe]:absolute max-md:[&>iframe]:left-1/2 max-md:[&>iframe]:top-1/2 max-md:[&>iframe]:-translate-x-1/2 max-md:[&>iframe]:-translate-y-1/2 max-md:[&>iframe]:h-[120vh] max-md:[&>iframe]:w-[120vw] max-md:[&>iframe]:min-h-[70vw] max-md:[&>iframe]:min-w-[200vh] max-md:[&>iframe]:max-w-none";
+
+function TrailerBackground({id, onFailure, hero, userMuted, soundRef, onMute, onActive}: PreviewProps & {
+  id: string; onFailure: (id: string) => void; hero?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -317,5 +323,5 @@ function TrailerBackground({id, onFailure, userMuted, soundRef, onMute, onActive
   }, [id, onFailure, userMuted, soundRef, onMute, onActive]);
 
   return <div aria-hidden="true" ref={host}
-    className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-1000 ease-in-out [&>iframe]:h-full [&>iframe]:w-full ${visible ? "opacity-100" : "opacity-0"}`} />;
+    className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-1000 ease-in-out ${hero ? heroFrame : "[&>iframe]:h-full [&>iframe]:w-full"} ${visible ? "opacity-100" : "opacity-0"}`} />;
 }
