@@ -26,6 +26,14 @@ func homeOrigin(c *gin.Context) bool {
 		(strings.EqualFold(origin.Host, c.Request.Host) || origin.Port() == "3008")
 }
 
+// New ISP titles become notifications: those added in the last arrivalDays
+// days, newest first, at most ArrivalLimit of them (one per title).
+const (
+	arrivalDays  = 21
+	arrivalRows  = 120
+	ArrivalLimit = 12
+)
+
 // Build notifications at read time so unpublished sources disappear without
 // writing external IDs into the local library or Redis notification history.
 type Arrival struct {
@@ -42,8 +50,8 @@ func (b tvBridge) arrivals(c *gin.Context, tv bool) []Arrival {
 	var rows []Item
 	err := b.db.WithContext(c.Request.Context()).Table("external_titles t").
 		Joins("JOIN external_sources s ON t.source_id=s.id AND "+scope).
-		Where("t.id<=? AND t.added_at>=?", tvMaxItem, time.Now().AddDate(0, 0, -14).Unix()).
-		Select("t.*").Order("t.id DESC").Limit(32).Find(&rows).Error
+		Where("t.id<=? AND t.added_at>=?", tvMaxItem, time.Now().AddDate(0, 0, -arrivalDays).Unix()).
+		Select("t.*").Order("t.id DESC").Limit(arrivalRows).Find(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
@@ -51,9 +59,15 @@ func (b tvBridge) arrivals(c *gin.Context, tv bool) []Arrival {
 	if err != nil {
 		return nil
 	}
+	// Same artwork rule as the screen saver: a notification tile shows the
+	// title's poster or its banner, so both must be the title's own image.
+	keep, _ := b.properArt(c.Request.Context(), rows, views)
 	seen := map[string]bool{}
 	var out []Arrival
 	for i, v := range views {
+		if i < len(keep) && !keep[i] {
+			continue
+		}
 		key := strings.ToLower(strings.TrimSpace(v.Title)) + "/" + decimal(uint(v.Year))
 		if v.Season != nil {
 			key = "series/" + key
@@ -74,7 +88,7 @@ func (b tvBridge) arrivals(c *gin.Context, tv bool) []Arrival {
 		}
 		seen[key] = true
 		out = append(out, a)
-		if len(out) == 4 {
+		if len(out) == ArrivalLimit {
 			break
 		}
 	}

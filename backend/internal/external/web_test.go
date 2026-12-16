@@ -188,12 +188,12 @@ func TestLANOriginAndArrivals(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	src := Source{Enabled: true, Name: "Sample", Visibility: Visibility{Published: true, Home: true}}
+	src := Source{Enabled: true, Name: "Sample", Visibility: Visibility{Published: true, Home: true}, Origin: Origin{Address: "https://private.example", IP: "192.168.1.12"}}
 	if err = db.Create(&src).Error; err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
-		e := Entry{Title: "Movie", Year: 2026, Path: fmt.Sprintf("/%d.mp4", i)}
+		e := Entry{Title: "Movie", Year: 2026, Path: fmt.Sprintf("/%d.mp4", i), PosterPath: "/p.jpg", BannerPath: "/b.jpg"}
 		if i >= 2 {
 			season, ep := 1, i-1
 			e.Season = &season
@@ -204,7 +204,11 @@ func TestLANOriginAndArrivals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b := tvBridge{service: &service{db: db}}
+	// A title with stand-in artwork is never a notification.
+	if err = db.Create(&Item{SourceID: src.ID, Entry: Entry{Title: "No Art", Year: 2026, Path: "/x.mp4", PosterPath: "/images/no-image.jpg", BannerPath: "/b.jpg"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	b := tvBridge{service: &service{db: db, get: artServer(map[string][2]int{"/p.jpg": {400, 600}, "/b.jpg": {1280, 720}}, nil)}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("GET", "/api/notifications", nil)
 	list := b.arrivals(c, false)

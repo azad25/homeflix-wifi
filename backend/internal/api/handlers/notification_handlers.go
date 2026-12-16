@@ -56,21 +56,43 @@ func (h *NotificationHandlers) GetNotifications(c *gin.Context) {
 		} else {
 			n.Type = "new_movies"
 			n.MovieIDs = []uint{a.Movie}
-			n.Message = "New to your library"
+			n.Message = "New to stream"
 		}
 		notifications = append(notifications, n)
 	}
-	if len(arrivals) > 0 {
-		sort.SliceStable(notifications, func(i, j int) bool { return notifications[i].Timestamp > notifications[j].Timestamp })
-		if len(notifications) > limit {
-			notifications = notifications[:limit]
-		}
+	if h.notificationService != nil {
+		notifications = fixNotificationArt(h.notificationService.DB(), notifications)
 	}
+	notifications = keepArrivals(notifications, len(arrivals), limit)
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"notifications": notifications,
 		"count":         len(notifications),
 	})
+}
+
+// keepArrivals sorts the feed newest first and cuts it to limit, keeping room
+// for the new ISP titles (the last arrivals entries of list). The server adds
+// a generated notification every few seconds, so a title added hours ago was
+// always cut off the end of the feed and never shown.
+func keepArrivals(list []services.Notification, arrivals, limit int) []services.Notification {
+	if arrivals > len(list) {
+		arrivals = len(list)
+	}
+	if arrivals > limit {
+		arrivals = limit
+	}
+	head, isp := list[:len(list)-arrivals], list[len(list)-arrivals:]
+	if arrivals == 0 {
+		return list // already newest first from Redis, cut to limit
+	}
+	sort.SliceStable(head, func(i, j int) bool { return head[i].Timestamp > head[j].Timestamp })
+	if room := limit - arrivals; len(head) > room {
+		head = head[:room]
+	}
+	out := append(append([]services.Notification{}, head...), isp...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp > out[j].Timestamp })
+	return out
 }
 
 // GetNotificationCount returns the total count of notifications

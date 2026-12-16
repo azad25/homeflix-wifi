@@ -72,28 +72,36 @@ function formatTimestamp(timestamp: number) {
 const uniq = (urls: (string | null | undefined)[]) =>
   urls.filter((u, i, a): u is string => !!u && !!u.trim() && a.indexOf(u) === i);
 
+// IDs from here up are ISP titles (the server's TV id space), not library media.
+const ISP_ID_BASE = 1600000000;
+
 function localId(n: Notification): number | null {
-  if (n.movie_ids?.length && n.movie_ids[0] > 0) return n.movie_ids[0];
+  if (n.movie_ids?.length && n.movie_ids[0] > 0) return n.movie_ids[0] < ISP_ID_BASE ? n.movie_ids[0] : null;
   const first = n.media_details?.[0];
-  if (first?.source_type === 'local' && first.id) return first.id;
+  if (first?.source_type === 'local' && first.id && first.id < ISP_ID_BASE) return first.id;
   return null;
 }
 
+/** The server checks every tile's poster and backdrop (a title's own image,
+ * not a stand-in). Guessed library asset paths are only for older feeds that
+ * came with no artwork at all, so a tile never shows a wrong guess first. */
+const hasServerArt = (n: Notification) =>
+  !!(n.poster_url || n.backdrop_url || n.media_details?.[0]?.poster_url || n.media_details?.[0]?.backdrop_url);
+
 /** Wide artwork, best first. */
 function backdropCandidates(n: Notification, apiUrl: string): string[] {
-  const id = localId(n);
+  const id = hasServerArt(n) ? null : localId(n);
   return uniq([
     n.backdrop_url,
     n.media_details?.[0]?.backdrop_url,
-    id ? `${apiUrl}/api/admin/assets/banner_${id}.jpg` : null,
-    id ? `${apiUrl}/api/admin/assets/backdrop_${id}.jpg` : null,
+    id ? `${apiUrl}/api/backdrops/${id}` : null,
     id ? `${apiUrl}/api/thumbnails/${id}` : null,
   ]);
 }
 
 /** Portrait artwork, best first. */
 function posterCandidates(n: Notification, apiUrl: string): string[] {
-  const id = localId(n) ?? n.media_details?.[0]?.id ?? null;
+  const id = hasServerArt(n) ? null : localId(n);
   return uniq([
     n.poster_url,
     n.media_details?.[0]?.poster_url,

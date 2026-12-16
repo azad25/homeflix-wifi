@@ -244,8 +244,15 @@ func (s *service) properArt(ctx context.Context, rows []Item, views []viewerItem
 }
 
 // IsTMDBImage reports an absolute TMDB image URL (accepted as proper art).
+// It needs a size and a file ("w500/abc.jpg"): a URL built from an empty
+// TMDB path ("…/t/p/w500") is no image.
 func IsTMDBImage(url string) bool {
-	return strings.HasPrefix(url, tmdbImages) && len(url) > len(tmdbImages) && !placeholderPath(url[len(tmdbImages):])
+	if !strings.HasPrefix(url, tmdbImages) {
+		return false
+	}
+	rest := url[len(tmdbImages):]
+	slash := strings.Index(rest, "/")
+	return slash > 0 && len(rest) > slash+1 && !placeholderPath(rest)
 }
 
 type fileVerdict struct {

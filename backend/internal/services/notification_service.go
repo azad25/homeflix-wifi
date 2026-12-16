@@ -3747,3 +3747,12 @@ func (ns *NotificationService) CreateRecommendedMoviesNotification() error {
 
 	return ns.AddNotification(notification)
 }
+
+// DB is the library database the notifications are built from (the
+// notifications handler reads artwork from it when it serves them).
+func (ns *NotificationService) DB() *gorm.DB {
+	if ns == nil {
+		return nil
+	}
+	return ns.db
+}

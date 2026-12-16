@@ -38,7 +38,7 @@ const NotificationsPage: React.FC = () => {
   // Load cached notifications immediately for instant page load
   const loadCachedNotifications = useCallback(() => {
     try {
-      const cached = localStorage.getItem('homeflix_notifications_cache');
+      const cached = localStorage.getItem('homeflix_notifications_cache_v2');
       if (cached) {
         const { data, timestamp } = JSON.parse(cached);
         const age = Date.now() - timestamp;
@@ -125,20 +125,13 @@ const NotificationsPage: React.FC = () => {
       if (notifData.genre_highlight) enhanced.genre_highlight = notifData.genre_highlight;
       if (notifData.media_details) enhanced.media_details = notifData.media_details;
 
-      // Fallback URL construction for local content if not provided by backend
-      if (!enhanced.backdrop_url && notification.movie_ids && notification.movie_ids.length > 0) {
-        const movieId = notification.movie_ids[0];
-        enhanced.backdrop_url = `${apiUrl}/api/admin/assets/banner_${movieId}.jpg`;
-      }
-
-      if (!enhanced.poster_url && notification.movie_ids && notification.movie_ids.length > 0) {
-        const movieId = notification.movie_ids[0];
-        enhanced.poster_url = `${apiUrl}/api/posters/${movieId}`;
-      }
-
-      if (!enhanced.logo_url && notification.movie_ids && notification.movie_ids.length > 0) {
-        const movieId = notification.movie_ids[0];
-        enhanced.logo_url = `${apiUrl}/api/admin/assets/logo_${movieId}.png`;
+      // The server sends each tile's checked poster and backdrop; an empty one
+      // means the title has no proper image of that shape, so nothing is guessed
+      // here (the tile uses the other shape). Only the logo has a guess, for
+      // library films (ISP ids start at 1600000000).
+      const firstId = notification.movie_ids?.[0];
+      if (!enhanced.logo_url && firstId && firstId > 0 && firstId < 1600000000) {
+        enhanced.logo_url = `${apiUrl}/api/admin/assets/logo_${firstId}.png`;
       }
 
       return enhanced;
@@ -189,7 +182,7 @@ const NotificationsPage: React.FC = () => {
           if (typeof requestIdleCallback !== 'undefined') {
             requestIdleCallback(() => {
               try {
-                localStorage.setItem('homeflix_notifications_cache', JSON.stringify({
+                localStorage.setItem('homeflix_notifications_cache_v2', JSON.stringify({
                   data: enhancedNotifications,
                   timestamp: Date.now()
                 }));
@@ -200,7 +193,7 @@ const NotificationsPage: React.FC = () => {
           } else {
             setTimeout(() => {
               try {
-                localStorage.setItem('homeflix_notifications_cache', JSON.stringify({
+                localStorage.setItem('homeflix_notifications_cache_v2', JSON.stringify({
                   data: enhancedNotifications,
                   timestamp: Date.now()
                 }));
@@ -217,7 +210,7 @@ const NotificationsPage: React.FC = () => {
       // Try to use cached data on error
       if (mountedRef.current) {
         try {
-          const cached = localStorage.getItem('homeflix_notifications_cache');
+          const cached = localStorage.getItem('homeflix_notifications_cache_v2');
           if (cached) {
             const { data, timestamp } = JSON.parse(cached);
             const age = Date.now() - timestamp;
