@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // The auto-updater builds into a side folder (HOMEFLIX_NEXT_DIST=.next-build)
+  // while the running site keeps serving .next, then swaps the folders.
+  distDir: process.env.HOMEFLIX_NEXT_DIST || '.next',
   
   // Performance optimizations
   experimental: {

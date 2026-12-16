@@ -38,7 +38,8 @@ func startEventWatchers(ctx context.Context, db *gorm.DB, ns *services.Notificat
 			if up, ok := r["upgrade"].(gin.H); ok && len(up) > 0 {
 				key = fmt.Sprint(up["branch"])
 				title, msg = fmt.Sprintf("HomeFlix %v is available", up["version"]), "A new release is ready to install."
-			} else if avail, _ := r["update_available"].(bool); avail {
+			} else if avail, _ := r["update_available"].(bool); avail && !handlers.AutoUpdateOn() {
+				// With automatic updates on, "HomeFlix was updated" follows instead.
 				if remote, ok := r["remote"].(map[string]string); ok {
 					key = remote["short"]
 				}

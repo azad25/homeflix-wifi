@@ -324,53 +324,61 @@ func ApplyUpdate() gin.HandlerFunc {
 				return
 			}
 		}
-		script := filepath.Join(repoRoot, "scripts", "perform-update.sh")
-		if _, err := os.Stat(script); err != nil {
-			c.JSON(http.StatusOK, gin.H{"ok": false, "error": "updater script missing: scripts/perform-update.sh"})
-			return
-		}
-
-		writeUpdateStatus(statusFile, map[string]interface{}{
-			"state":   "running",
-			"phase":   "starting",
-			"dry_run": dryRun,
-			"branch":  targetBranch,
-			"message": "update job launched",
-		})
-
-		// Detach fully so the job survives this backend process being
-		// stopped/restarted at the end of the update.
-		real := exec.Command("setsid", "bash", script)
-		if dryRun {
-			real.Args = append(real.Args, "--dry-run")
-		}
-		if targetBranch != "" {
-			real.Args = append(real.Args, "--branch", targetBranch)
-		}
-		real.Dir = repoRoot
-		lf, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			writeUpdateStatus(statusFile, map[string]interface{}{"state": "error", "message": "cannot open update log"})
-			c.JSON(http.StatusOK, gin.H{"ok": false, "error": "cannot open update log"})
-			return
-		}
-		defer lf.Close()
-		real.Stdout = lf
-		real.Stderr = lf
-		if err := real.Start(); err != nil {
-			writeUpdateStatus(statusFile, map[string]interface{}{"state": "error", "message": fmt.Sprintf("failed to launch updater: %v", err)})
-			c.JSON(http.StatusOK, gin.H{"ok": false, "error": fmt.Sprintf("failed to launch updater: %v", err)})
-			return
-		}
-		// Record the job's pid right away (the script keeps it via exec).
-		writeUpdateStatus(statusFile, map[string]interface{}{
-			"state": "running", "phase": "starting", "dry_run": dryRun, "branch": targetBranch,
-			"message": "update job launched", "pid": real.Process.Pid,
-		})
-		_ = real.Process.Release()
-		log.Printf("🚀 System update job started (dry_run=%v, branch=%q)", dryRun, targetBranch)
-		c.JSON(http.StatusOK, gin.H{"ok": true, "started": true, "dry_run": dryRun, "branch": targetBranch})
+		res := launchUpdate(repoRoot, statusFile, logFile, dryRun, targetBranch, false)
+		c.JSON(http.StatusOK, res)
 	}
+}
+
+// launchUpdate starts scripts/perform-update.sh detached and returns at once.
+// The caller has checked that no other update job is running.
+func launchUpdate(repoRoot, statusFile, logFile string, dryRun bool, targetBranch string, auto bool) gin.H {
+	script := filepath.Join(repoRoot, "scripts", "perform-update.sh")
+	if _, err := os.Stat(script); err != nil {
+		return gin.H{"ok": false, "error": "updater script missing: scripts/perform-update.sh"}
+	}
+
+	writeUpdateStatus(statusFile, map[string]interface{}{
+		"state":   "running",
+		"phase":   "starting",
+		"dry_run": dryRun,
+		"auto":    auto,
+		"branch":  targetBranch,
+		"message": "update job launched",
+	})
+
+	// Detach fully so the job survives this backend process being
+	// stopped/restarted at the end of the update.
+	real := exec.Command("setsid", "bash", script)
+	if dryRun {
+		real.Args = append(real.Args, "--dry-run")
+	}
+	if auto {
+		real.Args = append(real.Args, "--auto")
+	}
+	if targetBranch != "" {
+		real.Args = append(real.Args, "--branch", targetBranch)
+	}
+	real.Dir = repoRoot
+	lf, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		writeUpdateStatus(statusFile, map[string]interface{}{"state": "error", "message": "cannot open update log"})
+		return gin.H{"ok": false, "error": "cannot open update log"}
+	}
+	defer lf.Close()
+	real.Stdout = lf
+	real.Stderr = lf
+	if err := real.Start(); err != nil {
+		writeUpdateStatus(statusFile, map[string]interface{}{"state": "error", "message": fmt.Sprintf("failed to launch updater: %v", err)})
+		return gin.H{"ok": false, "error": fmt.Sprintf("failed to launch updater: %v", err)}
+	}
+	// Record the job's pid right away (the script keeps it via exec).
+	writeUpdateStatus(statusFile, map[string]interface{}{
+		"state": "running", "phase": "starting", "dry_run": dryRun, "auto": auto, "branch": targetBranch,
+		"message": "update job launched", "pid": real.Process.Pid,
+	})
+	_ = real.Process.Release()
+	log.Printf("🚀 System update job started (dry_run=%v, auto=%v, branch=%q)", dryRun, auto, targetBranch)
+	return gin.H{"ok": true, "started": true, "dry_run": dryRun, "auto": auto, "branch": targetBranch}
 }
 
 // FinalizeUpdateAfterRestart completes an update whose job was killed while

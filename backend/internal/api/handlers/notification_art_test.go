@@ -68,7 +68,7 @@ func TestFixNotificationArt(t *testing.T) {
 		t.Fatal("tile without proper art kept")
 	}
 	check("d", tmdbPoster, tmdbBack) // episode uses its series' art
-	check("e", tmdbPoster, "")        // poster reused as backdrop dropped
+	check("e", tmdbPoster, "")       // poster reused as backdrop dropped
 	if got["e"].TrailerKey != "zyxwvutsrqp" {
 		t.Fatalf("trailer key = %q", got["e"].TrailerKey)
 	}

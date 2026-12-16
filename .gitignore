@@ -135,6 +135,12 @@ seg*.ts
 # Self-update runtime state (Settings > System Update)
 .update-status.json
 update-log.txt
+.update-previous
+# Automatic updates (Settings > Updates): settings and side-by-side builds
+.auto-update.json
+.next-build/
+.next-prev/
+/backend/homeflix-backend.prev
 
 # Scratch markdown notes - kept local, existing tracked docs stay tracked
 *.md

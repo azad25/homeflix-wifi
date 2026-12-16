@@ -5,7 +5,7 @@ import { RefreshCw, Download, Clock, GitBranch, ArrowUpCircle } from "lucide-rea
 import { getApiUrl } from "@/lib/api";
 import { useDialog } from "@/hooks/useDialog";
 import { useLog } from "../activity";
-import { Badge, Button, Group, Notice, SectionHeader } from "../ui";
+import { Badge, Button, Group, Notice, Row, SectionHeader, Segmented, Toggle } from "../ui";
 import TVAppUpdateCard from "../TVAppUpdateCard";
 
 // Shared by the sidebar badge and this section: one request per minute.
@@ -27,6 +27,7 @@ const PHASES: Record<string, string> = {
   dependencies: "Installing dependencies",
   "build-backend": "Building server",
   "build-frontend": "Building web app",
+  swap: "Switching to the new build",
   restart: "Restarting",
   rollback: "Rolling back",
 };
@@ -145,6 +146,11 @@ export default function UpdatesSection() {
     }
   };
 
+  const followAuto = useCallback(() => {
+    setRunning(true);
+    startPolling();
+  }, [startPolling]);
+
   const busy = running || status?.state === "running";
   const badge = !info ? null : !info.ok ? (
     <Badge tone="danger">Unavailable</Badge>
@@ -224,8 +230,128 @@ export default function UpdatesSection() {
         )}
       </Group>
 
+      <AutoUpdateGroup onStarted={followAuto} />
+
       <TVAppUpdateCard />
     </div>
+  );
+}
+
+type AutoUpdate = {
+  ok: boolean;
+  enabled: boolean;
+  setting: boolean;
+  env_off: boolean;
+  interval_minutes: number;
+  state?: { last_check?: string; last_result?: string; next_check?: string; last_started?: string };
+};
+
+const INTERVALS = [
+  { value: "15", label: "15 min" },
+  { value: "30", label: "30 min" },
+  { value: "60", label: "1 hour" },
+  { value: "360", label: "6 hours" },
+];
+
+function ago(iso?: string) {
+  if (!iso || iso.startsWith("0001")) return "";
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
+}
+
+function until(iso?: string) {
+  if (!iso || iso.startsWith("0001")) return "";
+  const s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+  if (s <= 60) return "in under a minute";
+  if (s < 3600) return `in ${Math.round(s / 60)} min`;
+  return `in ${Math.round(s / 3600)} h`;
+}
+
+/** Settings for the server's automatic updates (docs/AUTO_UPDATE.md). */
+function AutoUpdateGroup({ onStarted }: { onStarted: () => void }) {
+  const log = useLog();
+  const [auto, setAuto] = useState<AutoUpdate | null>(null);
+  const [saving, setSaving] = useState(false);
+  const started = useRef("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`${getApiUrl()}/api/admin/update/auto`, { cache: "no-store" });
+      const data: AutoUpdate = res.ok ? await res.json() : { ok: false } as AutoUpdate;
+      setAuto(data);
+      // Follow an automatic update as soon as it starts.
+      const at = data.state?.last_started || "";
+      if (at && !at.startsWith("0001") && started.current && at !== started.current) onStarted();
+      started.current = at || "-";
+    } catch {
+      /* server restarting */
+    }
+  }, [onStarted]);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 20_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const save = async (body: Record<string, unknown>) => {
+    setSaving(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/admin/update/auto`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setAuto(data);
+        if ("enabled" in body) log(data.setting ? "🔄 Automatic updates on" : "⏸️ Automatic updates off");
+      } else log(`❌ ${data.error || "Could not save"}`);
+    } catch (e) {
+      log(`❌ Could not save: ${e}`);
+    }
+    setSaving(false);
+    setTimeout(load, 4000);
+  };
+
+  if (!auto) return null;
+  if (!auto.ok) {
+    return (
+      <Group title="Automatic Updates" padded>
+        <p className="text-[14px] text-white/55">This server doesn&apos;t support automatic updates yet. Install the update above first.</p>
+      </Group>
+    );
+  }
+  const st = auto.state || {};
+  const last = ago(st.last_check);
+  const next = auto.enabled ? until(st.next_check) : "";
+  return (
+    <Group
+      title={<span className="flex items-center gap-2.5">Automatic Updates {auto.enabled ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>}</span>}
+      footer="The site keeps running while the update builds. It only restarts once both builds pass, waits while someone is watching (up to 3 hours), and never touches your library or media. Files changed by hand on the server stop automatic updates."
+    >
+      <Row title="Install updates automatically" description="Checks GitHub for new changes on this server's branch, then pulls, builds and restarts by itself.">
+        <Toggle checked={auto.setting} disabled={saving || auto.env_off} label="Install updates automatically" onChange={(v) => save({ enabled: v })} />
+      </Row>
+      <Row title="Check every">
+        <Segmented
+          label="Check every"
+          value={String(auto.interval_minutes)}
+          options={INTERVALS.some((o) => o.value === String(auto.interval_minutes)) ? INTERVALS : [...INTERVALS, { value: String(auto.interval_minutes), label: `${auto.interval_minutes} min` }]}
+          onChange={(v) => save({ interval_minutes: Number(v) })}
+        />
+      </Row>
+      <Row
+        title={st.last_result ? `Last check${last ? ` ${last}` : ""}: ${st.last_result}` : "Not checked yet"}
+        description={auto.env_off ? "Turned off on the server (HOMEFLIX_AUTO_UPDATE=off)." : next ? `Next check ${next}.` : undefined}
+      >
+        <Button size="sm" disabled={saving || !auto.enabled} onClick={() => save({ check_now: true })}>
+          Check Now
+        </Button>
+      </Row>
+    </Group>
   );
 }
 

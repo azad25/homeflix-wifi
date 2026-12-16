@@ -27,6 +27,8 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 	apiHandler := NewHandler(db)
 
 	api := r.Group("/api")
+	// Automatic updates wait while someone is watching.
+	api.Use(handlers.TrackPlayback)
 	{
 		// The external catalog never receives the library's writable DB handle.
 		catalog := tvLocalCatalog(db)
@@ -672,6 +674,10 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/admin/update/check", handlers.CheckUpdate())
 		api.POST("/admin/update/apply", handlers.ApplyUpdate())
 		api.GET("/admin/update/status", handlers.UpdateStatus())
+		// Automatic updates (docs/AUTO_UPDATE.md): on by default.
+		api.GET("/admin/update/auto", handlers.GetAutoUpdate())
+		api.PUT("/admin/update/auto", handlers.PutAutoUpdate())
+		handlers.StartAutoUpdater(context.Background())
 		api.GET("/admin/system/logs", handlers.GetServerLogs())
 		api.GET("/admin/system/logs/stream", handlers.StreamServerLogs())
 		api.GET("/admin/system/stats/stream", handlers.StreamSystemStats())

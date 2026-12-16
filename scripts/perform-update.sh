@@ -5,8 +5,16 @@
 # Progress: .update-status.json (polled by Settings UI), details: update-log.txt
 # (not *.log: start.sh wipes *.log in the repo root during the restart step)
 #
-# Usage: scripts/perform-update.sh [--dry-run] [--branch release/vX.Y]
-#   --dry-run          build but skip the restart
+# Also launched by the automatic updater (handlers/auto_update.go) with --auto.
+#
+# The site keeps running from the old build until the very end: the frontend
+# is built into frontend/.next-build and only swapped in for .next once both
+# builds pass (the old build is kept as .next-prev, the old commit in
+# .update-previous; scripts/rollback-update.sh puts both back).
+#
+# Usage: scripts/perform-update.sh [--dry-run] [--auto] [--branch release/vX.Y]
+#   --dry-run          build but skip the swap and the restart
+#   --auto             started by the automatic updater (logged as such)
 #   --branch <name>    switch to another release branch (e.g. release/v5.5)
 set -u
 # Without pipefail, `cmd | tail || fail` only sees tail's exit status, so a
@@ -30,10 +38,12 @@ cd "$REPO_DIR" || exit 1
 
 STATUS_FILE="$REPO_DIR/.update-status.json"
 DRY_RUN=0
+AUTO=0
 TARGET_BRANCH=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --auto) AUTO=1 ;;
     --branch) TARGET_BRANCH="${2:-}"; shift ;;
     *) echo "unknown argument: $1" ;;
   esac
@@ -46,10 +56,10 @@ set_phase() { # $1=phase $2=message [$3=state]
   # backslashes in commit subjects can't break or inject into the JSON.
   # pid lets the server tell a live job from one that died mid-run.
   python3 -c 'import json, sys
-state, phase, msg, dry, path, pid, branch = sys.argv[1:8]
+state, phase, msg, dry, path, pid, branch, auto, target = sys.argv[1:10]
 with open(path, "w") as f:
-    json.dump({"state": state, "phase": phase, "message": msg, "dry_run": dry == "1", "pid": int(pid), "branch": branch}, f)' \
-    "$state" "$1" "$2" "$DRY_RUN" "$STATUS_FILE" "$$" "$TARGET_BRANCH" 2>/dev/null || {
+    json.dump({"state": state, "phase": phase, "message": msg, "dry_run": dry == "1", "pid": int(pid), "branch": branch, "auto": auto == "1", "target": target}, f)' \
+    "$state" "$1" "$2" "$DRY_RUN" "$STATUS_FILE" "$$" "$TARGET_BRANCH" "$AUTO" "${TARGET_HEAD:-}" 2>/dev/null || {
     local esc=${2//\\/\\\\}; esc=${esc//\"/\\\"}
     printf '{"state":"%s","phase":"%s","message":"%s","dry_run":%s,"pid":%d}\n' \
       "$state" "$1" "$esc" "$([[ $DRY_RUN -eq 1 ]] && echo true || echo false)" "$$" > "$STATUS_FILE"
@@ -59,19 +69,22 @@ with open(path, "w") as f:
 # Set once the checkout has moved; failures after that roll back.
 OLD_BRANCH=""
 OLD_HEAD=""
+TARGET_HEAD=""
 CODE_CHANGED=0
+NEXT_BUILD="$REPO_DIR/frontend/.next-build"
 
 rollback() {
   [[ "$CODE_CHANGED" -eq 1 ]] || return 0
   echo "↩️ Rolling back to $OLD_BRANCH @ ${OLD_HEAD:0:12}"
-  set_phase "rollback" "Update failed - restoring $OLD_BRANCH (rebuilding, a few minutes)"
+  set_phase "rollback" "Update failed - restoring $OLD_BRANCH"
   git checkout -q "$OLD_BRANCH" 2>/dev/null && git reset -q --hard "$OLD_HEAD" 2>/dev/null || {
     echo "⚠️ Automatic rollback failed - run: git checkout $OLD_BRANCH && git reset --hard $OLD_HEAD"
     return 1
   }
-  # The frontend build output may be half-written: rebuild the old version so
-  # the next restart (or the running server) has a consistent build.
-  (cd "$REPO_DIR/frontend" && npm run build 2>&1 | tail -n 3) || echo "⚠️ Rebuilding the previous frontend failed"
+  # The new frontend was built beside the live one (.next-build), so the
+  # running site and .next were never touched: just drop the side build.
+  rm -rf "$NEXT_BUILD"
+  rm -f "$REPO_DIR/backend/homeflix-backend.new"
   CODE_CHANGED=0
 }
 
@@ -85,7 +98,7 @@ fail() {
 }
 
 echo "=============================================="
-echo "🚀 HomeFlix system update started $(date '+%Y-%m-%d %H:%M:%S') (dry_run=$DRY_RUN${TARGET_BRANCH:+, switch to $TARGET_BRANCH})"
+echo "🚀 HomeFlix system update started $(date '+%Y-%m-%d %H:%M:%S') (dry_run=$DRY_RUN, auto=$AUTO${TARGET_BRANCH:+, switch to $TARGET_BRANCH})"
 set_phase "preflight" "Checking repository state"
 
 export GIT_TERMINAL_PROMPT=0
@@ -153,6 +166,7 @@ else
   echo "📌 Behind: $BEHIND, Ahead: $AHEAD"
   [[ "$AHEAD" -gt 0 ]] && fail "local branch is $AHEAD commit(s) ahead - push or reset first"
   [[ "$BEHIND" -eq 0 ]] && { echo "✅ Already up to date"; set_phase "done" "Already up to date" "done"; exit 0; }
+  TARGET_HEAD=$(git rev-parse "origin/$BRANCH")
 
   # 3. Pull (fast-forward only - never merges, never touches ignored DBs)
   set_phase "pull" "Pulling $BEHIND commit(s) from origin/$BRANCH"
@@ -169,27 +183,50 @@ if ! git diff --quiet "$OLD_HEAD" HEAD -- frontend/package.json frontend/package
   echo "✅ Dependencies installed"
 fi
 
-# 5. Backend build
+# 5. Backend build (into a new file; the previous binary is kept as .prev)
 set_phase "build-backend" "Building Go backend"
 cd "$REPO_DIR/backend"
-go build -tags sqlite_fts5 -o homeflix-backend . 2>&1 | tail -n 5 || fail "backend build failed"
+rm -f homeflix-backend.new
+go build -tags sqlite_fts5 -o homeflix-backend.new . 2>&1 | tail -n 5 || fail "backend build failed"
+[[ -s homeflix-backend.new ]] || fail "backend build produced no binary"
 echo "✅ Backend built"
 cd "$REPO_DIR"
 
-# 6. Frontend build
+# 6. Frontend build, beside the live one: the site keeps serving .next.
 set_phase "build-frontend" "Building Next.js frontend (takes a few minutes)"
 cd "$REPO_DIR/frontend"
-npm run build 2>&1 | tail -n 8 || fail "frontend build failed"
+rm -rf "$NEXT_BUILD"
+HOMEFLIX_NEXT_DIST=.next-build npm run build 2>&1 | tail -n 8 || fail "frontend build failed"
+[[ -s "$NEXT_BUILD/BUILD_ID" ]] || fail "frontend build is incomplete (no BUILD_ID)"
 echo "✅ Frontend built"
 cd "$REPO_DIR"
-CODE_CHANGED=0 # builds succeeded: keep the new code from here on
 
-# 7. Restart (skipped in dry-run so the running server is untouched)
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "✅ Dry run complete - restart skipped"
-  set_phase "done" "Dry run complete ($SUMMARY and built, restart skipped)" "done"
+  # Leave the live build alone; put the code back where it was.
+  rm -f "$REPO_DIR/backend/homeflix-backend.new"
+  rollback >/dev/null 2>&1
+  echo "✅ Dry run complete - builds passed, nothing swapped or restarted"
+  set_phase "done" "Dry run complete ($SUMMARY: both builds passed, nothing was changed)" "done"
   exit 0
 fi
+
+# 7. Swap the new builds in, keeping the previous ones for a rollback.
+set_phase "swap" "Switching to the new build"
+printf '%s %s\n' "$OLD_BRANCH" "$OLD_HEAD" > "$REPO_DIR/.update-previous"
+cd "$REPO_DIR/frontend"
+rm -rf .next-prev
+if [[ -d .next ]]; then mv .next .next-prev || fail "could not set the old frontend build aside"; fi
+if ! mv "$NEXT_BUILD" .next; then
+  [[ -d .next-prev ]] && mv .next-prev .next
+  fail "could not switch to the new frontend build"
+fi
+cd "$REPO_DIR/backend"
+[[ -f homeflix-backend ]] && mv -f homeflix-backend homeflix-backend.prev
+mv -f homeflix-backend.new homeflix-backend
+cd "$REPO_DIR"
+CODE_CHANGED=0 # builds succeeded and are in place: keep the new code from here on
+
+# 8. Restart
 # Running inside the systemd service (homeflix.service)? systemd exports
 # INVOCATION_ID to every process it starts, and this job inherits it from the
 # backend. Stopping the app ends the service, systemd kills this job too and
