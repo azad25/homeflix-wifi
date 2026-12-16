@@ -62,7 +62,15 @@ jobs:
           cat > notes.txt <<NOTES
           HomeFlix desktop app for macOS 11 or later (Apple silicon and Intel), built from commit $GITHUB_SHA.
 
-          Install: open the .dmg and drag HomeFlix to Applications. The app is not notarized by Apple, so the first time, right-click HomeFlix in Applications and choose Open, then Open again. If macOS says the app is damaged, run: xattr -dr com.apple.quarantine /Applications/HomeFlix.app
+          Install: open the .dmg and drag HomeFlix to Applications. The app is not notarized by Apple, so macOS blocks the first launch.
+
+          macOS 15 Sequoia or later: open HomeFlix, choose Done on the warning, then go to System Settings > Privacy & Security, click Open Anyway next to HomeFlix and confirm with your password.
+
+          macOS 14 or earlier: right-click HomeFlix in Applications, choose Open, then Open again.
+
+          Or in Terminal: xattr -dr com.apple.quarantine /Applications/HomeFlix.app
+
+          On first connect, allow HomeFlix to find devices on your local network.
 
           This is the desktop app only. It does not update the HomeFlix server.
           NOTES
