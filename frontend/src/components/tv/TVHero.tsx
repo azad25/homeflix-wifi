@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getPreferences } from "@/lib/preferences";
 import { AnimatePresence, motion } from "framer-motion";
 import { Info, Play, Volume2, VolumeX } from "lucide-react";
+import { onFirstGesture, rememberSound, startWithSound } from "@/lib/trailerSound";
 import { loadYouTubeAPI, YT_STATE } from "@/lib/youtube";
 
 export interface TVHeroSlide {
@@ -36,7 +37,7 @@ interface TVHeroProps {
   secondaryIcon?: React.ReactNode;
   /** Rotation interval when no trailer is playing. */
   interval?: number;
-  /** Play muted trailer previews in the background. */
+  /** Play trailer previews in the background (with sound where allowed). */
   previews?: boolean;
   /** Content rendered at the top of the hero (e.g. a back button). */
   topSlot?: React.ReactNode;
@@ -64,7 +65,21 @@ export default function TVHero({
   className = "",
 }: TVHeroProps) {
   const [index, setIndex] = useState(0);
+  // Starts muted for the server render; the first effect turns sound on.
   const [muted, setMuted] = useState(true);
+  const mutedRef = useRef(true);
+  mutedRef.current = muted;
+  const gestureRef = useRef<(() => void) | null>(null);
+  // Muted because the browser refused sound: the next click or key turns it on.
+  const soundOnGesture = () => {
+    gestureRef.current?.();
+    gestureRef.current = onFirstGesture(() => setMuted(false));
+  };
+  useEffect(() => {
+    if (startWithSound()) setMuted(false);
+    else soundOnGesture();
+    return () => gestureRef.current?.();
+  }, []);
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
   const [clip, setClip] = useState<string | null>(null);
   const clipRef = useRef<HTMLVideoElement>(null);
@@ -172,7 +187,8 @@ export default function TVHero({
           events: {
             onReady: () => {
               readyRef.current = true;
-              playerRef.current.mute();
+              if (mutedRef.current) playerRef.current.mute();
+              else playerRef.current.unMute();
               loadKey(pendingKeyRef.current);
             },
             onStateChange: (e: any) => {
@@ -181,6 +197,17 @@ export default function TVHero({
                 setPlaying(false);
                 setTrailerKey(null);
                 if (slidesRef.current.length > 1) setIndex((i) => (i + 1) % slidesRef.current.length);
+              }
+            },
+            onAutoplayBlocked: () => {
+              // No sound allowed yet: play muted, sound at the first click.
+              setMuted(true);
+              soundOnGesture();
+              try {
+                playerRef.current?.mute();
+                playerRef.current?.playVideo();
+              } catch {
+                /* player gone */
               }
             },
             onError: () => {
@@ -194,8 +221,21 @@ export default function TVHero({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trailerKey]);
+
+  // A library preview clip with sound may be refused too: fall back to muted.
+  useEffect(() => {
+    const v = clipRef.current;
+    if (!v || !clip) return;
+    v.muted = mutedRef.current;
+    v.play().catch(() => {
+      if (!v.isConnected) return;
+      v.muted = true;
+      setMuted(true);
+      soundOnGesture();
+      v.play().catch(() => undefined);
+    });
+  }, [clip]);
 
   useEffect(() => {
     if (clipRef.current) clipRef.current.muted = muted;
@@ -390,7 +430,11 @@ export default function TVHero({
                   data-hfx-sound=""
                   className="tv-btn tv-btn-secondary tv-btn-icon"
                   aria-label={muted ? "Unmute preview" : "Mute preview"}
-                  onClick={() => setMuted((m) => !m)}
+                  onClick={() => setMuted((m) => {
+                    rememberSound(m);
+                    if (!m) gestureRef.current?.();
+                    return !m;
+                  })}
                 >
                   {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
                 </button>

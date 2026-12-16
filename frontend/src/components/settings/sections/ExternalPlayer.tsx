@@ -7,9 +7,18 @@ import type { Entry } from "./ExternalCatalog";
 export type Selection = { item: Entry & { id: number }; preview: boolean };
 export type Playback = { url: string; caption: (index: number) => Promise<Blob> };
 
+/** Subtitle errors that are worth showing as they are. */
+export const SUBTITLE_MESSAGES = [
+  "No exact match for this release.",
+  "No subtitles found for this title.",
+  "Subtitles are busy right now. Try again in a moment.",
+  "Finding subtitles took too long. Try again.",
+];
+
 export default function ExternalPlayer({
   selection,
   exactStart = Infinity,
+  autoSubs = false,
   playback,
   onClose,
   startAt = 0,
@@ -17,6 +26,8 @@ export default function ExternalPlayer({
 }: {
   selection: Selection;
   exactStart?: number;
+  /** OpenSubtitles tracks also match by title, not only the exact file. */
+  autoSubs?: boolean;
   playback: Playback;
   onClose: () => void;
   startAt?: number;
@@ -77,7 +88,7 @@ export default function ExternalPlayer({
         setTrack(url);
       })
       .catch((error) => {
-        if (!disposed) setWarning(error?.message === "No exact match for this release." ? error.message : "Could not load this subtitle track.");
+        if (!disposed) setWarning(SUBTITLE_MESSAGES.includes(error?.message) ? error.message : "Could not load this subtitle track.");
       });
     return () => {
       disposed = true;
@@ -170,7 +181,7 @@ export default function ExternalPlayer({
             <option value={-1}>Off</option>
             {item.captions.map((v, i) => (
               <option key={i} value={i}>
-                {v.language}{i >= exactStart ? " · OpenSubtitles (exact match only)" : ""}
+                {v.language}{i >= exactStart ? (autoSubs ? " · OpenSubtitles" : " · OpenSubtitles (exact match only)") : ""}
               </option>
             ))}
           </select>

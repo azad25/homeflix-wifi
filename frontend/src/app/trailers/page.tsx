@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -7,7 +8,6 @@ import {
   Volume2,
   VolumeX,
   Star,
-  Info,
   ChevronLeft,
   ChevronRight,
   X,
@@ -20,6 +20,7 @@ import {
 import Navbar from "@/components/Navbar";
 import { getApiUrl } from "@/lib/api";
 import { loadYouTubeAPI, YT_STATE, extractYouTubeKey, muteAllTrailers } from "@/lib/youtube";
+import { onFirstGesture, rememberSound, startWithSound } from "@/lib/trailerSound";
 import { useRouter } from "next/navigation";
 
 const TMDB_GENRES: Record<number, string> = {
@@ -228,7 +229,24 @@ export default function TrailersPage() {
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [videoIndex, setVideoIndex] = useState(0); // which of the title's videos the background plays
+  // Starts muted for the server render; the effect below turns sound on.
   const [isMuted, setIsMuted] = useState(true);
+  const gestureRef = useRef<(() => void) | null>(null);
+  // Muted because the browser refused sound: the next click or key turns it on.
+  const soundOnGesture = useCallback(() => {
+    gestureRef.current?.();
+    gestureRef.current = onFirstGesture(() => setIsMuted(false));
+  }, []);
+  useEffect(() => {
+    if (startWithSound()) setIsMuted(false);
+    else soundOnGesture();
+    return () => gestureRef.current?.();
+  }, [soundOnGesture]);
+  const toggleSound = useCallback(() => setIsMuted((m) => {
+    rememberSound(m);
+    if (!m) gestureRef.current?.();
+    return !m;
+  }), []);
   const [paused, setPaused] = useState(false); // the viewer paused the background
   const [revealed, setRevealed] = useState(false); // trailer frames are on screen
   const [modal, setModal] = useState<{ movie: TrailerMovie; videoKey: string } | null>(null);
@@ -360,8 +378,10 @@ export default function TrailersPage() {
               }
             },
             onAutoplayBlocked: () => {
-              // Browsers allow muted autoplay; fall back to that.
+              // Browsers allow muted autoplay; fall back to that, with sound
+              // at the first click or key press.
               setIsMuted(true);
+              soundOnGesture();
               try {
                 playerRef.current?.mute();
                 playerRef.current?.playVideo();
@@ -394,7 +414,7 @@ export default function TrailersPage() {
       }
       playerRef.current = null;
     };
-  }, [loadHeroVideo, next]);
+  }, [loadHeroVideo, next, soundOnGesture]);
 
   // Switch trailers in place: fade the old one out over the backdrop, then
   // load the next, which fades in once its frames are actually playing.
@@ -556,7 +576,7 @@ export default function TrailersPage() {
       if (el && (el.isContentEditable || /^(input|textarea|select|button)$/i.test(el.tagName))) return;
       if (e.key === "ArrowRight") next();
       else if (e.key === "ArrowLeft") prev();
-      else if (e.key === "m" || e.key === "M") setIsMuted((m) => !m);
+      else if (e.key === "m" || e.key === "M") toggleSound();
       else if (e.key === "k" || e.key === "K" || e.key === " ") {
         e.preventDefault();
         setPaused((p) => !p);
@@ -564,7 +584,7 @@ export default function TrailersPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [next, prev]);
+  }, [next, prev, toggleSound]);
 
   const genres = useMemo(
     () => (activeMovie?.genre_ids || []).map((id) => TMDB_GENRES[id]).filter(Boolean).slice(0, 3),
@@ -692,17 +712,23 @@ export default function TrailersPage() {
                     transition={{ duration: 0.4, ease: "easeOut" }}
                     className="max-w-2xl"
                   >
-                    {activeMovie.logoUrl ? (
-                      <img
-                        src={activeMovie.logoUrl}
-                        alt={activeMovie.title}
-                        className="mb-5 max-h-20 w-auto max-w-[78%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
-                      />
-                    ) : (
-                      <h1 className="mb-4 text-4xl font-black leading-[1.05] tracking-tight drop-shadow-lg md:text-6xl">
-                        {activeMovie.title}
-                      </h1>
-                    )}
+                    <Link
+                      href={`/tmdb-movie/${activeMovie.id}?type=movie`}
+                      title={`More about ${activeMovie.title}`}
+                      className="block w-fit rounded-md transition hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      {activeMovie.logoUrl ? (
+                        <img
+                          src={activeMovie.logoUrl}
+                          alt={activeMovie.title}
+                          className="mb-5 max-h-20 w-auto max-w-[78%] object-contain object-left drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] md:max-h-36"
+                        />
+                      ) : (
+                        <h1 className="mb-4 text-4xl font-black leading-[1.05] tracking-tight drop-shadow-lg md:text-6xl">
+                          {activeMovie.title}
+                        </h1>
+                      )}
+                    </Link>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-white/85">
                       {isUpcoming(activeMovie.release_date) ? (
@@ -735,14 +761,8 @@ export default function TrailersPage() {
                       </p>
                     )}
 
+                    {(activeMovie.local || activeMovie.isp) && (
                     <div className="mt-6 flex flex-wrap items-center gap-3">
-                      <button
-                        onClick={() => openPlayer(activeMovie, activeVideo?.key)}
-                        className="inline-flex items-center gap-2 rounded-md bg-white px-6 py-3 text-base font-bold text-black transition hover:bg-white/85"
-                      >
-                        <Play className="h-5 w-5 fill-black" />
-                        Watch Trailer
-                      </button>
                       {activeMovie.local && (
                         <button
                           onClick={() => router.push(activeMovie.local!.href)}
@@ -763,14 +783,8 @@ export default function TrailersPage() {
                           {activeMovie.isp.provider ? `On ${activeMovie.isp.provider}` : "On ISP"}
                         </button>
                       )}
-                      <button
-                        onClick={() => router.push(`/tmdb-movie/${activeMovie.id}?type=movie`)}
-                        className="inline-flex items-center gap-2 rounded-md bg-white/20 px-5 py-3 text-base font-semibold text-white backdrop-blur-md transition hover:bg-white/30"
-                      >
-                        <Info className="h-5 w-5" />
-                        More Info
-                      </button>
                     </div>
+                    )}
                   </motion.div>
                 </AnimatePresence>
 
@@ -785,7 +799,8 @@ export default function TrailersPage() {
                       {paused ? <Play className="ml-0.5 h-5 w-5" /> : <Pause className="h-5 w-5" />}
                     </button>
                     <button
-                      onClick={() => setIsMuted((m) => !m)}
+                      data-hfx-sound=""
+                      onClick={toggleSound}
                       aria-label={isMuted ? "Unmute background trailer" : "Mute background trailer"}
                       className={roundButton}
                     >

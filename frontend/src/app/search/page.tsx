@@ -256,45 +256,77 @@ export default function SearchPage() {
     return () => ctl.abort();
   }, [api]);
 
-  // Typing: library search (debounced), shows matched by title, then TMDB titles not in the library.
+  // The show list arrives late (it can be large); look shows up through a ref
+  // so its arrival doesn't restart a search that is already under way.
+  const seriesRef = useRef<Series[]>([]);
+  seriesRef.current = series;
+
+  // Typing: library films and shows first (as soon as they arrive), then the
+  // ISP catalog's titles a page at a time, then TMDB titles not in either.
   useEffect(() => {
     const q = query.trim();
     if (!q || genre) return;
     const ctl = new AbortController();
     setLoading(true);
     setDone(false);
-    const timer = setTimeout(async () => {
-      const [found, tmdb, streams] = await Promise.all([
-        getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=60`, ctl.signal),
-        getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000),
-        ispTitles({ surface: "search", q }, 3, ctl.signal),
-      ]);
-      if (ctl.signal.aborted) return;
-      const shows = series.filter((s) => titleMatches(s.title, q));
-      const library: Tile[] = [...shows.map((s) => seriesTile(s, api))];
-      for (const m of Array.isArray(found) ? found : []) {
-        if (isShowHit(m)) {
-          // A show the search found: use the full record when it is loaded.
-          library.push(seriesTile(series.find((s) => s.id === m.series_id) || m, api));
-        } else if (isEpisode(m)) {
-          const show = series.find((s) => s.id === m.series_id);
-          if (show) library.push(seriesTile(show, api));
-        } else library.push(movieTile(m, api));
-      }
-      const local = uniq(library);
-      const have = new Set(local.map((t) => titleKey(t.title)));
-      const all = [...local, ...ispExtras(streams, have)];
-      const fromTmdb = uniq((tmdb?.results || []).filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile));
-      setResults(all);
-      setMore(fromTmdb);
-      setLoading(false);
-      setDone(true);
+    const timer = setTimeout(() => {
+      let local: Tile[] = [];
+      let streams: ISPTitle[] = [];
+      let tmdb: Media[] = [];
+      let libraryBack = false;
+      let ispBack = false;
+      let ispDone = false;
+      const render = () => {
+        if (ctl.signal.aborted) return;
+        const have = new Set(local.map((t) => titleKey(t.title)));
+        setResults([...local, ...ispExtras(streams, have)]);
+        setMore(uniq(tmdb.filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile)));
+        // "No results" waits for the library and the first ISP page.
+        if (libraryBack && ispBack) setDone(true);
+        if (libraryBack && ispDone) setLoading(false);
+      };
+      getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=60`, ctl.signal).then((found) => {
+        const shows = seriesRef.current;
+        const library: Tile[] = shows.filter((s) => titleMatches(s.title, q)).map((s) => seriesTile(s, api));
+        for (const m of Array.isArray(found) ? found : []) {
+          if (isShowHit(m)) {
+            // A show the search found: use the full record when it is loaded.
+            library.push(seriesTile(shows.find((s) => s.id === m.series_id) || m, api));
+          } else if (isEpisode(m)) {
+            const show = shows.find((s) => s.id === m.series_id);
+            library.push(show ? seriesTile(show, api) : seriesTile({ id: m.series_id, title: m.series_title || m.title }, api));
+          } else library.push(movieTile(m, api));
+        }
+        local = uniq(library);
+        libraryBack = true;
+        render();
+      });
+      getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000).then((data) => {
+        tmdb = data?.results || [];
+        render();
+      });
+      (async () => {
+        for (let page = 1; page <= 3 && !ctl.signal.aborted; page++) {
+          let more = false;
+          try {
+            const data = await ispData<ISPPage>("titles?" + queryString({ surface: "search", q, page: String(page) }), ctl.signal);
+            streams = [...streams, ...(data.items || [])];
+            more = data.more;
+          } catch {
+            // no ISP catalog, or it is offline: the library alone
+          }
+          ispBack = true;
+          ispDone = !more || page === 3;
+          render();
+          if (!more) break;
+        }
+      })();
     }, 300);
     return () => {
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [query, genre, series, api]);
+  }, [query, genre, api]);
 
   // A genre: the server's films in that genre (or, if it sends none, the films
   // already loaded) and the shows whose genres match.

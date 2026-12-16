@@ -127,11 +127,13 @@ type viewerItem struct {
 	Href     string   `json:"href,omitempty"`
 	Captions []string `json:"captions,omitempty"`
 	Exact    []string `json:"exact_subtitles,omitempty"`
-	Saved    bool     `json:"saved"`
-	SavedAt  int64    `json:"-"`
-	Position int      `json:"position"`
-	Duration int      `json:"duration"`
-	Played   int64    `json:"played"`
+	// True when OpenSubtitles can also match by title, not only by file hash.
+	AutoSubs bool  `json:"auto_subtitles,omitempty"`
+	Saved    bool  `json:"saved"`
+	SavedAt  int64 `json:"-"`
+	Position int   `json:"position"`
+	Duration int   `json:"duration"`
+	Played   int64 `json:"played"`
 }
 
 func present(i Item, src Source, m Metadata, a activity) viewerItem {
@@ -513,9 +515,10 @@ func (s *service) title(c *gin.Context) {
 		failed(c)
 		return
 	}
-	if s.hasExact() {
+	if s.hasExact() || s.hasRemote() {
 		for i := range views {
 			views[i].Exact = exactLanguages[:]
+			views[i].AutoSubs = s.hasRemote()
 		}
 	}
 	var local []LocalVersion

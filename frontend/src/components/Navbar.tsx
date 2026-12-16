@@ -19,6 +19,8 @@ interface NavbarProps {
 
 interface TMDBSearchResult {
   ispHref?: string;
+  /** Where the title is: "In Library" or the ISP provider's name. */
+  where?: string;
   id: number;
   title: string;
   original_title: string;
@@ -194,14 +196,35 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
     const timer = setTimeout(() => {
       const q = encodeURIComponent(query);
       setIsLoadingSuggestions(true);
-      let isp: TMDBSearchResult[] = [], tmdb: TMDBSearchResult[] = [];
+      let local: TMDBSearchResult[] = [], isp: TMDBSearchResult[] = [], tmdb: TMDBSearchResult[] = [];
+      let pending = 3;
+      const key = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      // Library first, then titles to stream, then TMDB; a title is listed once.
       function update() {
         if (signal.aborted) return;
-        const combined = [...isp, ...tmdb];
+        pending--;
+        const seen = new Set<string>();
+        const once = (list: TMDBSearchResult[]) => list.filter(r => !seen.has(key(r.title)) && (seen.add(key(r.title)), true));
+        const combined = [...once(local), ...once(isp), ...once(tmdb)];
         setSuggestions(combined);
         setShowSuggestions(combined.length > 0);
-        setIsLoadingSuggestions(false);
+        setIsLoadingSuggestions(pending > 0 && combined.length === 0);
       }
+      fetch(getApiUrl() + "/api/media/search?q=" + q + "&limit=8", { signal })
+        .then(r => r.ok ? r.json() : null)
+        .then((data: any[] | null) => {
+          local = (Array.isArray(data) ? data : []).map((m: any) => {
+            const show = m.series_id != null || m.type === "tv" || m.type === "series" || m.type === "episode";
+            const id = show ? Number(m.series_id ?? m.id) : Number(m.id);
+            return {
+              id, title: show && m.type === "episode" ? (m.series_title || m.title) : m.title, original_title: m.title,
+              overview: m.description || "", release_date: m.year ? m.year + "-01-01" : (m.release_date || ""),
+              poster_path: show ? `/api/series/${id}/poster` : `/api/posters/${id}`, backdrop_path: "",
+              vote_average: m.rating || 0, vote_count: 0, popularity: 0, media_type: show ? "tv" : "movie",
+              adult: false, genre_ids: [], ispHref: show ? `/tv-series/${id}` : `/movie/${id}`, where: "In Library",
+            } as TMDBSearchResult;
+          });
+        }).catch(() => {}).finally(update);
       fetch(getApiUrl() + "/api/tmdb/suggestions?q=" + q, { signal })
         .then(r => r.ok ? r.json() : null)
         .then((data: TMDBSuggestionsResponse | null) => {
@@ -209,11 +232,11 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
         }).catch(() => {}).finally(update);
       ispData<ISPPage>("titles?surface=search&q=" + q, signal)
         .then(data => {
-          isp = data.items.slice(0, 3).map(i => ({
+          isp = data.items.slice(0, 6).map(i => ({
             id: i.id, title: i.title, original_title: i.title, overview: i.description || "",
             release_date: i.year ? i.year + "-01-01" : "", poster_path: i.poster || "",
             backdrop_path: "", vote_average: i.rating || 0, vote_count: 0, popularity: 0,
-            media_type: i.episode != null ? "tv" : "movie", adult: false, genre_ids: [], ispHref: ispHref(i),
+            media_type: i.episode != null || i.season != null ? "tv" : "movie", adult: false, genre_ids: [], ispHref: ispHref(i), where: i.provider,
           }));
         }).catch(() => {}).finally(update);
     }, 300);
@@ -260,7 +283,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
   };
 
   const getPosterUrl = (posterPath: string) => {
-    if (posterPath?.startsWith("/api/isp/")) return posterPath;
+    if (posterPath?.startsWith("/api/isp/") || /^https?:\/\//.test(posterPath || "")) return posterPath;
     if (!posterPath) {
       return 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCA0OCA2NCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjY0IiBmaWxsPSIjMzc0MTUxIi8+CjxwYXRoIGQ9Ik0yNCAzMkMzMC42Mjc0IDMyIDM2IDI2LjYyNzQgMzYgMjBDMzYgMTMuMzcyNiAzMC42Mjc0IDggMjQgOEMxNy4zNzI2IDggMTIgMTMuMzcyNiAxMiAyMEMxMiAyNi42Mjc0IDE3LjM3MjYgMzIgMjQgMzJaIiBmaWxsPSIjNkI3Mjg4Ii8+CjxwYXRoIGQ9Ik0xMiA0NEMxMiAzNi4yNjggMTguMjY4IDMwIDI2IDMwSDIyQzI5LjczMiAzMCAzNiAzNi4yNjggMzYgNDRWNTZIMTJWNDRaIiBmaWxsPSIjNkI3Mjg4Ii8+Cjwvc3ZnPgo=';
     }
@@ -413,7 +436,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                           </div>
                         ) : suggestions.length > 0 ? (
                           <div className="py-2">
-                            {suggestions.slice(0, 5).map((suggestion) => (
+                            {suggestions.slice(0, 8).map((suggestion) => (
                               <button
                                 key={suggestion.ispHref || `${suggestion.media_type}-${suggestion.id}`}
                                 onClick={() => handleSuggestionClick(suggestion)}
@@ -472,6 +495,11 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
                                       }`}>
                                       {suggestion.media_type === 'movie' ? 'Movie' : 'TV Show'}
                                     </span>
+                                    {suggestion.where && (
+                                      <span className="text-xs px-2 py-0.5 rounded-full border border-white/20 bg-white/10 text-white/80">
+                                        {suggestion.where}
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </button>

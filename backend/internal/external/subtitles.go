@@ -73,6 +73,17 @@ func (s *service) subtitles(c *gin.Context) {
 		return
 	}
 	if lang := c.Query("exact"); lang != "" {
+		// Same lookup as the TV and the regular player: exact file hash first,
+		// then the title's TMDB id (and season/episode). Hash only when
+		// OpenSubtitles search is not available.
+		if s.hasRemote() {
+			if c.Request.Method != http.MethodGet || c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+				c.Status(403)
+				return
+			}
+			s.serveAuto(c, src, item, lang)
+			return
+		}
 		s.serveExact(c, src, item, lang)
 		return
 	}

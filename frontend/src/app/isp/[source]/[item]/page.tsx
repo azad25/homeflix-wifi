@@ -28,13 +28,15 @@ function Stream({ item, preview, close, progress }: {
       const lang = item.exact_subtitles?.[track - (item.captions?.length ?? 0)];
       const query = lang ? "exact=" + encodeURIComponent(lang) : "track=" + track;
       const r = await fetch(root + "/subtitles?" + query, { cache:"no-store" });
-      if (lang && r.status === 404) throw new Error("No exact match for this release.");
+      if (lang && r.status === 404) throw new Error(item.auto_subtitles ? "No subtitles found for this title." : "No exact match for this release.");
+      if (lang && r.status === 429) throw new Error("Subtitles are busy right now. Try again in a moment.");
+      if (lang && r.status === 504) throw new Error("Finding subtitles took too long. Try again.");
       if (!r.ok) throw new Error("Subtitle unavailable");
       return r.blob();
     },
   }));
   const captions = [...(item.captions || []), ...(item.exact_subtitles || [])].map(language => ({language, path:""}));
-  return <ExternalPlayer selection={{item:{...item,path:"",captions},preview}} playback={playback} exactStart={item.captions?.length ?? 0}
+  return <ExternalPlayer selection={{item:{...item,path:"",captions},preview}} playback={playback} exactStart={item.captions?.length ?? 0} autoSubs={!!item.auto_subtitles}
     onClose={close} startAt={item.position} onProgress={progress} />;
 }
 
