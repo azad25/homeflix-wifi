@@ -7,6 +7,7 @@ import { getApiUrl } from "../../lib/api";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
 import { ispData, ispHref, ispKey, queryString, type ISPPage, type ISPQuery, type ISPTitle } from "@/lib/ispLibrary";
+import { tmdbTitles, unify, type Hit } from "@/lib/unifiedSearch";
 import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type TrailerSource } from "@/components/tv/TileTrailer";
 
 /*
@@ -17,7 +18,8 @@ import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type 
  *   empty field  -> "Your Search Recommendations" (trending + newest films + newest shows,
  *                   with titles to stream from the ISP catalog mixed in)
  *   typing       -> one grid: library films and shows (episodes fold into their show),
- *                   then ISP titles the library doesn't have; TMDB titles below
+ *                   ISP titles and TMDB titles, ranked together by how well the title
+ *                   matches; a title in several places shows once (library, ISP, TMDB)
  *   a genre      -> that genre's films and shows, library and ISP together
  */
 
@@ -118,7 +120,7 @@ function tmdbTile(r: Media): Tile {
     title: r.title || r.name,
     href: `/tmdb-movie/${r.id}?type=${tv ? "tv" : "movie"}`,
     poster: [r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : "", r.backdrop_path ? `https://image.tmdb.org/t/p/w342${r.backdrop_path}` : ""].filter(Boolean),
-    caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average)].filter(Boolean).join(" · "),
+    caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average), "TMDB"].filter(Boolean).join(" · "),
     trailer: { tmdb: r.id, series: tv },
   };
 }
@@ -201,7 +203,6 @@ export default function SearchPage() {
   const [movies, setMovies] = useState<Media[]>([]);
   const [recommendations, setRecommendations] = useState<Tile[] | null>(null);
   const [results, setResults] = useState<Tile[]>([]);
-  const [more, setMore] = useState<Tile[]>([]);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -261,8 +262,10 @@ export default function SearchPage() {
   const seriesRef = useRef<Series[]>([]);
   seriesRef.current = series;
 
-  // Typing: library films and shows first (as soon as they arrive), then the
-  // ISP catalog's titles a page at a time, then TMDB titles not in either.
+  // Typing: the library, the ISP catalog and TMDB are searched at once and
+  // shown as one grid, ranked by how well each title matches (see
+  // lib/unifiedSearch). Each source shows up as soon as it answers; a source
+  // that fails or is slow leaves the others' results in place.
   useEffect(() => {
     const q = query.trim();
     if (!q || genre) return;
@@ -274,16 +277,20 @@ export default function SearchPage() {
       let streams: ISPTitle[] = [];
       let tmdb: Media[] = [];
       let libraryBack = false;
+      let tmdbBack = false;
       let ispBack = false;
       let ispDone = false;
       const render = () => {
         if (ctl.signal.aborted) return;
-        const have = new Set(local.map((t) => titleKey(t.title)));
-        setResults([...local, ...ispExtras(streams, have)]);
-        setMore(uniq(tmdb.filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile)));
-        // "No results" waits for the library and the first ISP page.
-        if (libraryBack && ispBack) setDone(true);
-        if (libraryBack && ispDone) setLoading(false);
+        const hits: Hit<Tile>[] = [
+          ...local.map((t) => ({ source: "library" as const, title: t.title, item: t })),
+          ...streams.map((i) => ({ source: "isp" as const, title: i.title, item: ispTile(i) })),
+          ...tmdbTitles(tmdb).map((r) => ({ source: "tmdb" as const, title: r.title, item: tmdbTile(r) })),
+        ];
+        setResults(uniq(unify(q, hits).map((h) => h.item)));
+        // "No results" only once every source has answered (or given up).
+        if (libraryBack && tmdbBack && ispBack) setDone(true);
+        if (libraryBack && tmdbBack && ispDone) setLoading(false);
       };
       getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=60`, ctl.signal).then((found) => {
         const shows = seriesRef.current;
@@ -303,6 +310,7 @@ export default function SearchPage() {
       });
       getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000).then((data) => {
         tmdb = data?.results || [];
+        tmdbBack = true;
         render();
       });
       (async () => {
@@ -313,7 +321,7 @@ export default function SearchPage() {
             streams = [...streams, ...(data.items || [])];
             more = data.more;
           } catch {
-            // no ISP catalog, or it is offline: the library alone
+            // no ISP catalog, or it is offline: the other sources alone
           }
           ispBack = true;
           ispDone = !more || page === 3;
@@ -355,7 +363,6 @@ export default function SearchPage() {
       const unique = uniq(local);
       const have = new Set(unique.map((t) => titleKey(t.title)));
       setResults([...unique, ...ispExtras(streams, have)]);
-      setMore([]);
       setLoading(false);
       setDone(true);
     })();
@@ -381,7 +388,7 @@ export default function SearchPage() {
   const tiles = browsing ? recommendations || [] : results;
   const busy = browsing ? recommendations === null : loading || !done;
 
-  const nothing = !browsing && done && !tiles.length && !more.length;
+  const nothing = !browsing && done && !tiles.length;
   const title = browsing ? RECOMMENDATIONS : genre ? (nothing ? `Nothing in ${genre} yet` : genre) : nothing ? `No results for “${q}”` : `Results for “${q}”`;
 
   return (
@@ -474,17 +481,6 @@ export default function SearchPage() {
             </PosterGrid>
           )}
 
-          {more.length > 0 && (
-            <section className="mt-12">
-              <h2 className="text-lg font-semibold text-white md:text-xl">More Titles from TMDB</h2>
-              <p className="mt-1 text-sm text-white/50">Not in your library yet</p>
-              <PosterGrid>
-                {more.map((t) => (
-                  <ResultTile key={t.key} tile={t} onOpen={() => navigate.push(t.href)} />
-                ))}
-              </PosterGrid>
-            </section>
-          )}
         </main>
       </div>
     </div>

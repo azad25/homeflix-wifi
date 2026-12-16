@@ -1,5 +1,6 @@
 "use client";
 
+import { tmdbTitles, unify, type Hit } from "@/lib/unifiedSearch";
 import { ispData, ispHref, type ISPPage } from "@/lib/ispLibrary";
 import BrandLogo from "@/components/brand/BrandLogo";
 import React, { useState, useEffect, useRef } from "react";
@@ -198,19 +199,23 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
       setIsLoadingSuggestions(true);
       let local: TMDBSearchResult[] = [], isp: TMDBSearchResult[] = [], tmdb: TMDBSearchResult[] = [];
       let pending = 3;
-      const key = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      // Library first, then titles to stream, then TMDB; a title is listed once.
+      // One list for all three sources, ranked by how well the title matches
+      // (lib/unifiedSearch): library hits that only match in their description
+      // no longer push ISP and TMDB titles out of the eight rows.
       function update() {
         if (signal.aborted) return;
         pending--;
-        const seen = new Set<string>();
-        const once = (list: TMDBSearchResult[]) => list.filter(r => !seen.has(key(r.title)) && (seen.add(key(r.title)), true));
-        const combined = [...once(local), ...once(isp), ...once(tmdb)];
+        const hits: Hit<TMDBSearchResult>[] = [
+          ...local.map(item => ({ source: "library" as const, title: item.title, item })),
+          ...isp.map(item => ({ source: "isp" as const, title: item.title, item })),
+          ...tmdb.map(item => ({ source: "tmdb" as const, title: item.title, item })),
+        ];
+        const combined = unify(query, hits).map(h => h.item);
         setSuggestions(combined);
         setShowSuggestions(combined.length > 0);
         setIsLoadingSuggestions(pending > 0 && combined.length === 0);
       }
-      fetch(getApiUrl() + "/api/media/search?q=" + q + "&limit=8", { signal })
+      fetch(getApiUrl() + "/api/media/search?q=" + q + "&limit=20", { signal })
         .then(r => r.ok ? r.json() : null)
         .then((data: any[] | null) => {
           local = (Array.isArray(data) ? data : []).map((m: any) => {
@@ -228,11 +233,13 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch }) => {
       fetch(getApiUrl() + "/api/tmdb/suggestions?q=" + q, { signal })
         .then(r => r.ok ? r.json() : null)
         .then((data: TMDBSuggestionsResponse | null) => {
-          tmdb = (data?.results || []).sort((a,b) => b.vote_average - a.vote_average || b.popularity - a.popularity);
+          tmdb = tmdbTitles(data?.results)
+            .sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0) || (b.popularity || 0) - (a.popularity || 0))
+            .map(r => ({ ...r, where: "TMDB" }));
         }).catch(() => {}).finally(update);
       ispData<ISPPage>("titles?surface=search&q=" + q, signal)
         .then(data => {
-          isp = data.items.slice(0, 6).map(i => ({
+          isp = (data.items || []).slice(0, 12).map(i => ({
             id: i.id, title: i.title, original_title: i.title, overview: i.description || "",
             release_date: i.year ? i.year + "-01-01" : "", poster_path: i.poster || "",
             backdrop_path: "", vote_average: i.rating || 0, vote_count: 0, popularity: 0,
