@@ -24,11 +24,12 @@ import (
 //
 // The TV app's idle screen saver. It can run for hours, so it draws from
 // every list the server has (see docs/TV_SCREENSAVER.md): the library's
-// recently played, TMDB-trending, newest, best rated, best of each genre, a
+// TMDB-trending, newest, best rated, best of each genre, a
 // random sample and its series; for the Android TV app the ISP catalog's new
 // and trending titles; Coming Soon trailers and TMDB's upcoming films. Each
 // title appears once (library first, then ISP, then TMDB) and only with
-// proper artwork. Every answer is a new shuffle, with the lists spread
+// proper artwork; titles the household has played or started are left out.
+// Every answer is a new shuffle, with the lists spread
 // evenly through it.
 //
 // The Android TV app reads one answer per screen saver run and loops it, so
@@ -70,15 +71,39 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 		if v, ok := c.Get("ispScreensaver"); ok {
 			if feed, ok := v.(external.ScreensaverFeed); ok {
 				for _, t := range feed.New {
-					ispNew = append(ispNew, screensaverISP(t, false))
+					if it, ok := screensaverISPSlide(t, false, mediaService); ok {
+						ispNew = append(ispNew, it)
+					}
 				}
 				for _, t := range feed.Trending {
-					ispTrending = append(ispTrending, screensaverISP(t, true))
+					if it, ok := screensaverISPSlide(t, true, mediaService); ok {
+						ispTrending = append(ispTrending, it)
+					}
+				}
+			}
+		}
+
+		// Titles the household played, in the library or on the ISP.
+		played := saverPlayed{}
+		for k := range library.Played {
+			played[k] = true
+		}
+		if v, ok := c.Get("ispScreensaver"); ok {
+			if feed, ok := v.(external.ScreensaverFeed); ok {
+				for _, p := range feed.Played {
+					mediaType := "movie"
+					if p.Type == "series" {
+						mediaType = "tv"
+					}
+					played.add("", mediaType, p.TMDB, p.Title, p.Year)
 				}
 			}
 		}
 
 		lists := append(library.all(), ispNew, ispTrending, upcoming, library.Upcoming)
+		for i := range lists {
+			lists[i] = completeSlides(lists[i], played)
+		}
 		lists = dedupeSaverLists(lists...)
 		items := screensaver.Spread(limit, rand.New(rand.NewSource(time.Now().UnixNano())), lists...)
 
@@ -175,6 +200,44 @@ func screensaverISP(t external.ScreensaverTitle, trending bool) screensaver.Item
 		it.AddedAt = time.Unix(t.Added, 0).UTC().Format(time.RFC3339)
 	}
 	return it
+}
+
+// screensaverISPSlide is an ISP title as a slide. A movie the source plays
+// from the local copy (t.Local) is that local movie, so it gets the local
+// movie's own slide: its title, poster and backdrop, not the ISP's next to
+// the local movie's ID. It is left out when that slide can't be made.
+func screensaverISPSlide(t external.ScreensaverTitle, trending bool, mediaService *services.MediaService) (screensaver.Item, bool) {
+	if !t.Local {
+		return screensaverISP(t, trending), true
+	}
+	if mediaService == nil {
+		return screensaver.Item{}, false
+	}
+	m, err := mediaService.GetMediaByID(t.ID)
+	if err != nil || m == nil || m.Type != "movie" {
+		return screensaver.Item{}, false
+	}
+	it, ok := movieSaverSlide(*m)
+	if !ok {
+		return screensaver.Item{}, false
+	}
+	it.Trending = trending
+	return it, true
+}
+
+// completeSlides drops slides the TV can't show whole (no key, no title, or
+// a missing poster or backdrop: the TV draws an empty card for those) and
+// slides of titles the household has played.
+func completeSlides(items []screensaver.Item, played saverPlayed) []screensaver.Item {
+	out := items[:0:0]
+	for _, it := range items {
+		if strings.TrimSpace(it.Key) == "" || strings.TrimSpace(it.Title) == "" ||
+			strings.TrimSpace(it.PosterURL) == "" || strings.TrimSpace(it.BackdropURL) == "" || played.has(it) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 func firstN(l []string, n int) []string {

@@ -40,7 +40,7 @@ func TestTVScreensaverNewAndTrending(t *testing.T) {
 	// days, a film without artwork, a film on a source hidden from TV and a
 	// series that just got a new episode.
 	watched := add(src.ID, now-90*day, art(Entry{Title: "Old Favourite", Year: 2001, Rating: 6, Path: "/old.mp4", Genres: "Drama, Crime", Description: "An old film."}))
-	lastWeek := add(src.ID, now-7*day, art(Entry{Title: "Last Week", Year: 2024, Rating: 7, Path: "/lw.mp4"}))
+	lastWeek := add(src.ID, now-7*day, art(Entry{Title: "Last Week", Year: 2024, Rating: 7, Path: "/lw.mp4", Genres: "Drama, Crime", Description: "A recent film."}))
 	today := add(src.ID, now, art(Entry{Title: "Today", Year: 2025, Rating: 5, Path: "/today.mp4"}))
 	add(src.ID, now, Entry{Title: "No Art", Year: 2025, Rating: 9.9, Path: "/bare.mp4"})
 	add(hidden.ID, now, art(Entry{Title: "Not On TV", Year: 2025, Rating: 9.5, Path: "/hidden.mp4"}))
@@ -93,27 +93,31 @@ func TestTVScreensaverNewAndTrending(t *testing.T) {
 		return out
 	}
 	// New: newest addition first; the series counts from its latest episode.
-	wantNew := []uint{tvID(today.ID), tvID(ep1.ID) + 1, tvID(lastWeek.ID), tvID(watched.ID)}
-	if g := ids(got.New); len(g) != len(wantNew) || g[0] != wantNew[0] || g[1] != wantNew[1] || g[2] != wantNew[2] || g[3] != wantNew[3] {
+	// The film the household played is left out (recently played titles
+	// stay off the screen saver) and reported as played.
+	wantNew := []uint{tvID(today.ID), tvID(ep1.ID) + 1, tvID(lastWeek.ID)}
+	if g := ids(got.New); len(g) != len(wantNew) || g[0] != wantNew[0] || g[1] != wantNew[1] || g[2] != wantNew[2] {
 		t.Fatalf("new = %v, want %v (%+v)", g, wantNew, got.New)
 	}
 	show := got.New[1]
 	if show.Type != "series" || show.TMDB != 23 || show.Added != now-day {
 		t.Fatalf("series = %+v", show)
 	}
-	// Trending: the watched film leads, then the best rated; movies and
-	// series take turns.
-	if len(got.Trending) < 2 || got.Trending[0].ID != tvID(watched.ID) || got.Trending[1].Type != "series" {
+	if len(got.Played) != 1 || got.Played[0].Title != "Old Favourite" || got.Played[0].Year != 2001 || got.Played[0].Type != "movie" {
+		t.Fatalf("played = %+v", got.Played)
+	}
+	// Trending: the best rated; movies and series take turns.
+	if len(got.Trending) < 2 || got.Trending[0].ID != tvID(lastWeek.ID) || got.Trending[1].Type != "series" {
 		t.Fatalf("trending = %+v", got.Trending)
 	}
-	old := got.Trending[0]
-	if old.Title != "Old Favourite" || old.Overview != "An old film." || len(old.Genres) != 2 || old.Genres[0] != "Drama" ||
-		old.Poster == "" || old.Backdrop == "" || old.Added != now-90*day {
-		t.Fatalf("watched film = %+v", old)
+	lw := got.Trending[0]
+	if lw.Title != "Last Week" || lw.Overview != "A recent film." || len(lw.Genres) != 2 || lw.Genres[0] != "Drama" ||
+		lw.Poster == "" || lw.Backdrop == "" || lw.Added != now-7*day {
+		t.Fatalf("best rated film = %+v", lw)
 	}
 	for _, l := range [][]ScreensaverTitle{got.New, got.Trending} {
 		for _, x := range l {
-			if x.Title == "No Art" || x.Title == "Not On TV" {
+			if x.Title == "No Art" || x.Title == "Not On TV" || x.Title == "Old Favourite" {
 				t.Fatalf("unlisted title on the screen saver: %+v", x)
 			}
 		}

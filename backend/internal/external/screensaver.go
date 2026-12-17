@@ -29,9 +29,12 @@ type ScreensaverTitle struct {
 type ScreensaverFeed struct {
 	// The newest additions, in the order of the TV "Recently added" row.
 	New []ScreensaverTitle
-	// What competes for the TV Top 10: titles the household played most
-	// recently, then the best rated.
+	// What competes for the TV Top 10: the best rated and newest (titles the
+	// household has played are left out of both lists).
 	Trending []ScreensaverTitle
+	// Titles the household has played on the ISP, so the handler leaves
+	// their library and TMDB copies out too.
+	Played []PlayedTitle
 }
 
 // Per kind (movies, series) and list. The screen saver runs for hours, so the
@@ -76,7 +79,11 @@ func (b tvBridge) buildScreensaver(ctx context.Context) (ScreensaverFeed, bool) 
 	complete := true
 	var newMovies, newSeries, hotMovies, hotSeries []ScreensaverTitle
 	for _, series := range []bool{false, true} {
-		fresh, err := b.newestAnchors(ctx, series, screensaverPerKind*screensaverArtPool)
+		// Recently played and continue-watching titles stay off the screen saver.
+		played, titles := b.playedGroups(ctx, series)
+		feed.Played = append(feed.Played, titles...)
+		fresh, err := b.newestAnchors(ctx, series, screensaverPerKind*screensaverArtPool+len(played))
+		fresh = unplayed(fresh, played)
 		if err == nil {
 			titles, done := b.screensaverTitles(ctx, fresh, series)
 			complete = complete && done
@@ -87,6 +94,7 @@ func (b tvBridge) buildScreensaver(ctx context.Context) (ScreensaverFeed, bool) 
 			}
 		}
 		hot, err := b.chartAnchors(ctx, series)
+		hot = unplayed(hot, played)
 		if err == nil {
 			if len(hot) > screensaverPerKind*screensaverArtPool {
 				hot = hot[:screensaverPerKind*screensaverArtPool]
@@ -181,9 +189,19 @@ func (b tvBridge) screensaverTitles(ctx context.Context, anchors []chartAnchor, 
 			rows = append(rows, it)
 		}
 	}
+	// Name, poster, backdrop and logo of a slide must be one title's: drop
+	// automatic TMDB matches that disagree with the row (screensaver_match.go).
+	rows, tmdbPoster := b.screensaverRows(rows, series)
 	views, err := b.presentItems(rows)
 	if err != nil || len(views) != len(rows) {
 		return nil, true
+	}
+	for i := range views {
+		// The TMDB poster of a trusted match loads more reliably than the
+		// ISP's copy, which is fetched from the ISP on every view.
+		if tmdbPoster[i] != "" {
+			views[i].Poster = "https://image.tmdb.org/t/p/w342" + tmdbPoster[i]
+		}
 	}
 	// The TV movie list shows the local copy when a source prefers it.
 	var matches map[uint]uint

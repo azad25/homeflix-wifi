@@ -105,9 +105,17 @@ func TestScreensaverLibraryPool(t *testing.T) {
 	if tb := recent[fmt.Sprintf("new:%d", tmdbArt.ID)]; tb.BackdropURL != tmdbBackdrop {
 		t.Fatalf("tmdb backdrop = %+v", tb)
 	}
-	w := keys(lists.Watched)
-	if _, ok := w[fmt.Sprintf("new:%d", watched.ID)]; !ok || len(lists.Watched) != 2 || lists.Watched[1].Key != fmt.Sprintf("series:%d", show.ID) {
-		t.Fatalf("watched = %+v", lists.Watched)
+	// TMDB poster + backdrop (one TMDB entry) win over a downloaded file,
+	// which may come from a title search that found another film.
+	paired := models.Media{ID: 9001, Title: "Paired", Type: "movie", PosterPath: "https://image.tmdb.org/t/p/w500/pp.jpg",
+		BackdropPath: backdrop, TMDBBackdropURL: tmdbBackdrop}
+	if it, ok := movieSaverSlide(paired); !ok || it.PosterURL != paired.PosterPath || it.BackdropURL != tmdbBackdrop {
+		t.Fatalf("paired = %+v", it)
+	}
+	// Recently played (progress or recently watched) is collected, not listed.
+	if !lists.Played["key:"+fmt.Sprintf("new:%d", watched.ID)] || !lists.Played["key:"+fmt.Sprintf("series:%d", show.ID)] ||
+		!lists.Played["tv:tmdb:23"] || lists.Played["key:"+fmt.Sprintf("new:%d", good.ID)] {
+		t.Fatalf("played = %v", lists.Played)
 	}
 	if len(lists.Genres) != 3 || len(lists.Discover) != 3 {
 		t.Fatalf("genres = %d, discover = %d", len(lists.Genres), len(lists.Discover))
@@ -121,7 +129,10 @@ func TestScreensaverLibraryPool(t *testing.T) {
 	feed := external.ScreensaverFeed{New: []external.ScreensaverTitle{
 		{ID: 1600000010, Type: "movie", Title: "Good", Year: 2020, TMDB: 101, Poster: "/p", Backdrop: "/b"},
 		{ID: 1600000020, Type: "movie", Title: "ISP Only", Year: 2025, Poster: "/p", Backdrop: "/b"},
-	}}
+	},
+		// Played on the ISP: its library copy leaves the screen saver too.
+		Played: []external.PlayedTitle{{Type: "movie", Title: "TMDB Backdrop", Year: 2019}},
+	}
 	r := gin.New()
 	r.GET("/api/screensaver", func(c *gin.Context) { c.Set("ispScreensaver", feed) }, GetScreensaver(nil, media))
 	call := func(ua, enc string) (*httptest.ResponseRecorder, []screensaver.Item) {
@@ -149,8 +160,9 @@ func TestScreensaverLibraryPool(t *testing.T) {
 	}
 	_, items := call("okhttp/4.12.0", "gzip")
 	got := keys(items)
-	// Good, TMDB Backdrop, Watched, Show (once each) and ISP Only.
-	if len(items) != 5 || got["isp:1600000020"].Title != "ISP Only" {
+	// Good (once) and ISP Only. Watched and Show were played here, TMDB
+	// Backdrop on the ISP: recently played stays off the screen saver.
+	if len(items) != 2 || got["isp:1600000020"].Title != "ISP Only" || got[fmt.Sprintf("new:%d", good.ID)].Title != "Good" {
 		t.Fatalf("tv slides = %+v", items)
 	}
 	if _, dup := got["isp:1600000010"]; dup {

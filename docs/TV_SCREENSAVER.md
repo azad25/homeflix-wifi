@@ -40,8 +40,6 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
 ```
 
 - **Library** (each list rebuilt at most every 10 minutes):
-  - *Played lately*: continue watching and recently watched films, then the most played;
-    series whose episodes were played lately.
   - *Trending*: library films and series that are on TMDB's trending or popular lists
     this week.
   - *New arrivals*: the 80 newest films by date added. `video_url` is the preview clip
@@ -51,7 +49,10 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
   - *Discover*: 80 random films, a new sample each rebuild.
   - *Series*: the 40 newest and the 40 best rated series (key `series:<id>`).
   Library slides are `kind: "new"`. Each needs a proper poster and backdrop: a local image
-  file that passes the artwork rule below, or a TMDB image URL. Adult titles are left out.
+  file that passes the artwork rule below, or a TMDB image URL. When a film or series has
+  both a TMDB poster and a TMDB backdrop, those are used (one TMDB entry, so they always
+  belong together); downloaded files are the fallback, since some come from a search by
+  title. Adult titles are left out.
 - **Coming soon**: the Coming Soon lineup (docs/COMING_SOON.md). `video_url` is the
   downloaded trailer once its state is `ready`. Trailers start past the studio cards
   (`video_start`) and play about 30 seconds (`video_duration`). Plus films on TMDB's
@@ -63,14 +64,24 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
   - *New*: the newest additions, in the order of the TV "Recently added" row (day added,
     then year, then newest); a series counts from its latest episode. Up to 40 movies and
     40 series, newest first.
-  - *Trending*: the titles that compete for the TV Top 10 (`/api/charts/top10`): what the
-    household played most recently, then the best rated. Up to 40 movies and 40 series,
-    taking turns. These carry `"trending": true`.
+  - *Trending*: the titles that compete for the TV Top 10 (`/api/charts/top10`) apart
+    from what the household played: the best rated, then the newest. Up to 40 movies and
+    40 series, taking turns. These carry `"trending": true`.
   - Both are `kind: "new"`, so apps that only know `new | coming_soon` show them as new
     arrivals. They carry `"isp": true`; `media_id` is the ID the TV app's lists use
     (a virtual ISP ID, or the local movie when the source prefers local copies, whose
     key is then `new:<id>` so it isn't shown twice). Their key is otherwise `isp:<id>`.
-    They have no `video_url` yet, so they show their backdrop and logo.
+    They have no `video_url` yet, so they show their backdrop and logo. A local-copy
+    movie gets the local film's own slide (title, poster, backdrop, logo); when that
+    film is gone or lacks artwork it is left out.
+  - *One title's data*: a slide's name, poster, backdrop and title logo describe the same
+    title (external/screensaver_match.go). The automatic TMDB match is found by searching
+    TMDB for the ISP's title and is sometimes another film. It is used only when it
+    agrees with the ISP row: the same TMDB ID when the ISP gave one, else the same title
+    (ignoring case, punctuation, spaces, a leading "the" and a trailing year) and, for
+    films, a year within one. Otherwise the slide shows the ISP's own title, poster and
+    banner, with no TMDB logo, overview or ID. With a trusted match the TMDB poster is
+    used (it loads more reliably than the ISP's copy).
   - *Proper artwork only*: an ISP title needs both a poster and a backdrop or banner.
     TMDB artwork (matched or loaded details) is taken as it is. The provider's own poster
     or banner is rejected when its file name is a stand-in (no-image, noposter,
@@ -81,6 +92,13 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
     height. Verdicts are kept 12 hours (30 minutes after a failed load); checks run 6 at
     a time within 3 seconds per request. Twice as many titles are read as are kept, to
     make up for rejects.
+- **Nothing played**: titles the household has played or started are left out of every
+  list: library films and series with playback progress (continue watching) or in
+  recently watched (a series when any episode is), and ISP titles with a saved position
+  or a play (any episode for a series). The same titles' copies from other sources (same
+  key, TMDB ID, or title + year + type) are left out too, Coming Soon included.
+- **Complete slides only**: a slide without a key, title, poster or backdrop is dropped
+  before the rotation is built (the TV would draw an empty card).
 - Each title once: a title in an earlier list is left out of the later ones (same key,
   same TMDB ID, or same title, year and type). The order is library (as listed above),
   ISP new, ISP trending, Coming Soon, TMDB upcoming. A Coming Soon series is only

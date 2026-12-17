@@ -22,7 +22,6 @@ const (
 	saverPoolTTL    = 10 * time.Minute
 	saverRecent     = 80 // newest additions
 	saverRated      = 60 // best rated
-	saverWatched    = 60 // played lately, then most played
 	saverPerGenre   = 6  // best rated of each genre
 	saverDiscover   = 80 // a fresh random sample of the rest
 	saverSeries     = 40 // newest series, and as many best rated
@@ -37,11 +36,81 @@ const saverUpcomingShelf = "upcoming"
 
 // saverLists are the library's slides, by list, highest priority first.
 type saverLists struct {
-	Watched, Trending, Recent, Rated, Genres, Discover, Series, Upcoming []screensaver.Item
+	Trending, Recent, Rated, Genres, Discover, Series, Upcoming []screensaver.Item
+	// What the household has played or started (see playedLibrary).
+	Played saverPlayed
 }
 
 func (l saverLists) all() [][]screensaver.Item {
-	return [][]screensaver.Item{l.Watched, l.Trending, l.Recent, l.Rated, l.Genres, l.Discover, l.Series}
+	return [][]screensaver.Item{l.Trending, l.Recent, l.Rated, l.Genres, l.Discover, l.Series}
+}
+
+// saverPlayed identifies played titles the way dedupeSaverLists identifies a
+// title: slide key, media type + TMDB id, media type + title + year.
+type saverPlayed map[string]bool
+
+func (p saverPlayed) add(key, mediaType string, tmdb int, title string, year int) {
+	if key != "" {
+		p["key:"+key] = true
+	}
+	if tmdb > 0 {
+		p[mediaType+":tmdb:"+strconv.Itoa(tmdb)] = true
+	}
+	if t := external.NormalTitle(title); t != "" && year > 0 {
+		p[mediaType+":"+t+":"+strconv.Itoa(year)] = true
+	}
+}
+
+// has reports whether a slide is a played title.
+func (p saverPlayed) has(it screensaver.Item) bool {
+	if len(p) == 0 {
+		return false
+	}
+	if p["key:"+it.Key] || it.TMDBID > 0 && p[it.MediaType+":tmdb:"+strconv.Itoa(it.TMDBID)] {
+		return true
+	}
+	t := external.NormalTitle(it.Title)
+	return t != "" && it.Year > 0 && p[it.MediaType+":"+t+":"+strconv.Itoa(it.Year)]
+}
+
+// playedLibrary is the library's watch history: films and series with
+// playback progress (continue watching) or in recently watched. A series
+// counts when any of its episodes does.
+func playedLibrary(db *gorm.DB) saverPlayed {
+	played := saverPlayed{}
+	var ids []uint
+	db.Model(&models.PlaybackProgress{}).Distinct("media_id").Pluck("media_id", &ids)
+	var recent []uint
+	db.Model(&models.RecentlyWatched{}).Distinct("media_id").Pluck("media_id", &recent)
+	ids = uniqueIDs(append(ids, recent...), 0)
+	seriesIDs := map[uint]bool{}
+	for start := 0; start < len(ids); start += 400 {
+		var rows []models.Media
+		if db.Select("id, type, title, year, tmdb_id, series_id").Where("id IN ?", ids[start:min(start+400, len(ids))]).Find(&rows).Error != nil {
+			continue
+		}
+		for _, m := range rows {
+			if m.SeriesID != nil && *m.SeriesID > 0 {
+				seriesIDs[*m.SeriesID] = true
+				continue
+			}
+			if m.Type == "movie" {
+				played.add("new:"+strconv.FormatUint(uint64(m.ID), 10), "movie", m.TMDBID, m.Title, m.Year)
+			}
+		}
+	}
+	if len(seriesIDs) > 0 {
+		var list []uint
+		for id := range seriesIDs {
+			list = append(list, id)
+		}
+		var rows []models.Series
+		db.Select("id, title, year, tmdb_id").Where("id IN ?", list).Find(&rows)
+		for _, s := range rows {
+			played.add("series:"+strconv.FormatUint(uint64(s.ID), 10), "tv", s.TMDBID, s.Title, s.Year)
+		}
+	}
+	return played
 }
 
 var saverPool struct {
@@ -106,40 +175,9 @@ func buildSaverLists(media *services.MediaService, tmdb *services.TMDBService) s
 			return inOrder(found, ids, "new:")
 		}
 
-		// Played lately (continue watching and recently watched), then most played.
-		var played []uint
-		var progress []struct {
-			MediaID  uint
-			SeriesID *uint
-		}
-		db.Model(&models.PlaybackProgress{}).
-			Joins("JOIN media ON media.id = playback_progresses.media_id").
-			Select("playback_progresses.media_id AS media_id, media.series_id AS series_id").
-			Group("playback_progresses.media_id, media.series_id").
-			Order("MAX(playback_progresses.last_watched) DESC").Limit(saverWatched * 2).Scan(&progress)
-		var watchedSeries []uint
-		seenSeries := map[uint]bool{}
-		for _, p := range progress {
-			if p.SeriesID != nil && *p.SeriesID > 0 {
-				if !seenSeries[*p.SeriesID] {
-					seenSeries[*p.SeriesID] = true
-					watchedSeries = append(watchedSeries, *p.SeriesID)
-				}
-				continue
-			}
-			played = append(played, p.MediaID)
-		}
-		var recent []uint
-		db.Model(&models.RecentlyWatched{}).Group("media_id").Order("MAX(watched_at) DESC").Limit(saverWatched).Pluck("media_id", &recent)
-		played = append(played, recent...)
-		var most []uint
-		film().Where("view_count > 0").Order("view_count DESC, id DESC").Limit(saverWatched).Pluck("id", &most)
-		played = append(played, most...)
-		out.Watched = byIDs(uniqueIDs(played, saverWatched))
-		if len(watchedSeries) > 0 {
-			found := series(db.Model(&models.Series{}).Where("id IN ?", watchedSeries))
-			out.Watched = append(out.Watched, inOrder(found, watchedSeries, "series:")...)
-		}
+		// Recently played and continue watching stay off the screen saver:
+		// collect them so every list (ISP and TMDB too) can leave them out.
+		out.Played = playedLibrary(db)
 
 		// TMDB's trending and popular titles the library has.
 		if len(trendingIDs) > 0 {
@@ -238,6 +276,13 @@ func movieSaverSlide(m models.Media) (screensaver.Item, bool) {
 		return screensaver.Item{}, false
 	}
 	it := screensaverArrival(m)
+	// A TMDB poster and backdrop come from the movie's own TMDB entry, so
+	// they always belong together. Downloaded files can come from a search
+	// by title (another film of the same name), so they are the fallback.
+	if external.IsTMDBImage(m.PosterPath) && external.IsTMDBImage(m.TMDBBackdropURL) {
+		it.PosterURL, it.BackdropURL = m.PosterPath, m.TMDBBackdropURL
+		return it, true
+	}
 	switch {
 	case m.BackdropPath != "" && external.ArtFileOK(m.BackdropPath, false):
 		it.BackdropURL = fmt.Sprintf("/api/backdrops/%d", m.ID)
@@ -271,6 +316,13 @@ func seriesSaverSlide(s models.Series) (screensaver.Item, bool) {
 	}
 	if !s.CreatedAt.IsZero() {
 		it.AddedAt = s.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if external.IsTMDBImage(s.TMDBPosterURL) && external.IsTMDBImage(s.TMDBBackdropURL) {
+		it.PosterURL, it.BackdropURL = s.TMDBPosterURL, s.TMDBBackdropURL
+		if strings.TrimSpace(s.LogoPath) != "" {
+			it.LogoURL = "/api/series/" + id + "/logo"
+		}
+		return it, true
 	}
 	sanitized := sanitizeSeriesFilename(s.Title)
 	fallback := []string{fmt.Sprintf("tv_%d_%s.jpg", s.ID, sanitized), fmt.Sprintf("tv_%d.jpg", s.ID)}
