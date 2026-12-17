@@ -8,6 +8,7 @@ import NavigationLoader from "@/components/NavigationLoader";
 import SWRProvider from "@/components/providers/SWRProvider";
 import WidgetPreloader from "@/components/WidgetPreloader";
 import { Suspense } from "react";
+import { PRIVACY_BOOT_SCRIPT } from "@/lib/privacy";
 
 export const metadata: Metadata = {
   title: {
@@ -53,15 +54,14 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <head>
-        {/* DNS prefetch for external resources */}
-        {/* No crossOrigin: <img> requests are non-CORS, and a CORS preconnect
-            can't be reused for them (it was a wasted connection). */}
-        <link rel="preconnect" href="https://image.tmdb.org" />
+        {/* Privacy guard (docs/PRIVACY_GUARD.md): first, so TMDB pictures go
+            through the server's cache before anything asks for one. No
+            preconnect to image.tmdb.org: the browser doesn't talk to it. */}
+        <script dangerouslySetInnerHTML={{ __html: PRIVACY_BOOT_SCRIPT }} />
         {/* Trailers: warm YouTube's player + thumbnail hosts. */}
         <link rel="preconnect" href="https://www.youtube.com" />
         <link rel="preconnect" href="https://www.youtube-nocookie.com" />
         <link rel="preconnect" href="https://i.ytimg.com" />
-        <link rel="dns-prefetch" href="https://www.google.com" />
         {/* Self-hosted Inter font preloaded - no external URL */}
         <link rel="preload" href="/fonts/Inter/InterVariable.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 

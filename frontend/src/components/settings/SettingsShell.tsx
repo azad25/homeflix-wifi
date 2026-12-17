@@ -25,6 +25,7 @@ import {
   Sparkles,
   Bell,
   ScanLine,
+  Shield,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -53,6 +54,7 @@ const SECTIONS: Record<SectionId, React.ComponentType<any>> = {
   pages: dynamic(() => import("./sections/PagesSection"), { loading }),
   playback: dynamic(() => import("./sections/PlaybackSection"), { loading }),
   security: dynamic(() => import("./sections/SecuritySection"), { loading }),
+  privacy: dynamic(() => import("./sections/PrivacySection"), { loading }),
   about: dynamic(() => import("./sections/AboutSection"), { loading }),
 };
 
@@ -91,6 +93,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { id: "playback", label: "Playback", icon: <PlayCircle /> },
       { id: "notifications", label: "Notifications", icon: <Bell /> },
       { id: "security", label: "Security", icon: <Lock /> },
+      { id: "privacy", label: "Privacy", icon: <Shield /> },
       { id: "about", label: "About", icon: <Info /> },
     ],
   },

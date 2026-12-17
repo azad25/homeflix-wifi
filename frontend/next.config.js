@@ -114,6 +114,19 @@ const nextConfig = {
             key: 'X-XSS-Protection',
             value: '1; mode=block',
           },
+          // Privacy guard: send only the site name (never full page paths) to
+          // other sites. Not "no-referrer": YouTube refuses to play embeds
+          // that arrive without one (error 153).
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+          // Turn off browser features HomeFlix never uses, including the
+          // ad-interest APIs (FLoC / Topics).
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()',
+          },
         ],
       },
       {

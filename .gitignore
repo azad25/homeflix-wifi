@@ -140,6 +140,8 @@ update-log.txt
 .auto-update.json
 .next-build/
 .next-prev/
+# Privacy guard settings (Settings > Privacy; may hold a proxy password)
+.privacy.json
 /backend/homeflix-backend.prev
 
 # Scratch markdown notes - kept local, existing tracked docs stay tracked

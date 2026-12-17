@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from 'react';
+import { privacyFlags } from '@/lib/privacy';
 
 // Dynamic font loading and styling based on genre - Refined and subtle
 const getGenreFont = (genre: string = "") => {
@@ -145,15 +146,15 @@ const GenreStyledText: React.FC<GenreStyledTextProps> = ({ genres = [], children
 
   // Load Google Font dynamically
   useEffect(() => {
-    // Check if font is already loaded
+    // Load the font from Google unless the privacy switch blocks web fonts
+    // (then the browser falls back to the next font in the stack).
     const existingLink = document.querySelector(`link[href="${genreFont.fontUrl}"]`);
-    if (existingLink) return;
-    
-    // Load font
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = genreFont.fontUrl;
-    document.head.appendChild(link);
+    if (!existingLink && !privacyFlags().block_web_fonts) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = genreFont.fontUrl;
+      document.head.appendChild(link);
+    }
     
     // Add subtle animations
     const styleId = 'genre-animations';

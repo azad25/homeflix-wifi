@@ -29,6 +29,13 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 	api := r.Group("/api")
 	// Automatic updates wait while someone is watching.
 	api.Use(handlers.TrackPlayback)
+	// Privacy guard (docs/PRIVACY_GUARD.md): admin actions only from HomeFlix's own pages.
+	api.Use(handlers.AdminGuard)
+	api.GET("/privacy", handlers.GetPrivacyPublic())
+	api.GET("/img/tmdb/*path", handlers.TMDBImageProxy())
+	api.GET("/admin/privacy", handlers.GetPrivacy())
+	api.PUT("/admin/privacy", handlers.PutPrivacy())
+	api.DELETE("/admin/privacy/log", handlers.ClearPrivacyLog())
 	{
 		// The external catalog never receives the library's writable DB handle.
 		catalog := tvLocalCatalog(db)

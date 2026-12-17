@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"homeflix-backend/internal/privacy"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ func download(ctx context.Context, bin, youtubeID, dir string) (string, error) {
 		"--max-filesize", "1500M",
 		"-o", out,
 		"https://www.youtube.com/watch?v=" + youtubeID}
+	args = append(privacy.YtDlpArgs(), args...) // privacy guard: same route as the server's requests
 	js := jsRuntimeArgs()
 	err := run(ctx, bin, append(js, args...)...)
 	if err != nil && len(js) > 0 && strings.Contains(err.Error(), "no such option") {

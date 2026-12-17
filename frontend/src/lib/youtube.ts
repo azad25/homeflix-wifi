@@ -5,6 +5,8 @@
 // others never got a ready signal. This loader resolves a single shared
 // promise and chains any callback that was already installed.
 
+import { withPrivacyHost } from "@/lib/privacy";
+
 declare global {
   interface Window {
     YT: any;
@@ -273,7 +275,8 @@ function installAudioFocus(YT: any) {
       }
       userState?.(e);
     };
-    self = new Original(el, { ...opts, events });
+    // Privacy guard: youtube-nocookie.com unless switched off in Settings.
+    self = new Original(el, withPrivacyHost({ ...opts, events }));
     players.add(self);
     const destroy = self.destroy?.bind(self);
     self.destroy = () => {
