@@ -6,6 +6,7 @@ import Navbar from "../../components/Navbar";
 import { getApiUrl } from "../../lib/api";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useNavigate } from "@/hooks/useNavigate";
+import { tmdbTitles, unify, type Hit } from "@/lib/unifiedSearch";
 import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type TrailerSource } from "@/components/tv/TileTrailer";
 
 /*
@@ -14,7 +15,10 @@ import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type 
  * There is no on-screen keyboard: the field is a normal text box.
  *
  *   empty field  -> "Your Search Recommendations" (trending + newest films + newest shows)
- *   typing       -> library results (episodes fold into their show), then TMDB titles
+ *   typing       -> one grid: library films and shows (episodes fold into their show)
+ *                   and TMDB titles, ranked together by how well the title matches;
+ *                   a title in both places shows once, from the library. TMDB titles
+ *                   carry a TMDB tag and open the TMDB title page.
  *   a genre      -> that genre's films and shows
  */
 
@@ -33,6 +37,8 @@ type Tile = {
   poster: string[];
   caption: string;
   badge?: string | null;
+  /** Where the title comes from, shown on the poster (only TMDB titles carry one). */
+  tag?: string;
   /** Trailer played in the tile on hover. */
   trailer?: TrailerSource;
 };
@@ -116,6 +122,7 @@ function tmdbTile(r: Media): Tile {
     href: `/tmdb-movie/${r.id}?type=${tv ? "tv" : "movie"}`,
     poster: [r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : "", r.backdrop_path ? `https://image.tmdb.org/t/p/w342${r.backdrop_path}` : ""].filter(Boolean),
     caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average)].filter(Boolean).join(" · "),
+    tag: "TMDB",
     trailer: { tmdb: r.id, series: tv },
   };
 }
@@ -126,6 +133,30 @@ const uniq = (tiles: Tile[]) => {
 };
 const titleKey = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const isEpisode = (m: Media) => m.series_id != null || m.type === "episode" || m.type === "tv" || m.type === "series";
+
+type TMDBPage = { results?: Media[]; total_pages?: number };
+
+/** TMDB titles for a search: the full search (20 a page, two pages), or the
+ * short suggestion list (5) if the full search isn't answering. `onPage` gets
+ * every title found so far after each page. */
+async function tmdbSearch(api: string, q: string, signal: AbortSignal, onPage: (rows: Media[]) => void) {
+  const url = (page: number) => `${api}/api/tmdb/search?q=${encodeURIComponent(q)}&page=${page}`;
+  const first = await getJSON<TMDBPage>(url(1), signal, 12000);
+  if (!first) {
+    const short = await getJSON<TMDBPage>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, signal, 12000);
+    onPage(short?.results || []);
+    return;
+  }
+  let rows = first.results || [];
+  onPage(rows);
+  if ((first.total_pages || 1) > 1 && !signal.aborted) {
+    const second = await getJSON<TMDBPage>(url(2), signal, 12000);
+    if (second?.results?.length) {
+      rows = [...rows, ...second.results];
+      onPage(rows);
+    }
+  }
+}
 
 async function getJSON<T>(url: string, signal: AbortSignal, ms = 8000): Promise<T | null> {
   try {
@@ -149,7 +180,6 @@ export default function SearchPage() {
   const [movies, setMovies] = useState<Media[]>([]);
   const [recommendations, setRecommendations] = useState<Tile[] | null>(null);
   const [results, setResults] = useState<Tile[]>([]);
-  const [more, setMore] = useState<Tile[]>([]);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -194,35 +224,52 @@ export default function SearchPage() {
     return () => ctl.abort();
   }, [api]);
 
-  // Typing: library search (debounced), shows matched by title, then TMDB titles not in the library.
+  // Typing: the library and TMDB are searched at once and shown as one grid,
+  // ranked by how well each title matches (lib/unifiedSearch, as in the nav
+  // bar's list). Each source shows up as soon as it answers; one that fails or
+  // is slow leaves the other's results in place.
   useEffect(() => {
     const q = query.trim();
     if (!q || genre) return;
     const ctl = new AbortController();
     setLoading(true);
     setDone(false);
-    const timer = setTimeout(async () => {
-      const [found, tmdb] = await Promise.all([
-        getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=40`, ctl.signal),
-        getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000),
-      ]);
-      if (ctl.signal.aborted) return;
-      const lower = q.toLowerCase();
-      const shows = series.filter((s) => (s.title || "").toLowerCase().includes(lower));
-      const library: Tile[] = [...shows.map((s) => seriesTile(s, api))];
-      for (const m of Array.isArray(found) ? found : []) {
-        if (isEpisode(m)) {
-          const show = series.find((s) => s.id === m.series_id);
-          if (show) library.push(seriesTile(show, api));
-        } else library.push(movieTile(m, api));
-      }
-      const local = uniq(library);
-      const have = new Set(local.map((t) => titleKey(t.title)));
-      const fromTmdb = uniq((tmdb?.results || []).filter((r) => !have.has(titleKey(r.title || r.name))).map(tmdbTile));
-      setResults(local);
-      setMore(fromTmdb);
-      setLoading(false);
-      setDone(true);
+    const timer = setTimeout(() => {
+      let local: Tile[] = [];
+      let tmdb: Media[] = [];
+      let libraryBack = false;
+      let tmdbBack = false;
+      const render = () => {
+        if (ctl.signal.aborted) return;
+        const hits: Hit<Tile>[] = [
+          ...local.map((t) => ({ source: "library" as const, title: t.title, item: t })),
+          ...tmdbTitles(tmdb).filter((r) => r.poster_path || r.backdrop_path).map((r) => ({ source: "tmdb" as const, title: r.title, item: tmdbTile(r) })),
+        ];
+        setResults(uniq(unify(q, hits).map((h) => h.item)));
+        if (libraryBack && tmdbBack) {
+          setLoading(false);
+          setDone(true);
+        }
+      };
+      getJSON<Media[]>(`${api}/api/media/search?q=${encodeURIComponent(q)}&limit=40`, ctl.signal).then((found) => {
+        const lower = q.toLowerCase();
+        const shows = series.filter((s) => (s.title || "").toLowerCase().includes(lower));
+        const library: Tile[] = [...shows.map((s) => seriesTile(s, api))];
+        for (const m of Array.isArray(found) ? found : []) {
+          if (isEpisode(m)) {
+            const show = series.find((s) => s.id === m.series_id);
+            if (show) library.push(seriesTile(show, api));
+          } else library.push(movieTile(m, api));
+        }
+        local = uniq(library);
+        libraryBack = true;
+        render();
+      });
+      tmdbSearch(api, q, ctl.signal, (rows) => {
+        tmdb = rows;
+        tmdbBack = true;
+        render();
+      });
     }, 300);
     return () => {
       clearTimeout(timer);
@@ -244,7 +291,6 @@ export default function SearchPage() {
       const films = fromServer.length ? fromServer : movies.filter((m) => genreMatches(genre, genreNames(m)));
       const shows = series.filter((s) => genreMatches(genre, genreNames(s)));
       setResults(uniq([...films.map((m) => movieTile(m, api)), ...shows.map((s) => seriesTile(s, api))]));
-      setMore([]);
       setLoading(false);
       setDone(true);
     })();
@@ -270,7 +316,7 @@ export default function SearchPage() {
   const tiles = browsing ? recommendations || [] : results;
   const busy = browsing ? recommendations === null : loading || !done;
 
-  const nothing = !browsing && done && !tiles.length && !more.length;
+  const nothing = !browsing && done && !tiles.length;
   const title = browsing ? RECOMMENDATIONS : genre ? (nothing ? `Nothing in ${genre} yet` : genre) : nothing ? `No results for “${q}”` : `Results for “${q}”`;
 
   return (
@@ -364,17 +410,6 @@ export default function SearchPage() {
           )}
 
 
-          {more.length > 0 && (
-            <section className="mt-12">
-              <h2 className="text-lg font-semibold text-white md:text-xl">More Titles from TMDB</h2>
-              <p className="mt-1 text-sm text-white/50">Not in your library yet</p>
-              <PosterGrid>
-                {more.map((t) => (
-                  <ResultTile key={t.key} tile={t} onOpen={() => navigate.push(t.href)} />
-                ))}
-              </PosterGrid>
-            </section>
-          )}
         </main>
       </div>
     </div>
@@ -404,7 +439,7 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
         e.preventDefault();
         onOpen();
       }}
-      aria-label={[tile.title, tile.caption].filter(Boolean).join(", ")}
+      aria-label={[tile.title, tile.caption, tile.tag].filter(Boolean).join(", ")}
       title={tile.title}
       className="group relative block aspect-[2/3] overflow-hidden rounded-md bg-[#1b1b1d] outline-none ring-white transition-transform duration-200 ease-out hover:z-10 hover:scale-[1.06] hover:ring-[3px] focus-visible:z-10 focus-visible:scale-[1.06] focus-visible:ring-[3px]"
     >
@@ -421,6 +456,11 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
         <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-white">{tile.title}</p>
         {tile.caption && <p className="mt-0.5 truncate text-[11px] text-white/70">{tile.caption}</p>}
       </div>
+      {tile.tag && (
+        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-[3px] border border-white/25 bg-black/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-sm">
+          {tile.tag}
+        </span>
+      )}
       {tile.badge && (
         <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[3px] bg-[#e50914] px-1.5 py-0.5 text-[10px] font-bold text-white transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
           {tile.badge}
