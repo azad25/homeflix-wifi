@@ -19,7 +19,9 @@ import { mediaTrailer, TileTrailerLayer, TileTrailerSound, useTileTrailer, type 
  *                   with titles to stream from the ISP catalog mixed in)
  *   typing       -> one grid: library films and shows (episodes fold into their show),
  *                   ISP titles and TMDB titles, ranked together by how well the title
- *                   matches; a title in several places shows once (library, ISP, TMDB)
+ *                   matches; a title in several places shows once (library, ISP, TMDB).
+ *                   TMDB titles (not in the library or the ISP catalog) carry a TMDB tag
+ *                   and open the TMDB title page.
  *   a genre      -> that genre's films and shows, library and ISP together
  */
 
@@ -38,6 +40,8 @@ type Tile = {
   poster: string[];
   caption: string;
   badge?: string | null;
+  /** Where the title comes from, shown on the poster (only TMDB titles carry one). */
+  tag?: string;
   /** Trailer played in the tile on hover. */
   trailer?: TrailerSource;
 };
@@ -120,7 +124,8 @@ function tmdbTile(r: Media): Tile {
     title: r.title || r.name,
     href: `/tmdb-movie/${r.id}?type=${tv ? "tv" : "movie"}`,
     poster: [r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : "", r.backdrop_path ? `https://image.tmdb.org/t/p/w342${r.backdrop_path}` : ""].filter(Boolean),
-    caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average), "TMDB"].filter(Boolean).join(" · "),
+    caption: [yearOf(r), tv ? "TV Show" : "Movie", rating(r.vote_average)].filter(Boolean).join(" · "),
+    tag: "TMDB",
     trailer: { tmdb: r.id, series: tv },
   };
 }
@@ -180,6 +185,30 @@ const titleKey = (t: string) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, ""
 const isEpisode = (m: Media) => m.series_id != null || m.type === "episode" || m.type === "tv" || m.type === "series";
 // The library search returns whole shows as { type: "tv", id, series_id } rows.
 const isShowHit = (m: Media) => m.type === "tv" && m.series_id != null && Number(m.series_id) === Number(m.id);
+
+type TMDBPage = { results?: Media[]; total_pages?: number };
+
+/** TMDB titles for a search: the full search (20 a page, two pages), or the
+ * short suggestion list (5) if the full search isn't answering. `onPage` gets
+ * every title found so far after each page. */
+async function tmdbSearch(api: string, q: string, signal: AbortSignal, onPage: (rows: Media[]) => void) {
+  const url = (page: number) => `${api}/api/tmdb/search?q=${encodeURIComponent(q)}&page=${page}`;
+  const first = await getJSON<TMDBPage>(url(1), signal, 12000);
+  if (!first) {
+    const short = await getJSON<TMDBPage>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, signal, 12000);
+    onPage(short?.results || []);
+    return;
+  }
+  let rows = first.results || [];
+  onPage(rows);
+  if ((first.total_pages || 1) > 1 && !signal.aborted) {
+    const second = await getJSON<TMDBPage>(url(2), signal, 12000);
+    if (second?.results?.length) {
+      rows = [...rows, ...second.results];
+      onPage(rows);
+    }
+  }
+}
 
 async function getJSON<T>(url: string, signal: AbortSignal, ms = 8000): Promise<T | null> {
   try {
@@ -285,7 +314,7 @@ export default function SearchPage() {
         const hits: Hit<Tile>[] = [
           ...local.map((t) => ({ source: "library" as const, title: t.title, item: t })),
           ...streams.map((i) => ({ source: "isp" as const, title: i.title, item: ispTile(i) })),
-          ...tmdbTitles(tmdb).map((r) => ({ source: "tmdb" as const, title: r.title, item: tmdbTile(r) })),
+          ...tmdbTitles(tmdb).filter((r) => r.poster_path || r.backdrop_path).map((r) => ({ source: "tmdb" as const, title: r.title, item: tmdbTile(r) })),
         ];
         setResults(uniq(unify(q, hits).map((h) => h.item)));
         // "No results" only once every source has answered (or given up).
@@ -308,10 +337,16 @@ export default function SearchPage() {
         libraryBack = true;
         render();
       });
-      getJSON<{ results?: Media[] }>(`${api}/api/tmdb/suggestions?q=${encodeURIComponent(q)}`, ctl.signal, 6000).then((data) => {
-        tmdb = data?.results || [];
+      tmdbSearch(api, q, ctl.signal, (rows) => {
+        tmdb = rows;
         tmdbBack = true;
         render();
+      }).finally(() => {
+        // A search that failed outright still counts as answered.
+        if (!tmdbBack) {
+          tmdbBack = true;
+          render();
+        }
       });
       (async () => {
         for (let page = 1; page <= 3 && !ctl.signal.aborted; page++) {
@@ -510,7 +545,7 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
         e.preventDefault();
         onOpen();
       }}
-      aria-label={[tile.title, tile.caption].filter(Boolean).join(", ")}
+      aria-label={[tile.title, tile.caption, tile.tag].filter(Boolean).join(", ")}
       title={tile.title}
       className="group relative block aspect-[2/3] overflow-hidden rounded-md bg-[#1b1b1d] outline-none ring-white transition-transform duration-200 ease-out hover:z-10 hover:scale-[1.06] hover:ring-[3px] focus-visible:z-10 focus-visible:scale-[1.06] focus-visible:ring-[3px]"
     >
@@ -527,6 +562,11 @@ function ResultTile({ tile, onOpen }: { tile: Tile; onOpen: () => void }) {
         <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-white">{tile.title}</p>
         {tile.caption && <p className="mt-0.5 truncate text-[11px] text-white/70">{tile.caption}</p>}
       </div>
+      {tile.tag && (
+        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-[3px] border border-white/25 bg-black/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-sm">
+          {tile.tag}
+        </span>
+      )}
       {tile.badge && (
         <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[3px] bg-[#e50914] px-1.5 py-0.5 text-[10px] font-bold text-white transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
           {tile.badge}
