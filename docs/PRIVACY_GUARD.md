@@ -20,7 +20,7 @@ patches image/style setters, `setAttribute`, `fetch` and watches new nodes.
 Page headers (next.config.js): `Referrer-Policy: strict-origin-when-cross-origin`
 (not `no-referrer`: YouTube refuses embeds with no referrer, error 153) (the browser default, so nothing changes) and a
 `Permissions-Policy` that turns off camera, microphone, location, payment, USB
-and the Topics ad API, none of which the app uses. No Content-Security-Policy. Next.js telemetry is off in `npm run dev/build/start`.
+and the Topics ad API, none of which the app uses. No Content-Security-Policy. Next.js telemetry is off (set at the top of next.config.js).
 
 ### Server (outbound requests)
 `internal/privacy` wraps `http.DefaultTransport`, so every `http.Get`,

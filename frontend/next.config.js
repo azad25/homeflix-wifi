@@ -1,3 +1,8 @@
+// Privacy guard: no anonymous usage reports from `next build` to Vercel.
+// Set here rather than in package.json, so updates don't reinstall packages.
+// (next build reads this file before it starts its telemetry.)
+process.env.NEXT_TELEMETRY_DISABLED = process.env.NEXT_TELEMETRY_DISABLED || '1';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
