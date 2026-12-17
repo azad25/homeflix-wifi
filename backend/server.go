@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"homeflix-backend/internal/api/handlers"
+	"homeflix-backend/internal/privacy"
 	"homeflix-backend/internal/services/discovery"
 	"homeflix-backend/internal/services/governor"
 	"homeflix-backend/internal/services/libclean"
@@ -36,6 +37,12 @@ func main() {
 	// Load environment variables
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found")
+	}
+	// Privacy guard: outbound requests drop referrers and tracking
+	// parameters, can use a proxy or DNS-over-HTTPS, and are logged by host.
+	// Before any service creates an HTTP client. HOMEFLIX_PRIVACY=off skips it.
+	if !privacy.Disabled() {
+		privacy.Install()
 	}
 
 	// Load configuration

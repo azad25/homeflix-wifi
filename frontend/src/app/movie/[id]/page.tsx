@@ -43,6 +43,7 @@ import DynamicTitle from '@/components/DynamicTitle';
 import { useNavigate } from "@/hooks/useNavigate";
 import RecentlyWatched from "@/components/RecentlyWatched";
 import { loadYouTubeAPI } from '@/lib/youtube';
+import { youtubeHost } from '@/lib/privacy';
 
 // Local Related Media Component for local media files
 interface LocalRelatedMediaProps {
@@ -2629,7 +2630,7 @@ export default function MoviePage() {
           >
             <iframe
               ref={trailerRef}
-              src={`https://www.youtube.com/embed/${trailerKey}?autoplay=1&mute=0&controls=0&showinfo=0&rel=0&iv_load_policy=3&modestbranding=1&enablejsapi=1&loop=1&playlist=${trailerKey}&disablekb=1&fs=0&cc_load_policy=0&start=5&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&vq=hd1080&hd=1&quality=hd1080`}
+              src={`${youtubeHost()}/embed/${trailerKey}?autoplay=1&mute=0&controls=0&showinfo=0&rel=0&iv_load_policy=3&modestbranding=1&enablejsapi=1&loop=1&playlist=${trailerKey}&disablekb=1&fs=0&cc_load_policy=0&start=5&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&vq=hd1080&hd=1&quality=hd1080`}
               className={`absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 transition-opacity duration-500 ${trailerLoaded && trailerReady ? 'opacity-100' : 'opacity-0'}`}
               allow="autoplay; encrypted-media"
               allowFullScreen

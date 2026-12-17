@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Shuffle, Repeat, Heart, MoreHorizontal } from 'lucide-react';
 import { useMusicPlayer } from '@/contexts/MusicPlayerContext';
 import { MusicAPI } from '@/lib/musicApi';
+import { youtubeHost } from '@/lib/privacy';
 
 export default function MusicPlayer() {
   const { state, pauseTrack, resumeTrack, nextTrack, previousTrack, setVolume, seekTo, toggleShuffle, toggleRepeat } = useMusicPlayer();
@@ -356,7 +357,7 @@ export default function MusicPlayer() {
       {currentTrack && (
         <iframe
           ref={audioRef}
-          src={`https://www.youtube.com/embed/${currentTrack.youtube_id}?autoplay=${isPlaying ? 1 : 0}&controls=0&showinfo=0&rel=0&iv_load_policy=3&modestbranding=1&enablejsapi=1&cc_load_policy=0`}
+          src={`${youtubeHost()}/embed/${currentTrack.youtube_id}?autoplay=${isPlaying ? 1 : 0}&controls=0&showinfo=0&rel=0&iv_load_policy=3&modestbranding=1&enablejsapi=1&cc_load_policy=0`}
           className="hidden"
           allow="autoplay"
           referrerPolicy="strict-origin-when-cross-origin"

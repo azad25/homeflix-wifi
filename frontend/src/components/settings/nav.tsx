@@ -17,6 +17,7 @@ export type SectionId =
   | "pages"
   | "playback"
   | "security"
+  | "privacy"
   | "notifications"
   | "about";
 

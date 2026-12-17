@@ -135,6 +135,8 @@ seg*.ts
 # Self-update runtime state (Settings > System Update)
 .update-status.json
 update-log.txt
+# Privacy guard settings (Settings > Privacy; may hold a proxy password)
+.privacy.json
 
 # Scratch markdown notes - kept local, existing tracked docs stay tracked
 *.md
