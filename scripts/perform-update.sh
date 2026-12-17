@@ -3,7 +3,9 @@
 # -> build frontend -> restart.
 # Launched detached by POST /api/admin/update/apply (see update_handlers.go).
 # Progress: .update-status.json (polled by Settings UI), details: update-log.txt
-# (not *.log: start.sh wipes *.log in the repo root during the restart step)
+# (not *.log: start.sh wipes *.log in the repo root during the restart step).
+# The web build's full output goes to update-build-output.txt; when the build
+# fails, its last lines are also put in the status (shown in Settings).
 #
 # Usage: scripts/perform-update.sh [--dry-run] [--branch release/vX.Y]
 #   --dry-run          build but skip the restart
@@ -40,16 +42,21 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+# Last lines of a failed build, shown under "Update failed" in Settings.
+DETAIL=""
 set_phase() { # $1=phase $2=message [$3=state]
   local state="${3:-running}"
   # Values go through argv (never interpolated into code) so quotes or
   # backslashes in commit subjects can't break or inject into the JSON.
   # pid lets the server tell a live job from one that died mid-run.
   python3 -c 'import json, sys
-state, phase, msg, dry, path, pid, branch = sys.argv[1:8]
+state, phase, msg, dry, path, pid, branch, detail = sys.argv[1:9]
 with open(path, "w") as f:
-    json.dump({"state": state, "phase": phase, "message": msg, "dry_run": dry == "1", "pid": int(pid), "branch": branch}, f)' \
-    "$state" "$1" "$2" "$DRY_RUN" "$STATUS_FILE" "$$" "$TARGET_BRANCH" 2>/dev/null || {
+    st = {"state": state, "phase": phase, "message": msg, "dry_run": dry == "1", "pid": int(pid), "branch": branch}
+    if detail:
+        st["detail"] = detail
+    json.dump(st, f)' \
+    "$state" "$1" "$2" "$DRY_RUN" "$STATUS_FILE" "$$" "$TARGET_BRANCH" "$DETAIL" 2>/dev/null || {
     local esc=${2//\\/\\\\}; esc=${esc//\"/\\\"}
     printf '{"state":"%s","phase":"%s","message":"%s","dry_run":%s,"pid":%d}\n' \
       "$state" "$1" "$esc" "$([[ $DRY_RUN -eq 1 ]] && echo true || echo false)" "$$" > "$STATUS_FILE"
@@ -176,10 +183,33 @@ go build -tags sqlite_fts5 -o homeflix-backend . 2>&1 | tail -n 5 || fail "backe
 echo "✅ Backend built"
 cd "$REPO_DIR"
 
-# 6. Frontend build
+# 6. Frontend build. The full output goes to update-build-output.txt. If the
+#    build fails, the web packages are reinstalled (they may differ from the
+#    lockfile, e.g. after an interrupted install) and the build is tried once more.
+BUILD_OUT="$REPO_DIR/update-build-output.txt"
 set_phase "build-frontend" "Building Next.js frontend (takes a few minutes)"
 cd "$REPO_DIR/frontend"
-npm run build 2>&1 | tail -n 8 || fail "frontend build failed"
+if ! npm run build >"$BUILD_OUT" 2>&1; then
+  echo "⚠️ Frontend build failed - last lines:"
+  tail -n 60 "$BUILD_OUT"
+  set_phase "build-frontend" "Web build failed - reinstalling web packages and trying once more"
+  npm install --no-audit --no-fund 2>&1 | tail -n 5 || echo "⚠️ npm install failed"
+  # Put back the lockfile if npm rewrote it, so the tree stays clean.
+  git -C "$REPO_DIR" checkout -q -- frontend/package-lock.json 2>/dev/null || true
+  # A build that ran out of memory gets a larger heap on the second try.
+  if grep -q "heap out of memory" "$BUILD_OUT"; then
+    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
+    echo "📌 Retrying with NODE_OPTIONS=$NODE_OPTIONS"
+  fi
+  if ! npm run build >"$BUILD_OUT" 2>&1; then
+    echo "❌ Frontend build failed again - last lines (full output: $BUILD_OUT):"
+    tail -n 60 "$BUILD_OUT"
+    # Without the terminal colour codes, so it reads cleanly in Settings.
+    DETAIL="$(tail -n 60 "$BUILD_OUT" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')"
+    fail "frontend build failed (see the build output below, or update-build-output.txt)"
+  fi
+fi
+tail -n 8 "$BUILD_OUT"
 echo "✅ Frontend built"
 cd "$REPO_DIR"
 CODE_CHANGED=0 # builds succeeded: keep the new code from here on

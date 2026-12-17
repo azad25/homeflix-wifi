@@ -135,6 +135,7 @@ seg*.ts
 # Self-update runtime state (Settings > System Update)
 .update-status.json
 update-log.txt
+update-build-output.txt
 # Privacy guard settings (Settings > Privacy; may hold a proxy password)
 .privacy.json
 

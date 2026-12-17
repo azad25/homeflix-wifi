@@ -292,6 +292,15 @@ function UpdateProgress({ status }: { status: any }) {
         />
       </div>
       <p className="mt-2 text-[13px] text-white/60">{status.message || "Working…"}</p>
+      {failed && typeof status.detail === "string" && status.detail.trim() && (
+        <details className="mt-3" open>
+          <summary className="cursor-pointer text-[12px] font-semibold text-white/70">Build output (last lines)</summary>
+          <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/60 p-3 font-mono text-[11px] leading-snug text-white/75 ring-1 ring-inset ring-white/[0.06]">
+            {status.detail}
+          </pre>
+          <p className="mt-1.5 text-[11px] text-white/45">The full output is in update-build-output.txt in the HomeFlix folder on the server.</p>
+        </details>
+      )}
       {done && (
         <Button size="sm" variant="primary" className="mt-3" onClick={() => window.location.reload()}>
           Reload HomeFlix
