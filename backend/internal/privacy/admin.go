@@ -13,26 +13,33 @@ import (
 // (including the terminal) on his server. Requests with no Origin and no
 // Sec-Fetch-Site header (the TV app, curl, scripts) are not browsers and pass.
 func CrossSiteAdmin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	oh := ""
+	if origin != "" && origin != "null" {
+		if u, err := url.Parse(origin); err == nil {
+			if u.Scheme == "tauri" {
+				return false // the desktop app
+			}
+			oh = strings.ToLower(u.Hostname())
+		}
+	}
+	// Pages served from this machine or the home network (any port, IP or
+	// local name) are HomeFlix's own: the web app, the setup page, the
+	// desktop app. Only pages on public websites are refused.
+	if oh != "" && IsLocalHost(oh) {
+		return false
+	}
 	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
 	case "cross-site":
 		return true
 	case "same-origin", "same-site", "none":
 		return false
 	}
-	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return false
+		return false // not a browser: the TV app, curl, the server's own scripts
 	}
-	if origin == "null" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" {
-		return true
-	}
-	oh := strings.ToLower(u.Hostname())
-	if u.Scheme == "tauri" || oh == "tauri.localhost" || oh == "localhost" || oh == "127.0.0.1" || oh == "::1" {
-		return false
+	if oh == "" {
+		return true // "null" or unreadable origin: a sandboxed or file page
 	}
 	for _, h := range []string{r.Host, r.Header.Get("X-Forwarded-Host")} {
 		for _, part := range strings.Split(h, ",") {

@@ -49,8 +49,13 @@ const DefaultDoHURL = "https://1.1.1.1/dns-query"
 // cannot break playback or sources is on; proxy and DNS-over-HTTPS are off.
 func Defaults() Settings {
 	return Settings{
+		// On by default: these change nothing a user can see. The server never
+		// sets the stripped headers or tags itself, and the admin guard only
+		// refuses admin actions sent from a public website.
 		StripReferrer: true, StripTracking: true, ConnectionLog: true, AdminGuard: true,
-		ImageProxy: true, NoCookieYouTube: true, BlockWebFonts: true,
+		// Off by default: these change how pages load (posters through the
+		// server, another YouTube host, other fonts), so they are opt-in in
+		// Settings > Privacy.
 		DoHURL: DefaultDoHURL,
 	}
 }

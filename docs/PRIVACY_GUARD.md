@@ -8,9 +8,9 @@ which sites the server talks to. Settings > Privacy has every switch.
 ### Browser (every device that opens the web app)
 | Switch | Default | Effect |
 |---|---|---|
-| Load posters through HomeFlix (`image_proxy`) | on | `image.tmdb.org/t/p/...` addresses are rewritten to `/api/img/tmdb/...`; the server fetches each picture once and keeps it (2 GB, oldest dropped first). TMDB sees the server, never the devices. If TMDB can't be reached and the picture isn't cached, the browser is sent to TMDB so posters never break. |
-| Privacy-enhanced YouTube (`nocookie_youtube`) | on | Players and embeds use `www.youtube-nocookie.com`. |
-| Block Google Fonts (`block_web_fonts`) | on | Genre titles skip `fonts.googleapis.com` and use the next font in the stack. |
+| Load posters through HomeFlix (`image_proxy`) | off | `image.tmdb.org/t/p/...` addresses are rewritten to `/api/img/tmdb/...`; the server fetches each picture once, streams it to the browser while saving it, and serves later views from disk (2 GB, least recently used dropped first). TMDB sees the server, never the devices. If TMDB hasn't started answering within 8 s, or the picture is odd, the browser is sent to TMDB so posters never break. Off by default: the first view of each poster now goes through the server and shares the browser's connections to it with the API and video. |
+| Privacy-enhanced YouTube (`nocookie_youtube`) | off | Players and embeds use `www.youtube-nocookie.com`. |
+| Block Google Fonts (`block_web_fonts`) | off | Genre titles skip `fonts.googleapis.com` and use the next font in the stack (titles then look different). |
 
 Browser switches are read from `GET /api/privacy` on each page load and kept
 in `localStorage["homeflix-privacy"]`; a change applies on the next load.
@@ -18,9 +18,9 @@ The rewrite runs from a small script in `<head>` (`src/lib/privacy.ts`) that
 patches image/style setters, `setAttribute`, `fetch` and watches new nodes.
 
 Page headers (next.config.js): `Referrer-Policy: strict-origin-when-cross-origin`
-(not `no-referrer`: YouTube refuses embeds with no referrer, error 153) and a
+(not `no-referrer`: YouTube refuses embeds with no referrer, error 153) (the browser default, so nothing changes) and a
 `Permissions-Policy` that turns off camera, microphone, location, payment, USB
-and the ad-interest APIs. Next.js telemetry is off in `npm run dev/build/start`.
+and the Topics ad API, none of which the app uses. No Content-Security-Policy. Next.js telemetry is off in `npm run dev/build/start`.
 
 ### Server (outbound requests)
 `internal/privacy` wraps `http.DefaultTransport`, so every `http.Get`,
@@ -46,10 +46,12 @@ client talks to them directly; use a system VPN if that matters), rclone.
 `/api/admin/*` has no login. Because the API allows any origin, a web page
 opened anywhere on the LAN could send it requests (including the command
 runner). With the guard on, state-changing admin requests (anything but GET,
-plus WebSocket upgrades) are refused with 403 when the browser marks them as
-cross-site (`Sec-Fetch-Site: cross-site`), or, for older browsers, when the
-`Origin` host isn't this server. Requests with no Origin (the TV app, curl)
-are allowed.
+plus WebSocket upgrades) are refused with 403 only when they come from a page
+on a public website: `Sec-Fetch-Site: cross-site`, or an `Origin` host that
+isn't this server. Pages on this machine or the home network (localhost, any
+private or Tailscale IP, `.local` and bare machine names, any port) and the
+desktop app are always allowed, as are requests with no Origin (the TV app,
+the setup page's server, curl). Reads (GET) are never blocked.
 
 This is not authentication. Still open (proposed): move the command-runner
 PIN out of the source into a hashed setting, require a session token for

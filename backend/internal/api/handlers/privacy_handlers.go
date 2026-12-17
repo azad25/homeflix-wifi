@@ -121,23 +121,25 @@ func ClearPrivacyLog() gin.HandlerFunc {
 func TMDBImageProxy() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		p := c.Param("path")
-		if !privacy.ValidTMDBImagePath(p) {
-			c.Status(http.StatusNotFound)
+		ok := privacy.ServeTMDBImage(c.Writer, c.Request, p, func(ctype string) {
+			c.Header("Content-Type", ctype)
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+			c.Header("X-Content-Type-Options", "nosniff")
+			if ctype == "image/svg+xml" {
+				c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+			}
+		})
+		if ok {
 			return
 		}
-		file, ctype, err := privacy.TMDBImage(c.Request.Context(), p)
-		if err != nil {
+		// Not cached and TMDB is slow or unreachable (or the address isn't a
+		// usual TMDB one): let the browser load it from TMDB as before.
+		if strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\\\r\n") && !strings.HasPrefix(p, "//") {
 			c.Header("Cache-Control", "no-store")
 			c.Redirect(http.StatusFound, "https://image.tmdb.org/t/p"+p)
 			return
 		}
-		c.Header("Content-Type", ctype)
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		c.Header("X-Content-Type-Options", "nosniff")
-		if ctype == "image/svg+xml" {
-			c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-		}
-		c.File(file)
+		c.Status(http.StatusNotFound)
 	}
 }
 

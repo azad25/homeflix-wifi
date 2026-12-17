@@ -231,7 +231,7 @@ func errText(err error) string {
 // YtDlpArgs returns the --proxy option for yt-dlp when an outbound proxy is
 // set, so trailer downloads take the same route as the server's own requests.
 func YtDlpArgs() []string {
-	if p := Current().Proxy; p != "" {
+	if p := Current().Proxy; p != "" && !Disabled() {
 		return []string{"--proxy", p}
 	}
 	return nil

@@ -55,8 +55,9 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <head>
         {/* Privacy guard (docs/PRIVACY_GUARD.md): first, so TMDB pictures go
-            through the server's cache before anything asks for one. No
-            preconnect to image.tmdb.org: the browser doesn't talk to it. */}
+            through the server's cache before anything asks for one when that
+            switch is on. With it off, the script adds the usual preconnect to
+            image.tmdb.org instead. */}
         <script dangerouslySetInnerHTML={{ __html: PRIVACY_BOOT_SCRIPT }} />
         {/* Trailers: warm YouTube's player + thumbnail hosts. */}
         <link rel="preconnect" href="https://www.youtube.com" />

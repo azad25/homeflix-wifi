@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +39,6 @@ var (
 	imgDirOnce sync.Once
 	imgDir     string
 	imgWrites  atomic.Int64
-	imgFlight  sync.Map // path -> *sync.Mutex
 	pruneMu    sync.Mutex
 )
 
@@ -64,68 +64,140 @@ func cacheName(p string) string {
 
 var errNotImage = errors.New("not an image")
 
-// TMDBImage returns a cached copy of a TMDB picture, fetching it through the
-// guard (proxy, DNS-over-HTTPS) the first time. p is "/w500/abc.jpg".
-func TMDBImage(ctx context.Context, p string) (string, string, error) {
+// Test hooks: where pictures come from and which client fetches them.
+var (
+	tmdbImageBase = tmdbImageOrigin
+	imageClient   = http.DefaultClient // goes through the guard (proxy, DNS-over-HTTPS)
+)
+
+var (
+	imageHeaderTimeout = 8 * time.Second  // TMDB must start answering by then, or the browser is sent to TMDB
+	imageTotalTimeout  = 60 * time.Second // a whole picture, even a large backdrop
+	imageWaitTimeout   = 10 * time.Second // a second request for a picture already being fetched
+)
+
+type flight struct{ done chan struct{} }
+
+var flights sync.Map // path -> *flight
+
+// ServeTMDBImage writes a TMDB picture to w. A cached copy is served straight
+// from disk. Otherwise the picture is fetched once and streamed to the browser
+// while it is saved, so the first view is about as fast as loading it from
+// TMDB directly. It returns false, having written nothing, when the picture
+// can't be had quickly; the caller then sends the browser to TMDB instead.
+func ServeTMDBImage(w http.ResponseWriter, r *http.Request, p string, headers func(ctype string)) bool {
 	if !ValidTMDBImagePath(p) {
-		return "", "", errNotImage
+		return false
 	}
 	file := cacheName(p)
 	ctype := contentType(p)
-	if _, err := os.Stat(file); err == nil {
-		now := time.Now()
-		_ = os.Chtimes(file, now, now) // keep recently used pictures when pruning
-		return file, ctype, nil
+	if serveCached(w, r, file, ctype, headers) {
+		return true
 	}
-	mu, _ := imgFlight.LoadOrStore(p, &sync.Mutex{})
-	m := mu.(*sync.Mutex)
-	m.Lock()
-	defer m.Unlock()
-	if _, err := os.Stat(file); err == nil {
-		return file, ctype, nil
+	f := &flight{done: make(chan struct{})}
+	if other, busy := flights.LoadOrStore(p, f); busy {
+		// Someone else is fetching it: wait for them, then serve the copy.
+		select {
+		case <-other.(*flight).done:
+		case <-time.After(imageWaitTimeout):
+			return false
+		case <-r.Context().Done():
+			return false
+		}
+		return serveCached(w, r, file, ctype, headers)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tmdbImageOrigin+p, nil)
+	defer func() {
+		flights.Delete(p)
+		close(f.done)
+	}()
+	if serveCached(w, r, file, ctype, headers) { // finished just before we started
+		return true
+	}
+
+	// The download keeps going if the browser leaves, so the cache still fills.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	headerTimer := time.AfterFunc(imageHeaderTimeout, cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tmdbImageBase+p, nil)
 	if err != nil {
-		return "", "", err
+		return false
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := imageClient.Do(req)
+	headerTimer.Stop()
 	if err != nil {
-		return "", "", err
+		return false
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return "", "", errors.New("TMDB returned " + res.Status)
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "image/") {
+		return false
 	}
-	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
-		return "", "", errNotImage
+	if res.ContentLength > imageMaxBytes {
+		return false
 	}
+	time.AfterFunc(imageTotalTimeout, cancel)
+
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return "", "", err
+		return false
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(file), ".part-*")
 	if err != nil {
-		return "", "", err
+		return false
 	}
-	n, err := io.Copy(tmp, io.LimitReader(res.Body, imageMaxBytes+1))
+	headers(ctype)
+	if res.ContentLength > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	bw := &bestEffort{w: w}
+	n, err := io.Copy(io.MultiWriter(tmp, bw), io.LimitReader(res.Body, imageMaxBytes+1))
 	cerr := tmp.Close()
 	if err == nil {
 		err = cerr
 	}
-	if err == nil && (n == 0 || n > imageMaxBytes) {
+	if err == nil && (n == 0 || n > imageMaxBytes || (res.ContentLength > 0 && n != res.ContentLength)) {
 		err = errNotImage
 	}
-	if err != nil {
+	if err != nil || os.Rename(tmp.Name(), file) != nil {
 		os.Remove(tmp.Name())
-		return "", "", err
-	}
-	if err := os.Rename(tmp.Name(), file); err != nil {
-		os.Remove(tmp.Name())
-		return "", "", err
+		return true // the response has started; nothing else can be sent
 	}
 	if imgWrites.Add(1)%500 == 0 {
 		go pruneImageCache()
 	}
-	return file, ctype, nil
+	return true
+}
+
+func serveCached(w http.ResponseWriter, r *http.Request, file, ctype string, headers func(string)) bool {
+	fh, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer fh.Close()
+	info, err := fh.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	now := time.Now()
+	_ = os.Chtimes(file, now, now) // keep recently used pictures when pruning
+	headers(ctype)
+	http.ServeContent(w, r, "", info.ModTime(), fh)
+	return true
+}
+
+// bestEffort passes writes to the browser until it goes away, then drops
+// them, so the copy on disk still completes.
+type bestEffort struct {
+	w      io.Writer
+	failed bool
+}
+
+func (b *bestEffort) Write(p []byte) (int, error) {
+	if !b.failed {
+		if _, err := b.w.Write(p); err != nil {
+			b.failed = true
+		}
+	}
+	return len(p), nil
 }
 
 func contentType(p string) string {

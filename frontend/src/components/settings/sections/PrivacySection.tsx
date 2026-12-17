@@ -169,11 +169,11 @@ export default function PrivacySection() {
       )}
       {note && <Notice tone={note.ok ? "success" : "danger"}>{note.text}</Notice>}
 
-      <Group title="In your browser" footer="These apply on every device that opens HomeFlix.">
+      <Group title="In your browser" footer="Off by default. These apply on every device that opens HomeFlix, from its next page load.">
         {sw(
           "image_proxy",
           "Load posters through HomeFlix",
-          `Browsers get TMDB pictures from this server, which keeps a copy, so TMDB never sees your devices. Cached: ${view.image_cache.files} pictures, ${size(view.image_cache.bytes)}.`,
+          `Browsers get TMDB pictures from this server, which keeps a copy, so TMDB never sees your devices. A poster's first view goes through the server. Cached: ${view.image_cache.files} pictures, ${size(view.image_cache.bytes)}.`,
           true
         )}
         {sw("nocookie_youtube", "Privacy-enhanced YouTube", "Trailers play from youtube-nocookie.com, which sets no tracking cookies until you press play.", true)}
