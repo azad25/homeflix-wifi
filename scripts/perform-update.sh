@@ -172,7 +172,9 @@ echo "📌 Now at: $BRANCH $(git log -1 --format='%h %s')"
 # 4. Dependencies: reinstall frontend packages only when they changed
 if ! git diff --quiet "$OLD_HEAD" HEAD -- frontend/package.json frontend/package-lock.json; then
   set_phase "dependencies" "Installing frontend dependencies"
-  (cd "$REPO_DIR/frontend" && npm install --no-audit --no-fund 2>&1 | tail -n 5) || fail "npm install failed"
+  # --include=dev: the build tools (Tailwind, TypeScript) are dev dependencies,
+  # and npm leaves them out when NODE_ENV=production (homeflix.service sets it).
+  (cd "$REPO_DIR/frontend" && npm install --include=dev --no-audit --no-fund 2>&1 | tail -n 5) || fail "npm install failed"
   echo "✅ Dependencies installed"
 fi
 
@@ -189,11 +191,19 @@ cd "$REPO_DIR"
 BUILD_OUT="$REPO_DIR/update-build-output.txt"
 set_phase "build-frontend" "Building Next.js frontend (takes a few minutes)"
 cd "$REPO_DIR/frontend"
+# The build needs its dev dependencies. An earlier update could have run
+# `npm install` under NODE_ENV=production, which removes them: put them back.
+if ! node -e "require.resolve('@tailwindcss/postcss'); require.resolve('tailwindcss'); require.resolve('typescript')" >/dev/null 2>&1; then
+  echo "📌 Build tools missing from node_modules - installing them"
+  set_phase "dependencies" "Installing the web build tools"
+  npm install --include=dev --no-audit --no-fund 2>&1 | tail -n 5 || echo "⚠️ npm install failed"
+  git -C "$REPO_DIR" checkout -q -- frontend/package-lock.json 2>/dev/null || true
+fi
 if ! npm run build >"$BUILD_OUT" 2>&1; then
   echo "⚠️ Frontend build failed - last lines:"
   tail -n 60 "$BUILD_OUT"
   set_phase "build-frontend" "Web build failed - reinstalling web packages and trying once more"
-  npm install --no-audit --no-fund 2>&1 | tail -n 5 || echo "⚠️ npm install failed"
+  npm install --include=dev --no-audit --no-fund 2>&1 | tail -n 5 || echo "⚠️ npm install failed"
   # Put back the lockfile if npm rewrote it, so the tree stays clean.
   git -C "$REPO_DIR" checkout -q -- frontend/package-lock.json 2>/dev/null || true
   # A build that ran out of memory gets a larger heap on the second try.
