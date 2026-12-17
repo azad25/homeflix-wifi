@@ -2,7 +2,7 @@
 //
 // The server decides the switches (Settings > Privacy). The boot script below
 // reads them from localStorage at once, so the very first picture already uses
-// the server's TMDB cache, and refreshes them from GET /api/privacy for the
+// the server's TMDB cache when that switch is on, and refreshes them from GET /api/privacy for the
 // next page load.
 
 export interface PrivacyFlags {
@@ -12,12 +12,18 @@ export interface PrivacyFlags {
 }
 
 export const PRIVACY_KEY = "homeflix-privacy";
-const DEFAULTS: PrivacyFlags = { image_proxy: true, nocookie_youtube: true, block_web_fonts: true };
+// All off unless switched on in Settings > Privacy: each one changes how pages load.
+const DEFAULTS: PrivacyFlags = { image_proxy: false, nocookie_youtube: false, block_web_fonts: false };
 
 export function privacyFlags(): PrivacyFlags {
   if (typeof window === "undefined") return DEFAULTS;
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(PRIVACY_KEY) || "{}") };
+    const saved = JSON.parse(localStorage.getItem(PRIVACY_KEY) || "{}") || {};
+    return {
+      image_proxy: saved.image_proxy === true,
+      nocookie_youtube: saved.nocookie_youtube === true,
+      block_web_fonts: saved.block_web_fonts === true,
+    };
   } catch {
     return DEFAULTS;
   }
@@ -47,8 +53,8 @@ export const PRIVACY_BOOT_SCRIPT = `(function(){try{
 var k=${JSON.stringify(PRIVACY_KEY)},cfg={};try{cfg=JSON.parse(localStorage.getItem(k)||'{}')||{}}catch(e){}
 var h=location.hostname,local=h==='localhost'||h==='127.0.0.1'||/^192\\.168\\./.test(h)||/^10\\./.test(h)||/^172\\.(1[6-9]|2\\d|3[01])\\./.test(h);
 var api=local?'http://'+h+':8252':location.origin;
-try{window.fetch(api+'/api/privacy',{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(d&&typeof d==='object')localStorage.setItem(k,JSON.stringify({image_proxy:d.image_proxy!==false,nocookie_youtube:d.nocookie_youtube!==false,block_web_fonts:d.block_web_fonts!==false}))}).catch(function(){})}catch(e){}
-if(cfg.image_proxy===false)return;
+try{window.fetch(api+'/api/privacy',{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(d&&typeof d==='object')localStorage.setItem(k,JSON.stringify({image_proxy:d.image_proxy===true,nocookie_youtube:d.nocookie_youtube===true,block_web_fonts:d.block_web_fonts===true}))}).catch(function(){})}catch(e){}
+if(cfg.image_proxy!==true){try{var pc=document.createElement('link');pc.rel='preconnect';pc.href='https://image.tmdb.org';document.head.appendChild(pc)}catch(e){}return}
 var base=api+'/api/img/tmdb/';
 var re=/https?:\\/\\/image\\.tmdb\\.org\\/t\\/p\\//g;
 function fix(v){return typeof v==='string'&&v.indexOf('image.tmdb.org/t/p/')>-1?v.replace(re,base):v}

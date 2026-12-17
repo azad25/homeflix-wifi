@@ -122,7 +122,7 @@ const nextConfig = {
           // ad-interest APIs (FLoC / Topics).
           {
             key: 'Permissions-Policy',
-            value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()',
+            value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
           },
         ],
       },

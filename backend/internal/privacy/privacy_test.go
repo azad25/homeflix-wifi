@@ -174,6 +174,16 @@ func TestCrossSiteAdmin(t *testing.T) {
 		{"192.168.0.109:8252", "https://evil.example", "", "", true},
 		{"192.168.0.109:8252", "null", "", "", true},
 		{"192.168.0.109:8252", "tauri://localhost", "", "", false},
+		{"192.168.0.109:8252", "http://tauri.localhost", "cross-site", "", false},       // desktop app (Windows style)
+		{"localhost:8252", "http://192.168.0.109:3008", "cross-site", "", false},        // page on the LAN IP calling localhost
+		{"192.168.0.109:8252", "http://localhost:3008", "cross-site", "", false},        // page on localhost calling the LAN IP
+		{"192.168.0.109:8252", "http://192.168.0.109:3009", "same-site", "", false},     // setup page
+		{"localhost:8252", "http://azad-desktop:3008", "", "azad-desktop:3008", false},  // machine name through the web app's proxy
+		{"192.168.0.109:8252", "http://homeflix.local:3008", "cross-site", "", false},   // .local name calling the IP
+		{"100.101.102.103:8252", "http://100.101.102.103:3008", "same-site", "", false}, // Tailscale
+		{"192.168.0.109:8252", "http://10.0.0.5:3008", "", "", false},                   // another LAN page
+		{"homeflix.ferdousazad.com", "https://evil.example", "", "homeflix.ferdousazad.com", true},
+		{"192.168.0.109:8252", "https://192-168-0-109.evil.example", "cross-site", "", true},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest("POST", "http://"+c.host+"/api/admin/system/command", nil)
