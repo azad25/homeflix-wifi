@@ -135,6 +135,7 @@ seg*.ts
 # Self-update runtime state (Settings > System Update)
 .update-status.json
 update-log.txt
+update-build-output.txt
 .update-previous
 # Automatic updates (Settings > Updates): settings and side-by-side builds
 .auto-update.json
