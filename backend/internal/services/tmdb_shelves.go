@@ -135,6 +135,11 @@ func NewTMDBServiceAt(baseURL, apiKey string, client *http.Client) *TMDBService 
 	return &TMDBService{apiKey: apiKey, baseURL: baseURL, httpClient: client}
 }
 
+// ResetShelfCache forgets every cached TMDB list (for tests).
+func ResetShelfCache() {
+	shelfCache.Range(func(k, _ interface{}) bool { shelfCache.Delete(k); return true })
+}
+
 // Discover runs a TMDB discover query (media "movie" or "tv") and returns
 // its titles the way Shelf does, cached for 3 hours like the shelves.
 func (t *TMDBService) Discover(media string, q url.Values) ([]ShelfItem, error) {

@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/services"
 	"homeflix-backend/internal/services/screensaver"
@@ -45,8 +49,12 @@ func TestSaverPrefs(t *testing.T) {
 		t.Fatal("empty prefs")
 	}
 
-	db := matchDB(t)
-	if err := db.AutoMigrate(&models.PlaybackProgress{}, &models.RecentlyWatched{}, &models.UserRating{}); err != nil {
+	db, err := gorm.Open(sqlite.Open("file:saverprefs?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.Genre{}, &models.Series{}, &models.Season{}, &models.Media{},
+		&models.PlaybackProgress{}, &models.RecentlyWatched{}, &models.UserRating{}); err != nil {
 		t.Fatal(err)
 	}
 	horror, comedy := models.Genre{Name: "Horror"}, models.Genre{Name: "Comedy"}
@@ -96,6 +104,7 @@ func TestFreshSaverLists(t *testing.T) {
 		fmt.Fprintf(w, `{"results":[%s]}`, strings.Join(rows, ","))
 	}))
 	defer srv.Close()
+	services.ResetShelfCache()
 	freshSaverCache.mu.Lock()
 	freshSaverCache.until = time.Time{}
 	freshSaverCache.mu.Unlock()
