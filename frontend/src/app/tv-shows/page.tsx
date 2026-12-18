@@ -169,6 +169,7 @@ export default function TVShowsPage() {
         title: s.title,
         overview: s.description,
         backdrop: backdropOf(s),
+        poster: posterOf(s),
         logo: logoOf(s),
         meta: [s.year, ...(s.genre_names || []).slice(0, 2), seasonsLabel(s), s.certification],
         trailerKey: key,

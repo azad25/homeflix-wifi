@@ -20,6 +20,7 @@ export interface ComingSoonItem {
   days_until: number;
   poster_url: string;
   backdrop_url: string;
+  logo_url?: string;
   genres: string[];
   cast: string[];
   studio?: string;

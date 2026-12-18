@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getApiUrl } from "@/lib/api";
 import { useNavigate } from "@/hooks/useNavigate";
 import { ispHref, type ISPTitle } from "@/lib/ispLibrary";
-import { mediaBackdropUrl, mediaLogoUrl, mediaMeta, mediaYouTubeKey } from "@/lib/mediaArt";
+import { mediaBackdropUrl, mediaLogoUrl, mediaMeta, mediaPosterUrl, mediaYouTubeKey } from "@/lib/mediaArt";
 import { movieSlides } from "@/lib/movieSlides";
 import type { Media } from "@/types/media";
 import { libraryRows } from "../widgets/LibraryMix";
@@ -33,7 +33,7 @@ export default function MoviesHero({ latest, onPlay, paused }: {
   const slides = useMemo(() => movieSlides<Slide>([
     local.map(m => ({
       id: "/movie/" + m.id, title: m.title, year: m.year, tmdb: m.tmdb_id,
-      overview: m.description, backdrop: mediaBackdropUrl(m), logo: mediaLogoUrl(m),
+      overview: m.description, backdrop: mediaBackdropUrl(m), poster: mediaPosterUrl(m) || null, logo: mediaLogoUrl(m),
       meta: mediaMeta(m), play: () => onPlay(m),
       previewClip: m.preview_clip_path ? getApiUrl() + "/api/preview-clips/" + m.id : null,
       trailerKey: mediaYouTubeKey(m), resolveTrailer: resolve(m.tmdb_id),
@@ -43,7 +43,7 @@ export default function MoviesHero({ latest, onPlay, paused }: {
       const id = Number(href.match(/^\/movie\/(\d+)$/)?.[1]);
       return {
         id: href, title: m.title, year: m.year, tmdb: m.trailer_match,
-        overview: m.description, backdrop: m.banner, logo: m.logo,
+        overview: m.description, backdrop: m.banner, poster: m.poster || null, logo: m.logo,
         meta: [m.year, m.genres?.split(/[,|·]/)[0], m.quality],
         trailerKey: m.trailer || null, resolveTrailer: resolve(m.trailer_match),
         play: id >= 1600000002 && id <= 2147483647
@@ -55,6 +55,7 @@ export default function MoviesHero({ latest, onPlay, paused }: {
       id: "/tmdb-movie/" + m.id + "?type=movie", tmdb: m.id, title: m.title,
       year: Number(m.date?.slice(0,4)), overview: m.overview,
       backdrop: "https://image.tmdb.org/t/p/w1280" + m.backdrop_path,
+      poster: m.poster_path ? "https://image.tmdb.org/t/p/w342" + m.poster_path : null,
       meta: [m.date?.slice(0,4), m.rating ? "★ " + m.rating.toFixed(1) : null],
       resolveTrailer: resolve(m.id),
     })),

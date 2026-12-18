@@ -119,10 +119,11 @@ export default function Home() {
       {/* Everything below the hero is a trailer zone (see lib/youtube.ts):
           its trailers always play muted, only while on screen, and start when
           you scroll to them. Only the hero has sound. */}
-      <div data-hfx-trailer="" className="pb-20">
+      {/* The rows start over the hero's faded bottom, so the two blend. */}
+      <div data-hfx-trailer="" className="relative z-10 -mt-[14vh] pb-20 md:-mt-[18vh]">
         {/* Personalised rows learned from watch history */}
         <ErrorBoundary>
-          <div className="relative z-10 pt-6">
+          <div className="relative z-10">
             <ForYouShelves />
           </div>
         </ErrorBoundary>

@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import HeroThumbStrip from '@/components/tv/HeroThumbStrip';
+import HeroIndicators, { useHeroNav } from '@/components/tv/HeroIndicators';
+import ComingSoonHeroTag from '@/components/comingsoon/ComingSoonHeroTag';
+import type { ComingSoonItem } from '@/components/comingsoon/ComingSoonShowcase';
+import { comingSoonDate, comingSoonHeroPicks, comingSoonShortDate, loadComingSoon, mixComingSoon, setComingSoonNotify } from '@/lib/comingSoonHero';
 import { Splide, SplideSlide } from "@splidejs/react-splide";
 import "@splidejs/react-splide/css";
 import { motion, AnimatePresence } from "framer-motion";
-import { Play, Volume2, VolumeX, Info, Plus, Check } from "lucide-react";
+import { Play, Volume2, VolumeX, Info, Plus, Check, Bell } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { heroMovies } from "@/lib/ispHero";
 import { SaveTitle } from "@/components/isp/SaveTitle";
@@ -55,6 +58,25 @@ declare global {
     }
 }
 
+type HeroSlide = Media & { isp?: ISPTitle; coming?: ComingSoonItem };
+
+const comingKey = (it: ComingSoonItem) => `${it.media_type}:${it.tmdb_id}`;
+
+/** A Coming Soon title as a hero slide (negative ids never clash with the library's). */
+const comingSlide = (it: ComingSoonItem): HeroSlide => ({
+    id: -(it.tmdb_id * 2 + (it.media_type === "tv" ? 1 : 0)),
+    coming: it,
+    title: it.title,
+    type: it.media_type === "tv" ? "series" : "movie",
+    description: it.overview,
+    tmdb_id: it.tmdb_id,
+    tmdb_backdrop_url: it.backdrop_url,
+    tmdb_poster_url: it.poster_url,
+    logo_path: it.logo_url || undefined,
+    tmdb_trailer_url: "https://www.youtube.com/watch?v=" + it.trailer.youtube_id,
+    genres: (it.genres || []).map((name, i) => ({ id: i, name })),
+} as HeroSlide);
+
 interface LocalMoviesHeroSliderProps {
     latest: ISPTitle[];
     onPlay: (media: Media) => void;
@@ -72,7 +94,17 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
     paused = false,
 }) => {
     const [local, setMovies] = useState<Media[]>([]);
-    const movies = React.useMemo(() => heroMovies(local, latest, maxMovies), [local, latest, maxMovies]);
+    const [coming, setComing] = useState<ComingSoonItem[]>([]);
+    // Coming Soon titles slide in between the others (as on the TV home):
+    // trailer background, the red-bar Coming Soon tag with the release date,
+    // and Notify Me as the only button.
+    const movies = React.useMemo<HeroSlide[]>(
+        () => mixComingSoon<HeroSlide>(heroMovies(local, latest, maxMovies), coming.map(comingSlide)),
+        [local, latest, maxMovies, coming]
+    );
+    const [notifyOn, setNotifyOn] = useState<Record<string, boolean>>({});
+    const [notifyBusy, setNotifyBusy] = useState(false);
+    const rootRef = useRef<HTMLDivElement>(null);
     const [loading, setLoading] = useState(true);
     const [activeSlideIndex, setActiveSlideIndex] = useState(0);
     const [isMuted, setIsMuted] = useState(false);
@@ -128,15 +160,21 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         return null;
     };
 
-    // Fetch local movies with trailers
+    // Fetch local movies with trailers, and the Coming Soon lineup alongside
+    // (both before the hero shows, so the slides don't reshuffle).
     useEffect(() => {
+        loadComingSoon().then((l) => setComing(comingSoonHeroPicks(l, 3)));
         fetchLocalMoviesWithTrailers();
     }, []);
 
     const fetchLocalMoviesWithTrailers = async () => {
         try {
-            // Fetch all local movies
-            const response = await fetch(`${apiUrl}/api/media/movies`);
+            // Fetch all local movies (and give the Coming Soon lineup up to
+            // 2.5 s to arrive, so its slides are in place when the hero shows)
+            const [response] = await Promise.all([
+                fetch(`${apiUrl}/api/media/movies`),
+                Promise.race([loadComingSoon(), new Promise((r) => setTimeout(r, 2500))]),
+            ]);
             if (response.ok) {
                 const data: Media[] = await response.json();
 
@@ -212,6 +250,35 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
             } else {
                 splide.go('>');
             }
+        }
+    }, []);
+
+    const goTo = useCallback((i: number) => {
+        const splide = mainSliderRef.current?.splide;
+        if (!splide || !splide.length) return;
+        const n = splide.length;
+        splide.go(((i % n) + n) % n);
+    }, []);
+    const activeRef = useRef(0);
+    activeRef.current = activeSlideIndex;
+    useHeroNav({
+        rootRef,
+        count: movies.length,
+        onPrev: () => goTo(activeRef.current - 1),
+        onNext: () => goTo(activeRef.current + 1),
+        enabled: !paused,
+    });
+    // The trailer plays from 10 s and the hero moves on 15 s before its end.
+    const trailerProgress = useCallback(() => {
+        const p = playerRef.current;
+        if (!p) return 0;
+        try {
+            const d = p.getDuration?.() || 0;
+            const t = p.getCurrentTime?.() || 0;
+            if (d <= 30) return d > 0 ? t / d : 0;
+            return (t - 10) / (d - 25);
+        } catch {
+            return 0;
         }
     }, []);
 
@@ -380,10 +447,20 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         setIsMuted(!isMuted);
     };
 
+    const toggleNotify = async (it: ComingSoonItem) => {
+        if (notifyBusy) return;
+        const key = comingKey(it);
+        const on = notifyOn[key] ?? it.notify?.on ?? false;
+        setNotifyBusy(true);
+        const next = await setComingSoonNotify(it, !on);
+        setNotifyBusy(false);
+        if (next !== null) setNotifyOn((m) => ({ ...m, [key]: next }));
+    };
+
     if (loading) {
         return (
-            <div className="relative h-[72vh] min-h-[480px] w-full animate-pulse bg-gradient-to-b from-zinc-900 to-black md:h-[86vh]">
-                <div className="tv-gutter absolute bottom-20 left-0 w-full max-w-2xl space-y-4">
+            <div className="relative h-screen w-full animate-pulse bg-gradient-to-b from-zinc-900 via-zinc-950 to-black">
+                <div className="absolute bottom-[26vh] left-0 w-full max-w-2xl space-y-4 px-4 md:px-16">
                     <div className="h-14 w-3/4 rounded-xl bg-white/10" />
                     <div className="h-4 w-1/3 rounded bg-white/10" />
                     <div className="h-4 w-full rounded bg-white/[0.07]" />
@@ -398,7 +475,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
     }
 
     return (
-        <div className="h-screen relative overflow-hidden">
+        <div ref={rootRef} className="relative h-screen touch-pan-y overflow-hidden bg-black" aria-roledescription="carousel">
             <Splide
 
                 ref={mainSliderRef}
@@ -428,11 +505,9 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                             <div className="absolute inset-0 z-0">
                                 <img
                                     src={getBackdropUrl(movie)}
-                                    alt={movie.title}
-                                    className="w-full h-full object-cover opacity-50"
+                                    alt=""
+                                    className="h-full w-full object-cover opacity-80"
                                 />
-                                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />
-                                <div className="absolute inset-0 bg-gradient-to-r from-black via-black/30 to-transparent" />
                             </div>
 
                             {/* YouTube Player */}
@@ -467,8 +542,17 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                 )}
                             </AnimatePresence>
 
+                            {/* Scrims over the artwork and the trailer, so the hero fades
+                                into the page with no hard bottom edge: the last stretch is
+                                the page's own black, where the rows start. */}
+                            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[15]">
+                                <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/35 to-transparent md:via-black/20" />
+                                <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/70 to-transparent" />
+                                <div className="absolute inset-x-0 bottom-0 h-[62%] bg-[linear-gradient(to_top,#000_0%,#000_14%,rgba(0,0,0,0.82)_32%,rgba(0,0,0,0.45)_60%,transparent_100%)]" />
+                            </div>
+
                             {/* Content Overlay */}
-                            <div className="absolute bottom-64 left-0 right-0 z-20 px-4 md:px-16 pointer-events-none">
+                            <div className="absolute bottom-[calc(26vh+2.5rem)] left-0 right-0 z-20 px-4 pointer-events-none md:bottom-[26vh] md:px-16">
                                 <motion.div
                                     initial={{ opacity: 0, y: 20 }}
                                     animate={{ opacity: 1, y: 0 }}
@@ -478,7 +562,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                     {/* Movie Title - Logo or Text */}
                                     {movie.logo_path ? (
                                         <img
-                                            src={movie.isp ? movie.logo_path : `${apiUrl}/api/${movie.logo_path}`}
+                                            src={movie.isp || movie.coming ? movie.logo_path : `${apiUrl}/api/${movie.logo_path}`}
                                             alt={movie.title}
                                             className="max-h-24 md:max-h-32 w-auto mb-2 drop-shadow-2xl"
                                             onError={(e) => {
@@ -495,6 +579,10 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                         {movie.title}
                                     </h1>
 
+                                    {movie.coming && (
+                                        <ComingSoonHeroTag date={comingSoonDate(movie.coming)} className="mb-3 mt-3" />
+                                    )}
+
                                     {/* Genre Tags */}
                                     {movie.genres && movie.genres.length > 0 && (
                                         <div className="flex flex-wrap gap-1 mb-3">
@@ -509,7 +597,11 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                         </div>
                                     )}
 
-                                    <div className="flex items-center gap-3 text-sm text-gray-300 mb-3">
+                                    {movie.coming ? (movie.coming.studio || movie.coming.release_label) && (
+                                        <div className="mb-3 text-sm font-medium text-gray-300">
+                                            {[movie.coming.release_label, movie.coming.studio].filter(Boolean).join("  ·  ")}
+                                        </div>
+                                    ) : <div className="flex items-center gap-3 text-sm text-gray-300 mb-3">
                                         {movie.year && movie.year > 0 && <span>{movie.year}</span>}
                                         {movie.rating && movie.rating > 0 && (
                                             <span className="flex items-center gap-1">
@@ -532,13 +624,28 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                                  movie.quality.toLowerCase().includes('720') ? '720p' : movie.quality}
                                             </span>
                                         )}
-                                    </div>
+                                    </div>}
 
                                     <p className={`text-gray-200 mb-4 line-clamp-2 text-shadow-md ${getGenreTextStyle(movie.genres?.map(g => g.name) || movie.genre_names || []).className}`}>
                                         {movie.description || movie.short_desc || movie.long_desc}
                                     </p>
 
                                     <div className="flex items-center gap-3 pointer-events-auto">
+                                        {movie.coming ? (() => {
+                                            const it = movie.coming;
+                                            const on = notifyOn[comingKey(it)] ?? it.notify?.on ?? false;
+                                            return (
+                                                <button
+                                                    onClick={() => toggleNotify(it)}
+                                                    disabled={notifyBusy}
+                                                    aria-pressed={on}
+                                                    className={`tv-btn ${on ? "tv-btn-secondary" : "tv-btn-primary"}`}
+                                                >
+                                                    {on ? <Check className="w-[18px] h-[18px]" /> : <Bell className="w-[18px] h-[18px]" />}
+                                                    {on ? "We'll Notify You" : "Notify Me"}
+                                                </button>
+                                            );
+                                        })() : <>
                                         <button
                                             onClick={() => onInfo(movie)}
                                             className="tv-btn tv-btn-primary"
@@ -573,6 +680,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                                 )}
                                             </button>
                                         </MyListTooltip>}
+                                        </>}
                                         <button
                                             onClick={toggleMute}
                                             aria-label={isMuted ? 'Unmute' : 'Mute'}
@@ -588,13 +696,21 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                 })}
             </Splide>
 
-            {/* Poster strip: where you are + jump to a title */}
-            <HeroThumbStrip
-                items={movies.map((m) => ({ id: m.id, title: m.title }))}
-                active={activeSlideIndex}
-                poster={(i) => getPosterUrl(movies[i])}
-                onSelect={(i) => mainSliderRef.current?.splide?.go(i)}
-            />
+            {/* Slide indicators: thin bars, the current one filling as its
+                trailer plays; hover or focus one to peek at its poster. */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-[calc(26vh-0.5rem)] z-30 flex px-4 md:bottom-[calc(26vh+0.5rem)] md:justify-end md:px-16">
+                <HeroIndicators
+                    items={movies.map((m) => ({
+                        id: m.id,
+                        title: m.title,
+                        poster: m.coming ? m.coming.poster_url : getPosterUrl(m),
+                        note: m.coming ? `Coming Soon · ${comingSoonShortDate(m.coming)}` : null,
+                    }))}
+                    active={activeSlideIndex}
+                    progress={() => (videoReady ? trailerProgress() : 0)}
+                    onSelect={goTo}
+                />
+            </div>
         </div>
     );
 };
