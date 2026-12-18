@@ -34,9 +34,10 @@ import { useHomeflixCast, CastMediaRef } from '@/hooks/useHomeflixCast';
 import VideoPlayerSettings from './VideoPlayerSettings';
 import { useChromecast, CastMedia } from '@/hooks/useChromecast';
 
-import { getPreferences } from '@/lib/preferences';
+import { getPreferences, usePreference } from '@/lib/preferences';
+import SkipOverlay from './player/SkipOverlay';
+import { cueAt, NO_SEGMENTS, parseSegments, Segments } from '@/lib/playerSegments';
 import { updatePlaybackProgress, getPlaybackProgress, trackView, initializePlaybackProgress } from '@/lib/playback';
-import NextEpisodePreview from './NextEpisodePreview';
 import NewMoviesPauseSection from './NewMoviesPauseSection';
 import { Media } from '@/types/media';
 
@@ -142,6 +143,15 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   const [isDragging, setIsDragging] = useState(false);
   const [nextEpisode, setNextEpisode] = useState<Media | null>(null);
   const [showNextEpisode, setShowNextEpisode] = useState(false);
+  // Skip Intro / Next Episode (docs/SKIP_INTRO.md): times from the server,
+  // and whether the viewer cancelled the countdown for this episode.
+  const [segments, setSegments] = useState<Segments>(NO_SEGMENTS);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  const nextDismissedRef = useRef(false);
+  const advancedRef = useRef(false);
+  const segmentsFor = useRef<string | null>(null);
+  const autoplayNextPref = usePreference('autoplayNext');
+  const skipButtonsPref = usePreference('skipButtons');
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
   const [availableSubtitles, setAvailableSubtitles] = useState<Array<{
     id: number;
@@ -1966,6 +1976,37 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     }
   }, [media, isOpen]);
 
+  // A new episode: fresh countdown, fresh times.
+  useEffect(() => {
+    nextDismissedRef.current = false;
+    advancedRef.current = false;
+    setNextDismissed(false);
+    setSegments(NO_SEGMENTS);
+    segmentsFor.current = null;
+  }, [media.id]);
+
+  // Intro and credits times, once the real running time is known (the
+  // server checks the times belong to this cut of the episode).
+  useEffect(() => {
+    if (!isOpen || media.type !== 'episode' || !(duration > 60) || !isFinite(duration)) return;
+    const key = String(media.id);
+    if (segmentsFor.current === key) return;
+    segmentsFor.current = key;
+    const ctl = new AbortController();
+    fetch(`${getApiUrl()}/api/media/${media.id}/segments?duration=${Math.round(duration)}`, { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (segmentsFor.current === key) setSegments(parseSegments(data));
+      })
+      .catch(() => {
+        if (segmentsFor.current === key && !ctl.signal.aborted) setSegments(NO_SEGMENTS);
+      });
+    return () => {
+      ctl.abort();
+      if (segmentsFor.current === key) segmentsFor.current = null;
+    };
+  }, [isOpen, media.id, media.type, duration]);
+
   // Handle cast state changes with YouTube-like behavior
   useEffect(() => {
     const wasConnected = isCasting;
@@ -2169,9 +2210,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   }, [duration, media.id, media.file_path]);
 
   const handlePlayNext = useCallback(async () => {
-
-
+    if (nextEpisode && advancedRef.current) return; // already on its way
     if (nextEpisode) {
+      advancedRef.current = true;
       // Save current progress before switching
       try {
         await saveCurrentProgress();
@@ -2210,6 +2251,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           video.addEventListener('canplay', () => {
             video.play().catch(() => { });
           }, { once: true });
+          // Same media prop, so the per-episode reset doesn't run: allow the next one.
+          setTimeout(() => { advancedRef.current = false; nextDismissedRef.current = false; setNextDismissed(false); }, 3000);
         }
       }
     } else {
@@ -2419,9 +2462,26 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     }, 800);
   };
 
-  const handleCancelNext = () => {
-    setShowNextEpisode(false);
-  };
+  // Skip Intro / Recap / Credits: jump to the end of that part.
+  const skipTo = useCallback((to: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const end = isFinite(video.duration) && video.duration > 0 ? video.duration - 0.5 : to;
+    const t = Math.max(0, Math.min(to, end));
+    video.currentTime = t;
+    setCurrentTime(t);
+    updateSubtitlesForCurrentTime(t);
+  }, [updateSubtitlesForCurrentTime]);
+
+  const dismissNext = useCallback(() => {
+    nextDismissedRef.current = true;
+    setNextDismissed(true);
+  }, []);
+
+  const skipCue = useMemo(() => {
+    const cue = cueAt(segments, currentTime, duration, { hasNext: !!nextEpisode, skipButtons: skipButtonsPref });
+    return cue.kind === 'next' && nextDismissed ? ({ kind: 'none' } as const) : cue;
+  }, [segments, currentTime, duration, nextEpisode, skipButtonsPref, nextDismissed]);
 
   const seekBackward = (seconds: number) => {
     if (isCasting && castState.isConnected) {
@@ -3200,8 +3260,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
               }
 
-              // Auto-play next episode if available (Settings > Playback)
-              if (nextEpisode && getPreferences().autoplayNext) {
+              // Auto-play next episode if available (Settings > Playback),
+              // unless the viewer cancelled the countdown or it already started it.
+              if (nextEpisode && getPreferences().autoplayNext && !nextDismissedRef.current && !advancedRef.current) {
+                advancedRef.current = true;
 
 
                 // Use setTimeout to ensure state is updated before playing next
@@ -4489,18 +4551,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             )}
           </AnimatePresence>
 
-          {/* Next Episode Preview */}
-          {
-            nextEpisode && (
-              <NextEpisodePreview
-                nextEpisode={nextEpisode}
-                currentTime={currentTime}
-                duration={duration}
-                onPlayNext={handlePlayNext}
-                onCancel={handleCancelNext}
-              />
-            )
-          }
+          {/* Skip Intro / Next Episode countdown, bottom left */}
+          {media.type === 'episode' && !isCasting && (
+            <SkipOverlay
+              cue={skipCue}
+              nextEpisode={nextEpisode}
+              playing={isPlaying}
+              autoplay={autoplayNextPref}
+              controlsVisible={showControls}
+              onSkip={skipTo}
+              onPlayNext={handlePlayNext}
+              onDismissNext={dismissNext}
+            />
+          )}
 
           {/* Audio & Subtitles panel */}
           <AudioSubtitlesPanel

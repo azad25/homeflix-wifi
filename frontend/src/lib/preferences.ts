@@ -12,12 +12,15 @@ export interface Preferences {
   autoplayPreviews: boolean;
   /** Default playback speed for new videos. */
   playbackRate: number;
+  /** Show Skip Intro / Skip Recap / Skip Credits buttons when the server knows the times. */
+  skipButtons: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
   autoplayNext: true,
   autoplayPreviews: true,
   playbackRate: 1,
+  skipButtons: true,
 };
 
 const KEY = "homeflix_prefs";

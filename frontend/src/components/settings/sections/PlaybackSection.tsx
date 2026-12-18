@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
-import { SkipForward, Clapperboard, Gauge } from "lucide-react";
+import { SkipForward, Clapperboard, Gauge, FastForward } from "lucide-react";
 import { setPreference, usePreference } from "@/lib/preferences";
 import { Group, Row, SectionHeader, Toggle } from "../ui";
+import IntroTimesGroup from "./IntroTimesGroup";
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
 
@@ -11,14 +12,18 @@ export default function PlaybackSection() {
   const autoplayNext = usePreference("autoplayNext");
   const autoplayPreviews = usePreference("autoplayPreviews");
   const rate = usePreference("playbackRate");
+  const skipButtons = usePreference("skipButtons");
 
   return (
     <div className="space-y-10">
       <SectionHeader title="Playback" description="How HomeFlix plays on this device. Saved in this browser." />
 
       <Group title="Autoplay">
-        <Row icon={<SkipForward />} title="Autoplay next episode" description="Start the next episode automatically when one ends.">
+        <Row icon={<SkipForward />} title="Autoplay next episode" description="Count down 10 seconds at the credits, then start the next episode.">
           <Toggle label="Autoplay next episode" checked={autoplayNext} onChange={(v) => setPreference("autoplayNext", v)} />
+        </Row>
+        <Row icon={<FastForward />} title="Skip Intro buttons" description="Offer Skip Intro, Skip Recap and Skip Credits when the times are known.">
+          <Toggle label="Skip Intro buttons" checked={skipButtons} onChange={(v) => setPreference("skipButtons", v)} />
         </Row>
         <Row icon={<Clapperboard />} title="Autoplay previews" description="Play trailers and preview clips while browsing.">
           <Toggle label="Autoplay previews" checked={autoplayPreviews} onChange={(v) => setPreference("autoplayPreviews", v)} />
@@ -41,6 +46,8 @@ export default function PlaybackSection() {
           </select>
         </Row>
       </Group>
+
+      <IntroTimesGroup />
     </div>
   );
 }

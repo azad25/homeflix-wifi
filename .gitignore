@@ -138,6 +138,9 @@ update-log.txt
 update-build-output.txt
 # Privacy guard settings (Settings > Privacy; may hold a proxy password)
 .privacy.json
+# Skip Intro settings (Settings > Playback; holds the TheIntroDB key)
+.intro-segments.json
+.intro-segments.json.tmp
 
 # Scratch markdown notes - kept local, existing tracked docs stay tracked
 *.md
