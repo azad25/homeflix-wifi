@@ -336,7 +336,7 @@ export default function ComingSoonShowcase({ type, className = "" }: { type?: "m
                 </button>
               </div>
               <div className="aspect-video overflow-hidden rounded-2xl bg-black ring-1 ring-white/10">
-                <iframe src={`https://www.youtube-nocookie.com/embed/${yt.trailer.youtube_id}?autoplay=1&rel=0`} title={yt.title} allow="autoplay; encrypted-media; fullscreen" allowFullScreen className="h-full w-full" />
+                <iframe src={`https://www.youtube-nocookie.com/embed/${yt.trailer.youtube_id}?autoplay=1&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&playsinline=1`} title={yt.title} allow="autoplay; encrypted-media; fullscreen" allowFullScreen className="h-full w-full" />
               </div>
             </div>
           </motion.div>

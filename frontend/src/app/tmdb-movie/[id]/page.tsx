@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
+import { plainBackgroundIframe } from '@/lib/youtube';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -904,6 +905,8 @@ const TMDBMoviePage: React.FC = () => {
   const router = useRouter();
   const searchParams = useSearchParams();
   const videoRef = useRef<HTMLIFrameElement>(null);
+  // The hero's own YouTube iframe plays as plain video (lib/youtube.ts).
+  useEffect(() => plainBackgroundIframe(videoRef, 5), []);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [mediaDetails, setMediaDetails] = useState<UnifiedMediaDetails | null>(null);
