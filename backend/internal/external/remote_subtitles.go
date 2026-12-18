@@ -293,6 +293,91 @@ func (s *service) serveAuto(c *gin.Context, src Source, item Item, lang string) 
 	}
 }
 
+// serveAutoTV is serveAuto for the TV player, which waits at most 8 s
+// between bytes and stops the video to drop a subtitle that fails. A saved
+// result, or one ready within a few seconds, is served as usual. Otherwise
+// the WebVTT header goes out at once (so the player can start the video), a
+// NOTE line keeps the connection alive every few seconds, and the cues follow
+// when the lookup ends. No match, busy or an error ends with the header
+// alone: no subtitle on this play, but no error on the TV either.
+func (s *service) serveAutoTV(c *gin.Context, src Source, item Item, lang string) {
+	skip, _ := strconv.Atoi(c.DefaultQuery("next", "0"))
+	if data, ok := s.savedSub(subKey("os", item, lang+"/"+strconv.Itoa(skip))); ok && len(data) == 0 && skip == 0 {
+		serveVTT(c, []byte(vttHeader)) // known miss: no subtitle, but no error on the TV
+		return
+	} else if ok || skip != 0 ||
+		!src.Enabled || !src.Visibility.Published || src.Offline || (lang != "en" && lang != "bn") {
+		s.serveAuto(c, src, item, lang)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	defer cancel()
+	ch := s.autoLookup(src, item, lang, 0)
+	var vtt []byte
+	done := false
+	select {
+	case r := <-ch:
+		done = true
+		if r.Err == nil {
+			vtt, _ = r.Val.([]byte)
+		}
+	case <-time.After(tvSubtitleFirstWait):
+	case <-ctx.Done():
+		return
+	}
+	if done {
+		if len(vtt) == 0 {
+			vtt = []byte(vttHeader)
+		}
+		serveVTT(c, vtt)
+		return
+	}
+	off, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
+	if off < -600000 || off > 600000 {
+		off = 0
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Type", "text/vtt; charset=utf-8")
+	c.Status(200)
+	flush := func(b string) bool {
+		if _, err := c.Writer.WriteString(b); err != nil {
+			return false
+		}
+		c.Writer.Flush()
+		return true
+	}
+	if !flush(vttHeader) {
+		return
+	}
+	tick := time.NewTicker(tvSubtitleKeepAlive)
+	defer tick.Stop()
+	for {
+		select {
+		case r := <-ch:
+			if r.Err == nil {
+				if b, _ := r.Val.([]byte); len(b) > 0 {
+					flush(strings.TrimPrefix(string(shiftVTT(b, off)), vttHeader))
+				}
+			}
+			return
+		case <-tick.C:
+			if !flush("NOTE\n\n") {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+const vttHeader = "WEBVTT\n\n"
+
+var (
+	tvSubtitleFirstWait = 4 * time.Second
+	tvSubtitleKeepAlive = 3 * time.Second
+)
+
 // serveEmbedded converts a built-in text subtitle for browsers. The whole file
 // is read once (subtitle packets are spread through it); the result is saved.
 func (s *service) serveEmbedded(c *gin.Context, item Item, index int) {

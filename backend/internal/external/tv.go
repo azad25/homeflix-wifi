@@ -260,9 +260,10 @@ func (b tvBridge) handle(c *gin.Context) {
 		if !series && b.hasEmbedded() {
 			wait := 8 * time.Second
 			if tv {
-				// The TV waits only a few seconds for this list; an unknown
-				// built-in track just means the downloaded one is offered too.
-				wait = time.Second
+				// The TV waits only 2 s for this list; an unknown built-in
+				// track just means the downloaded one is offered too (the
+				// check goes on in the background and is saved).
+				wait = 500 * time.Millisecond
 			}
 			ctx, cancel := context.WithTimeout(c.Request.Context(), wait)
 			builtin, _ = b.embedded(ctx, item)
@@ -297,7 +298,9 @@ func (b tvBridge) handle(c *gin.Context) {
 	case "media/:id/subtitles/:trackId/file":
 		n, err := strconv.Atoi(c.Param("trackId"))
 		if err == nil && !series && n >= exactBase && n < exactBase+len(exactLanguages) {
-			if b.hasRemote() {
+			if b.hasRemote() && tv {
+				b.serveAutoTV(c, src, item, exactLanguages[n-exactBase])
+			} else if b.hasRemote() {
 				b.serveAuto(c, src, item, exactLanguages[n-exactBase])
 			} else {
 				b.serveExact(c, src, item, exactLanguages[n-exactBase])
