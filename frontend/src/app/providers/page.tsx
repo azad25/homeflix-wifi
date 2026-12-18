@@ -96,6 +96,7 @@ export default function ProvidersPage() {
           title: itemTitle(item),
           overview: item.overview,
           backdrop: tmdbImage(item.backdrop_path, "original").replace("/w1280/", "/original/"),
+          poster: item.poster_path ? tmdbImage(item.poster_path, "w342") : null,
           meta: [itemYear(item), ...itemGenres(item, 2), item.vote_average ? `★ ${Number(item.vote_average).toFixed(1)}` : null],
           eyebrow: (
             <span className="tv-glass inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-[13px] font-semibold">

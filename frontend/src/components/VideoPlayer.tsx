@@ -3106,6 +3106,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-50 bg-black"
+          data-hfx-player=""
           ref={containerRef}
           style={{
             cursor: (showControls || !isPlaying || isDragging || showSettings) ? 'default' : 'none'

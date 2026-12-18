@@ -4,7 +4,7 @@ import React, { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import TVHero, { TVHeroSlide } from "./TVHero";
 import { resolveMediaRoute } from "@/lib/mediaNavigation";
-import { mediaBackdropUrl, mediaLogoUrl, mediaMeta, mediaYouTubeKey } from "@/lib/mediaArt";
+import { mediaBackdropUrl, mediaLogoUrl, mediaMeta, mediaPosterUrl, mediaYouTubeKey } from "@/lib/mediaArt";
 import { fetchTrailerKey } from "@/lib/tmdbItem";
 import type { Media } from "@/types/media";
 
@@ -41,6 +41,7 @@ export default function TVMediaHero({
           title: m.title,
           overview: showDescription ? m.description || m.overview : undefined,
           backdrop: mediaBackdropUrl(m),
+          poster: mediaPosterUrl(m) || null,
           logo: showLogo ? mediaLogoUrl(m) : null,
           meta: mediaMeta(m),
           trailerKey: key,

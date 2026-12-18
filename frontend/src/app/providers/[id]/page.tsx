@@ -109,6 +109,7 @@ export default function ProviderDetailPage() {
       title: itemTitle(item),
       overview: item.overview,
       backdrop: tmdbImage(item.backdrop_path).replace("/w1280/", "/original/"),
+      poster: item.poster_path ? tmdbImage(item.poster_path, "w342") : null,
       meta: [itemYear(item), itemType(item) === "tv" ? "TV Show" : "Movie", ...itemGenres(item, 2)],
       resolveTrailer: () => fetchTrailerKey(item),
       ...({ _item: item } as any),

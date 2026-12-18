@@ -5,6 +5,7 @@ import { getPreferences } from "@/lib/preferences";
 import { AnimatePresence, motion } from "framer-motion";
 import { Info, Play, Volume2, VolumeX } from "lucide-react";
 import { loadYouTubeAPI, YT_STATE } from "@/lib/youtube";
+import HeroIndicators, { useHeroNav } from "./HeroIndicators";
 
 export interface TVHeroSlide {
   id: string;
@@ -14,6 +15,8 @@ export interface TVHeroSlide {
   logo?: string | null;
   /** Short facts shown under the title, e.g. ["2024", "Drama", "TV-MA"]. */
   meta?: (string | number | null | undefined)[];
+  /** Poster (2:3) for the slide indicator's peek card. */
+  poster?: string | null;
   /** Small label above the title, e.g. a provider logo or "New Episode". */
   eyebrow?: React.ReactNode;
   /** YouTube key, or a resolver called lazily when the slide becomes active. */
@@ -93,12 +96,31 @@ export default function TVHero({
     if (index >= count && count > 0) setIndex(0);
   }, [count, index]);
 
-  // Auto-rotate unless a trailer is playing or the user is interacting.
+  // Auto-rotate unless a trailer is playing or the user is interacting. The
+  // time a slide has been up is kept across a hover, so its indicator bar
+  // holds still and then carries on instead of starting over.
+  const elapsedRef = useRef(0);
+  const sinceRef = useRef<number | null>(null);
   useEffect(() => {
-    if (count < 2 || playing || paused) return;
-    const t = setTimeout(() => go(index + 1), interval);
-    return () => clearTimeout(t);
-  }, [index, count, playing, paused, interval, go]);
+    elapsedRef.current = 0;
+    sinceRef.current = null;
+  }, [index]);
+  const rotating = count > 1 && !playing && !paused;
+  useEffect(() => {
+    if (!rotating) return;
+    sinceRef.current = performance.now();
+    const t = setInterval(() => {
+      const now = performance.now();
+      if (!document.hidden && sinceRef.current != null) elapsedRef.current += now - sinceRef.current;
+      sinceRef.current = now;
+      if (elapsedRef.current >= interval) go(index + 1);
+    }, 200);
+    return () => {
+      clearInterval(t);
+      if (sinceRef.current != null && !document.hidden) elapsedRef.current += performance.now() - sinceRef.current;
+      sinceRef.current = null;
+    };
+  }, [rotating, index, interval, go]);
 
   // Resolve the active slide's trailer after a short dwell.
   useEffect(() => {
@@ -254,18 +276,35 @@ export default function TVHero({
     return () => ro.disconnect();
   }, []);
 
+  // How far the current slide is: through its trailer or clip while one
+  // plays, otherwise through its turn.
+  const progress = useCallback(() => {
+    if (playing) {
+      const v = clipRef.current;
+      if (clip && v && v.duration > 0) return v.currentTime / v.duration;
+      try {
+        const p = playerRef.current;
+        const d = p?.getDuration?.() || 0;
+        return d > 0 ? (p.getCurrentTime() - 3) / (d - 3) : 0;
+      } catch {
+        return 0;
+      }
+    }
+    const e = elapsedRef.current + (sinceRef.current != null ? performance.now() - sinceRef.current : 0);
+    return e / interval;
+  }, [playing, clip, interval]);
+
+  const rootRef = useRef<HTMLElement>(null);
+  useHeroNav({ rootRef, count, onPrev: () => go(index - 1), onNext: () => go(index + 1) });
+
   if (!slide) return null;
 
   const meta = (slide.meta || []).filter((m) => m !== null && m !== undefined && m !== "");
 
   return (
     <section
-      className={`relative h-[72vh] min-h-[480px] w-full overflow-hidden md:h-[86vh] md:max-h-[920px] ${className}`}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "ArrowRight") go(index + 1);
-        if (e.key === "ArrowLeft") go(index - 1);
-      }}
+      ref={rootRef}
+      className={`relative h-[72vh] min-h-[480px] w-full touch-pan-y overflow-hidden md:h-[86vh] md:max-h-[920px] ${className}`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -334,7 +373,7 @@ export default function TVHero({
 
       {/* Scrims: Apple TV keeps artwork bright and darkens only the text area. */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/80 via-black/25 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black via-black/55 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 bg-[linear-gradient(to_top,#000_0%,#000_8%,rgba(0,0,0,0.78)_30%,rgba(0,0,0,0.4)_62%,transparent_100%)]" />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/60 to-transparent" />
 
       {topSlot && <div className="tv-gutter absolute inset-x-0 top-20 z-10 md:top-24">{topSlot}</div>}
@@ -399,20 +438,13 @@ export default function TVHero({
       </div>
 
       {count > 1 && (
-        <div className="absolute bottom-6 right-4 z-10 flex items-center gap-1.5 md:bottom-8 md:right-12 xl:right-16" role="tablist">
-          {slides.map((s, i) => (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={i === index}
-              aria-label={`Show ${s.title}`}
-              onClick={() => go(i)}
-              className={`tv-focus h-1.5 rounded-full transition-all duration-300 ${
-                i === index ? "w-6 bg-white" : "w-1.5 bg-white/40 hover:bg-white/70"
-              }`}
-            />
-          ))}
+        <div className="pointer-events-none absolute bottom-4 right-4 z-10 md:bottom-7 md:right-12 xl:right-16">
+          <HeroIndicators
+            items={slides.map((s) => ({ id: s.id, title: s.title, poster: s.poster ?? s.backdrop }))}
+            active={index}
+            progress={progress}
+            onSelect={go}
+          />
         </div>
       )}
     </section>
