@@ -16,6 +16,7 @@ import QualityTags from '@/components/QualityTags';
 import { useMyList } from '@/hooks/useMyList';
 import MyListTooltip from '@/components/ui/MyListTooltip';
 import { loadYouTubeAPI } from '@/lib/youtube';
+import { homeSlide, loadHomeFeed } from "@/lib/homeFeed";
 
 // Genre-based text styling utility
 const getGenreTextStyle = (genres: string[] = []) => {
@@ -55,7 +56,11 @@ declare global {
     }
 }
 
-type HeroSlide = Media & { coming?: ComingSoonItem };
+// ext: a slide from the Home feed, whose art and logo are full URLs.
+type HeroSlide = Media & { coming?: ComingSoonItem; ext?: boolean; href?: string };
+
+/** A slide's DOM key: a series and a film can share a number. */
+const slideKey = (m: Media) => `${m.type === "series" ? "s" : "m"}${m.id}`;
 
 const comingKey = (it: ComingSoonItem) => `${it.media_type}:${it.tmdb_id}`;
 
@@ -88,7 +93,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
     maxMovies = 10,
     paused = false,
 }) => {
-    const [local, setMovies] = useState<Media[]>([]);
+    const [local, setMovies] = useState<HeroSlide[]>([]);
     const [coming, setComing] = useState<ComingSoonItem[]>([]);
     // Coming Soon titles slide in between the others (as on the TV home):
     // trailer background, the red-bar Coming Soon tag with the release date,
@@ -155,7 +160,8 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         return null;
     };
 
-    // Fetch local movies with trailers, and the Coming Soon lineup alongside
+    // The hero's titles come from the Home feed (newest and best scored, about
+    // two films for every series), with the Coming Soon lineup alongside
     // (both before the hero shows, so the slides don't reshuffle).
     useEffect(() => {
         loadComingSoon().then((l) => setComing(comingSoonHeroPicks(l, 3)));
@@ -163,6 +169,19 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
     }, []);
 
     const fetchLocalMoviesWithTrailers = async () => {
+        try {
+            const [feed] = await Promise.all([
+                loadHomeFeed(),
+                Promise.race([loadComingSoon(), new Promise((r) => setTimeout(r, 2500))]),
+            ]);
+            if (feed && feed.hero.length) {
+                setMovies(feed.hero.slice(0, maxMovies).map(homeSlide));
+                setLoading(false);
+                return;
+            }
+        } catch {
+            /* fall back to the library's own films */
+        }
         try {
             // Fetch all local movies (and give the Coming Soon lineup up to
             // 2.5 s to arrive, so its slides are in place when the hero shows)
@@ -187,9 +206,9 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                     return (hasYouTubeTrailer || hasLocalTrailer) && (isHD || !movie.quality);
                 });
 
-                // Sort by most recent and take top movies
+                // Newest releases first (then the most recently added)
                 const sortedMovies = moviesWithTrailers
-                    .sort((a, b) => (b.id || 0) - (a.id || 0))
+                    .sort((a, b) => (b.year || 0) - (a.year || 0) || (b.id || 0) - (a.id || 0))
                     .slice(0, maxMovies);
 
                 setMovies(sortedMovies);
@@ -291,7 +310,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
         destroyPlayer();
 
         const timer = setTimeout(() => {
-            const containerId = `yt-player-local-${currentMovie.id}`;
+            const containerId = `yt-player-local-${slideKey(currentMovie)}`;
             const container = document.getElementById(containerId);
             if (!container) return;
 
@@ -495,7 +514,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                         : null;
 
                     return (
-                        <SplideSlide key={movie.id} className="relative h-full w-full">
+                        <SplideSlide key={slideKey(movie)} className="relative h-full w-full">
                             {/* Background Image */}
                             <div className="absolute inset-0 z-0">
                                 <img
@@ -509,7 +528,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                             <AnimatePresence mode="wait">
                                 {videoKey && index === activeSlideIndex && (
                                     <motion.div
-                                        key={`video-${movie.id}`}
+                                        key={`video-${slideKey(movie)}`}
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: videoReady ? 1 : 0 }}
                                         exit={{ opacity: 0 }}
@@ -522,7 +541,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                     >
                                         <div className="relative w-full h-full overflow-hidden">
                                             <div
-                                                id={`yt-player-local-${movie.id}`}
+                                                id={`yt-player-local-${slideKey(movie)}`}
                                                 className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"
                                                 style={{
                                                     width: '120vw', // Scale up to crop edges
@@ -557,7 +576,7 @@ const LocalMoviesHeroSlider: React.FC<LocalMoviesHeroSliderProps> = ({
                                     {/* Movie Title - Logo or Text */}
                                     {movie.logo_path ? (
                                         <img
-                                            src={movie.coming ? movie.logo_path : `${apiUrl}/api/${movie.logo_path}`}
+                                            src={movie.coming || movie.ext ? movie.logo_path : `${apiUrl}/api/${movie.logo_path}`}
                                             alt={movie.title}
                                             className="max-h-24 md:max-h-32 w-auto mb-2 drop-shadow-2xl"
                                             onError={(e) => {

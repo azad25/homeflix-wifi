@@ -416,6 +416,11 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/admin/buzz/health", handlers.BuzzHealth(buzzService))
 		api.POST("/admin/buzz/refresh", handlers.RefreshBuzz(buzzService))
 		api.GET("/recommendations/for-you", handlers.GetForYouRecommendations(tasteService))
+		// Web Home: one score per title (new, recently added, taste, trending)
+		// drives the hero and rows.
+		homeFeed := handlers.NewHomeFeed(tasteService, tmdbService, library.Get, nil)
+		go homeFeed.Run(context.Background())
+		api.GET("/home/feed", homeFeed.Get())
 		api.GET("/recommendations/more-like/:kind/:id", handlers.GetMoreLikeThis(tasteService))
 		// Top 10 charts from real plays (kind = movie | series | all).
 		api.GET("/charts/top10", handlers.GetTop10Chart(tasteService))

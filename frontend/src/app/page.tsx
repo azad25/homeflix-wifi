@@ -8,7 +8,7 @@ import VideoPlayer from '@/components/VideoPlayer';
 import { Media } from '@/types/media';
 import HomeflixHero from '@/components/LocalMoviesHeroSlider';
 import ErrorBoundary from "@/components/ErrorBoundary";
-import ForYouShelves from "@/components/tv/ForYouShelves";
+import HomeRows from "@/components/home/HomeRows";
 import TMDBShelf from "@/components/tv/TMDBShelf";
 import ContinueWatchingShelf from "@/components/tv/ContinueWatchingShelf";
 import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
@@ -101,6 +101,12 @@ export default function Home() {
   }, []);
 
   const handleInfo = useCallback((media: Media) => {
+    // Home feed slides carry the page that opens them (ISP titles too).
+    const href = (media as Media & { href?: string }).href;
+    if (href) {
+      navigate.push(href);
+      return;
+    }
     if (media.type === 'episode' || media.type === 'tv' || media.type === 'series') {
       const seriesId = media.series_id || media.id;
       navigate.push(`/tv-series/${seriesId}`);
@@ -138,11 +144,10 @@ export default function Home() {
           <ContinueWatchingShelf onPlay={handleResume} className="relative z-10 mb-9 md:mb-12" />
         </ErrorBoundary>
 
-        {/* Personalised rows learned from watch history */}
+        {/* Rows from one score per title (new, recently added, your taste,
+            trending). Each row holds only what its name says. */}
         <ErrorBoundary>
-          <div className="relative z-10">
-            <ForYouShelves />
-          </div>
+          <HomeRows className="relative z-10 space-y-9 md:space-y-12" />
         </ErrorBoundary>
 
         {/* What everyone's watching (TMDB); hover plays the trailer */}
