@@ -260,7 +260,9 @@ func (b tvBridge) handle(c *gin.Context) {
 		if !series && b.hasEmbedded() {
 			wait := 8 * time.Second
 			if tv {
-				wait = 1500 * time.Millisecond
+				// The TV waits only a few seconds for this list; an unknown
+				// built-in track just means the downloaded one is offered too.
+				wait = time.Second
 			}
 			ctx, cancel := context.WithTimeout(c.Request.Context(), wait)
 			builtin, _ = b.embedded(ctx, item)
@@ -287,6 +289,9 @@ func (b tvBridge) handle(c *gin.Context) {
 				}
 				tracks = append(tracks, gin.H{"id": exactBase + i, "media_id": id, "stream_index": len(tracks), "language": lang, "title": title, "format": "vtt", "codec_name": "webvtt", "track_type": "external", "is_default": false, "on_demand": true})
 			}
+		}
+		if tv {
+			b.warmPick(src, item, tracks)
 		}
 		c.JSON(200, tracks)
 	case "media/:id/subtitles/:trackId/file":
@@ -448,4 +453,24 @@ func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {
 		}
 	}
 	return m
+}
+
+// warmPick starts the OpenSubtitles lookup for the track the TV will load
+// (its first English track, else its first track), so a title's first play
+// doesn't wait for the whole lookup after the file request.
+func (b tvBridge) warmPick(src Source, item Item, tracks []gin.H) {
+	if len(tracks) == 0 {
+		return
+	}
+	pick := tracks[0]
+	for _, t := range tracks {
+		if lang, _ := t["language"].(string); strings.HasPrefix(strings.ToLower(lang), "en") {
+			pick = t
+			break
+		}
+	}
+	id, _ := pick["id"].(int)
+	if id >= exactBase && id < exactBase+len(exactLanguages) {
+		b.warmAuto(src, item, exactLanguages[id-exactBase])
+	}
 }

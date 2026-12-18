@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 )
 
 // Subtitle tracks found inside an ISP file. Only text codecs are listed:
@@ -204,30 +205,12 @@ func (s *service) fileHash(ctx context.Context, src Source, item Item) string {
 	}
 }
 
-// serveAuto finds an OpenSubtitles file for an ISP title: exact hash first,
-// then TMDB id with season and episode. "next" picks the next-best match.
-func (s *service) serveAuto(c *gin.Context, src Source, item Item, lang string) {
-	if !src.Enabled || !src.Visibility.Published || src.Offline || (lang != "en" && lang != "bn") {
-		c.Status(404)
-		return
-	}
-	skip, _ := strconv.Atoi(c.DefaultQuery("next", "0"))
-	if skip < 0 || skip > 4 {
-		c.Status(404)
-		return
-	}
+// autoLookup runs (or joins) the OpenSubtitles lookup for one ISP title and
+// language. The work has its own 40 s limit and saves its result, so a caller
+// that stops waiting still leaves the file ready for the next request.
+func (s *service) autoLookup(src Source, item Item, lang string, skip int) <-chan singleflight.Result {
 	key := subKey("os", item, lang+"/"+strconv.Itoa(skip))
-	if data, ok := s.savedSub(key); ok {
-		if len(data) == 0 {
-			c.Status(404)
-			return
-		}
-		serveVTT(c, data)
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
-	defer cancel()
-	ch := s.hashes.DoChan(key, func() (any, error) {
+	return s.hashes.DoChan(key, func() (any, error) {
 		select {
 		case s.captionSlots <- struct{}{}:
 			defer func() { <-s.captionSlots }()
@@ -254,6 +237,45 @@ func (s *service) serveAuto(c *gin.Context, src Source, item Item, lang string) 
 		}
 		return vtt, nil
 	})
+}
+
+// warmAuto starts the lookup without waiting, unless its result is saved.
+// The TV asks for the file right after the list; starting here gives the
+// first play of a title a head start.
+func (s *service) warmAuto(src Source, item Item, lang string) {
+	if !s.hasRemote() || !src.Enabled || !src.Visibility.Published || src.Offline {
+		return
+	}
+	if _, ok := s.savedSub(subKey("os", item, lang+"/0")); ok {
+		return
+	}
+	s.autoLookup(src, item, lang, 0)
+}
+
+// serveAuto finds an OpenSubtitles file for an ISP title: exact hash first,
+// then TMDB id with season and episode. "next" picks the next-best match.
+func (s *service) serveAuto(c *gin.Context, src Source, item Item, lang string) {
+	if !src.Enabled || !src.Visibility.Published || src.Offline || (lang != "en" && lang != "bn") {
+		c.Status(404)
+		return
+	}
+	skip, _ := strconv.Atoi(c.DefaultQuery("next", "0"))
+	if skip < 0 || skip > 4 {
+		c.Status(404)
+		return
+	}
+	key := subKey("os", item, lang+"/"+strconv.Itoa(skip))
+	if data, ok := s.savedSub(key); ok {
+		if len(data) == 0 {
+			c.Status(404)
+			return
+		}
+		serveVTT(c, data)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	defer cancel()
+	ch := s.autoLookup(src, item, lang, skip)
 	select {
 	case <-ctx.Done():
 		c.Status(504)
