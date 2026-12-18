@@ -34,6 +34,10 @@ let ytPromise: Promise<any> | null = null;
 // - it never gets its sound back on scroll (only the hero does);
 // - it plays only while it is on screen: it is paused when scrolled away and
 //   starts again (muted) when scrolled back to.
+// A title page marks its rows with [data-hfx-trailer="user"]: the same rules,
+// except that the user's own tap on a row trailer's sound button is honoured.
+// The hero goes quiet while that trailer talks and gets its sound back once
+// that trailer is muted again or closed.
 // ---------------------------------------------------------------------------
 const players = new Set<any>();
 const autoMuted = new WeakSet<any>();
@@ -45,6 +49,10 @@ const TRAILER_VISIBLE = 0.35;
 const autoPaused = new WeakSet<object>();
 const ratioOf = new WeakMap<Element, number>();
 const watchedMedia = new Set<HTMLMediaElement>();
+/** Zone trailers the user unmuted with their own sound button. */
+const userSound = new WeakSet<any>();
+/** Media we muted ourselves, so its volumechange isn't read as the user's. */
+const silencing = new WeakSet<HTMLMediaElement>();
 
 function inHero(el?: Element | null): boolean {
   return !!el && typeof el.closest === "function" && !!el.closest("[data-hfx-hero]");
@@ -53,6 +61,23 @@ function inHero(el?: Element | null): boolean {
 function inTrailerZone(el?: Element | null): boolean {
   if (!el || typeof el.closest !== "function") return false;
   return !!el.closest("[data-hfx-trailer]") && !el.closest("[data-hfx-hero]");
+}
+
+// The last press on a trailer's own sound button ([data-hfx-sound]).
+let soundTap = 0;
+if (typeof document !== "undefined") {
+  const tap = (e: Event) => {
+    const t = e.target as Element | null;
+    if (t && typeof t.closest === "function" && t.closest("[data-hfx-sound]")) soundTap = Date.now();
+  };
+  document.addEventListener("pointerdown", tap, true);
+  document.addEventListener("keydown", tap, true);
+}
+const userTap = () => Date.now() - soundTap < 1500;
+
+/** A zone where the user's own unmute is honoured (title pages). */
+function userZone(el?: Element | null): boolean {
+  return inTrailerZone(el) && el!.closest("[data-hfx-trailer]")?.getAttribute("data-hfx-trailer") === "user";
 }
 
 function safe<T>(fn: () => T): T | undefined {
@@ -91,7 +116,36 @@ function silenceMedia(owner: any) {
   if (typeof document === "undefined") return;
   document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((m) => {
     if (m === owner || isMain(m) || !audible(m)) return;
+    silencing.add(m);
     m.muted = true;
+    if (inHero(m)) autoMuted.add(m);
+  });
+}
+
+// When the trailer the user chose to hear goes quiet (muted again, closed),
+// the hero that we muted for it gets its sound back, if it's on screen.
+function restoreHero() {
+  if (typeof document === "undefined" || mainPlaying()) return;
+  let busy = false;
+  players.forEach((p) => {
+    const frame = safe(() => p.getIframe?.());
+    if (!inHero(frame) && safe(() => p.isMuted?.()) === false && safe(() => p.getPlayerState?.()) === 1) busy = true;
+  });
+  document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((m) => {
+    if (!inHero(m) && !isMain(m) && audible(m)) busy = true;
+  });
+  if (busy) return;
+  players.forEach((p) => {
+    const frame = safe(() => p.getIframe?.());
+    if (!autoMuted.has(p) || !inHero(frame) || (ratioOf.get(frame) ?? 1) < 0.6) return;
+    if (safe(() => p.getPlayerState?.()) !== 1) return;
+    autoMuted.delete(p);
+    safe(() => p.unMute());
+  });
+  document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((m) => {
+    if (!autoMuted.has(m) || !inHero(m) || m.paused || (ratioOf.get(m) ?? 1) < 0.6) return;
+    autoMuted.delete(m);
+    m.muted = false;
   });
 }
 
@@ -106,6 +160,11 @@ function watchMedia(m: HTMLMediaElement) {
 function mediaTookFocus(e: Event) {
   const m = e.target as HTMLMediaElement;
   if (!(m instanceof HTMLMediaElement)) return;
+  if (e.type === "volumechange" && m.muted) {
+    // Muted by us: keep it marked for restoreHero(). Muted by the user: theirs.
+    if (silencing.has(m)) silencing.delete(m);
+    else autoMuted.delete(m);
+  }
   if (!isMain(m) && inHero(m)) watchMedia(m); // muted while scrolled away
   if (!isMain(m) && inTrailerZone(m)) {
     watchMedia(m);
@@ -149,6 +208,7 @@ function mediaVisibility(m: HTMLMediaElement, ratio: number) {
   if (inHero(m)) {
     if (ratio < TRAILER_VISIBLE) {
       if (audible(m)) {
+        silencing.add(m);
         m.muted = true;
         autoMuted.add(m);
       }
@@ -232,10 +292,13 @@ function installAudioFocus(YT: any) {
       const unMute = p.unMute?.bind(p);
       if (unMute && !p.__hfxWrapped) {
         p.__hfxWrapped = true;
+        const mute = p.mute?.bind(p);
         p.unMute = () => {
-          // A secondary trailer never gets sound.
-          if (inTrailerZone(safe(() => p.getIframe?.()))) {
-            safe(() => p.mute());
+          const frame = safe(() => p.getIframe?.());
+          // A secondary trailer never gets sound, except on a title page when
+          // the user taps its own sound button (TileTrailer's toggle).
+          if (inTrailerZone(frame) && !(userZone(frame) && userTap())) {
+            safe(() => mute?.());
             return;
           }
           silenceOthers(p);
@@ -243,8 +306,20 @@ function installAudioFocus(YT: any) {
           // trailer: don't unmute it straight back behind the player.
           if (mainPlaying()) return;
           autoMuted.delete(p);
+          if (inTrailerZone(frame)) userSound.add(p);
           return unMute();
         };
+        if (mute) {
+          p.mute = () => {
+            const hadSound = userSound.delete(p);
+            // A mute from the page or the user is theirs to keep: restoreHero()
+            // leaves it alone. Our own mutes mark autoMuted right after this.
+            autoMuted.delete(p);
+            const r = mute();
+            if (hadSound) setTimeout(restoreHero, 0);
+            return r;
+          };
+        }
       }
       const frame = safe(() => p.getIframe?.());
       if (frame) {
@@ -260,7 +335,7 @@ function installAudioFocus(YT: any) {
         let quiet = false;
         const frame = safe(() => p.getIframe?.());
         if (inTrailerZone(frame)) {
-          safe(() => p.mute());
+          if (!userSound.has(p)) safe(() => p.mute());
           quiet = true;
           // Started while scrolled away: wait until it's on screen.
           const ratio = frame ? ratioOf.get(frame) : undefined;
@@ -280,10 +355,13 @@ function installAudioFocus(YT: any) {
     players.add(self);
     const destroy = self.destroy?.bind(self);
     self.destroy = () => {
+      const loud = safe(() => self.isMuted?.()) === false;
       players.delete(self);
       const frame = safe(() => self.getIframe?.());
       if (frame) observer?.unobserve(frame);
-      return destroy?.();
+      const r = destroy?.();
+      if (loud) setTimeout(restoreHero, 0);
+      return r;
     };
     return self;
   }

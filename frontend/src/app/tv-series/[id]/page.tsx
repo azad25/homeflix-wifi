@@ -1519,8 +1519,10 @@ export default function TVSeriesPage() {
       const playingVideo = event.target as HTMLVideoElement;
       const backgroundVideo = videoRef.current;
 
-      // If any video starts playing and it's not our background video, stop the background video
-      if (backgroundVideo && playingVideo !== backgroundVideo) {
+      // Only the full player stops the background video. A preview or row
+      // trailer elsewhere on the page used to pause it too.
+      const isMainPlayer = playingVideo instanceof Element && !!playingVideo.closest?.('[data-hfx-main]');
+      if (backgroundVideo && playingVideo !== backgroundVideo && isMainPlayer) {
         backgroundVideo.pause();
         backgroundVideo.muted = true;
         backgroundVideo.volume = 0;
@@ -1852,8 +1854,8 @@ export default function TVSeriesPage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar />
 
-      {/* Hero Section */}
-      <div className="relative h-screen overflow-hidden">
+      {/* Hero Section: keeps the sound; the rows below never take it */}
+      <div data-hfx-hero="" className="relative h-screen overflow-hidden">
         {/* Backdrop Background Image - Shows when video not playing, not loaded, or player is open */}
         <div
           className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${!isVideoLoaded || !isVideoPlaying || isPlayerOpen || forceShowBackdrop || (!useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
