@@ -101,6 +101,7 @@ type tasteUnit struct {
 	rating     float64
 	popularity float64
 	createdAt  time.Time
+	released   time.Time // release / first air date; zero when unknown
 	collection string
 	item       TasteItem
 	raw        map[string]float64 // feature -> base weight
@@ -235,7 +236,7 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 	}
 	// Episodes contribute cast/crew to their series (Series rows have no crew).
 	var episodes []models.Media
-	if err := s.db.Select("id", "series_id", "stars", "cast", "director", "writers", "genre_names", "language", "country", "year").
+	if err := s.db.Select("id", "series_id", "stars", "cast", "director", "writers", "genre_names", "language", "country", "year", "created_at").
 		Where("series_id IS NOT NULL").Find(&episodes).Error; err != nil {
 		return nil, err
 	}
@@ -246,7 +247,7 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 		m := &movies[i]
 		u := &tasteUnit{
 			key: fmt.Sprintf("m:%d", m.ID), kind: "movie", id: m.ID, title: m.Title, year: m.Year,
-			rating: m.Rating, popularity: m.Popularity, createdAt: m.CreatedAt, collection: strings.TrimSpace(m.Collection),
+			rating: m.Rating, popularity: m.Popularity, createdAt: m.CreatedAt, released: m.ReleaseDate, collection: strings.TrimSpace(m.Collection),
 			raw: map[string]float64{}, labels: map[string]string{},
 		}
 		mediaFeatures(u.raw, u.labels, m, 1)
@@ -271,7 +272,7 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 		sr := &series[i]
 		u := &tasteUnit{
 			key: fmt.Sprintf("s:%d", sr.ID), kind: "series", id: sr.ID, title: sr.Title, year: sr.Year,
-			rating: float64(sr.Rating), createdAt: sr.CreatedAt, raw: map[string]float64{}, labels: map[string]string{},
+			rating: float64(sr.Rating), createdAt: sr.CreatedAt, released: sr.ReleaseDate, raw: map[string]float64{}, labels: map[string]string{},
 		}
 		for _, g := range sr.GenreNames {
 			addFeature(u.raw, u.labels, "gen:", g, fwGenre)
@@ -298,6 +299,10 @@ func (s *TasteService) buildIndex() (*tasteIndex, error) {
 			continue
 		}
 		if u := seriesUnits[*ep.SeriesID]; u != nil {
+			// A show counts as added when its newest episode arrived.
+			if ep.CreatedAt.After(u.createdAt) {
+				u.createdAt = ep.CreatedAt
+			}
 			// Recurring cast across episodes is what matters; guest-heavy
 			// episode lists are damped slightly.
 			mediaFeatures(u.raw, u.labels, ep, 0.9)

@@ -451,6 +451,15 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/admin/buzz/health", handlers.BuzzHealth(buzzService))
 		api.POST("/admin/buzz/refresh", handlers.RefreshBuzz(buzzService))
 		api.GET("/recommendations/for-you", handlers.GetForYouRecommendations(tasteService, suggestions))
+		// Web Home: one score per title (new, recently added, taste, trending)
+		// drives the hero and rows. ISP titles join with ?isp=1.
+		homeFeed := handlers.NewHomeFeed(tasteService, tmdbService, library.Get, func(c *gin.Context, o *services.HomeOptions) {
+			if suggestions != nil {
+				o.WithExternal(suggestions(c))
+			}
+		})
+		go homeFeed.Run(context.Background())
+		api.GET("/home/feed", homeFeed.Get())
 		api.GET("/recommendations/more-like/:kind/:id", handlers.GetMoreLikeThis(tasteService))
 		// Top 10 charts from real plays (kind = movie | series | all).
 		api.GET("/charts/top10", handlers.GetTop10Chart(tasteService))

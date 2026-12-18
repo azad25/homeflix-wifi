@@ -46,7 +46,7 @@ func withExternal(base *tasteIndex, signals []tasteSignal, extras []external.Sug
 	weighted := append([]*tasteUnit(nil), idx.units...)
 	recent := map[string]tasteSignal{}
 	for _, e := range extras {
-		t := TasteItem{TrailerMatch: e.TrailerMatch, ID: e.ID, Title: e.Title, Type: e.Type, Year: e.Year, Rating: e.Rating, GenreNames: e.Genres, TMDBID: e.TMDB, ExternalHref: e.Href, PosterPath: e.Poster, BackdropPath: e.Backdrop}
+		t := TasteItem{TrailerMatch: e.TrailerMatch, ID: e.ID, Title: e.Title, Type: e.Type, Year: e.Year, Rating: e.Rating, GenreNames: e.Genres, TMDBID: e.TMDB, ExternalHref: e.Href, PosterPath: e.Poster, BackdropPath: e.Backdrop, LogoPath: e.Logo}
 		if e.Trailer != "" {
 			t.TMDBTrailerURL = "https://www.youtube.com/watch?v=" + e.Trailer
 		}
@@ -57,6 +57,9 @@ func withExternal(base *tasteIndex, signals []tasteSignal, extras []external.Sug
 		}
 		if u == nil {
 			u = &tasteUnit{key: fmt.Sprintf("isp:%d", e.ID), kind: e.Type, id: e.ID, title: e.Title, year: e.Year, rating: e.Rating, createdAt: time.Unix(e.Added, 0), item: t, raw: map[string]float64{}, labels: map[string]string{}}
+			if len(e.Date) >= 10 {
+				u.released, _ = time.Parse("2006-01-02", e.Date[:10])
+			}
 			mediaFeatures(u.raw, u.labels, &models.Media{Year: e.Year, Language: e.Language, GenreNames: e.Genres, Stars: e.Actors, Director: e.Directors}, 1)
 			remember(u)
 			weighted = append(weighted, u)
@@ -173,4 +176,14 @@ func chartExternal(base *tasteIndex, extra []external.ChartTitle) (*tasteIndex, 
 		}
 	}
 	return idx, plays
+}
+
+// WithExternal adds ISP titles and plays to a Home feed.
+func (o *HomeOptions) WithExternal(extras []external.Suggestion) {
+	if len(extras) == 0 {
+		return
+	}
+	o.extend = func(idx *tasteIndex, signals []tasteSignal, now time.Time) (*tasteIndex, []tasteSignal) {
+		return withExternal(idx, signals, extras, now)
+	}
 }

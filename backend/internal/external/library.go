@@ -454,11 +454,27 @@ func (s *service) titles(c *gin.Context) {
 				}
 			}
 		}
+		// Home rows show a title's backdrop, logo and trailer together: an
+		// automatic TMDB match for another film must not lend them, and a
+		// title left without both images is dropped from the row.
+		homeRow := map[string]bool{"latest": true, "home": true, "episodes": true, "recommended": true}[c.Query("surface")] && q == ""
+		if homeRow {
+			items = s.trustMatches(items)
+		}
 		result, err := s.presentItems(items)
 		if err != nil {
 			return catalogPage{}, err
 		}
 		s.link(items, result)
+		if homeRow {
+			kept := result[:0]
+			for _, v := range result {
+				if v.Poster != "" && v.Banner != "" {
+					kept = append(kept, v)
+				}
+			}
+			result = kept
+		}
 		return catalogPage{Items: result, More: more}, nil
 	}
 	surface := c.Query("surface")

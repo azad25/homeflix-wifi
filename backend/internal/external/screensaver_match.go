@@ -170,3 +170,40 @@ func unplayed(anchors []chartAnchor, played map[playedGroup]bool) []chartAnchor 
 	}
 	return out
 }
+
+// trustMatches drops each automatic TMDB match that describes another title
+// (see matchAgrees), so the row keeps its own name, art and trailer. The
+// Home page lists use it: they show a title's backdrop, logo and trailer
+// together, like the screen saver.
+func (s *service) trustMatches(rows []Item) []Item {
+	out := append([]Item(nil), rows...)
+	keys := map[uint][]string{}
+	for _, i := range rows {
+		if i.AutoKey != "" {
+			keys[i.SourceID] = append(keys[i.SourceID], i.AutoKey)
+		}
+	}
+	auto := map[uint]map[string]Metadata{}
+	for id, k := range keys {
+		auto[id] = map[string]Metadata{}
+		for len(k) > 0 {
+			n := min(len(k), 400)
+			var found []Metadata
+			if s.db.Where("source_id=? AND identity IN ?", id, k[:n]).Find(&found).Error == nil {
+				for _, m := range found {
+					auto[id][m.Identity] = m
+				}
+			}
+			k = k[n:]
+		}
+	}
+	for n, i := range out {
+		if i.AutoKey == "" {
+			continue
+		}
+		if m, ok := auto[i.SourceID][i.AutoKey]; !ok || !matchAgrees(i, m, i.Season != nil) {
+			out[n].AutoKey = ""
+		}
+	}
+	return out
+}

@@ -12,6 +12,7 @@ type Suggestion struct {
 	TrailerMatch                                  int
 	ID                                            uint
 	Type, Title, Href, Poster, Backdrop, Language string
+	Logo, Date                                    string
 	Year, TMDB                                    int
 	Rating                                        float64
 	Genres, Actors, Directors                     []string
@@ -97,7 +98,8 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 			return nil
 		}
 		candidates = candidates[n:]
-		views, err := b.presentItems(items)
+		// Another film's TMDB match must not lend its art, name or trailer.
+		views, err := b.presentItems(b.trustMatches(items))
 		if err != nil {
 			return nil
 		}
@@ -108,7 +110,7 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 				id++
 			}
 			// Open the regular HomeFlix page through the virtual ID.
-			out = append(out, Suggestion{Trailer: v.Trailer, TrailerMatch: v.TrailerMatch, ID: id, Type: kind, Title: v.Title, Href: page + decimal(id), Poster: v.Poster, Backdrop: v.Banner, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
+			out = append(out, Suggestion{Trailer: v.Trailer, TrailerMatch: v.TrailerMatch, ID: id, Type: kind, Title: v.Title, Href: page + decimal(id), Poster: v.Poster, Backdrop: v.Banner, Logo: v.Logo, Date: v.Date, Language: v.Language, Year: v.Year, TMDB: v.TMDB, Rating: v.Rating, Genres: names(v.Genres), Actors: names(v.Actors), Directors: names(v.Directors), Added: v.Added, Played: v.Played, Position: v.Position, Duration: v.Duration, Saved: v.Saved, HistoryOnly: !seen[v.ID]})
 		}
 	}
 	return out
