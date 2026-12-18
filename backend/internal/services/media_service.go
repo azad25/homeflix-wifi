@@ -1643,9 +1643,16 @@ func (s *MediaService) SaveSubtitleTracks(mediaID uint, tracks []models.Subtitle
 		}
 		log.Printf("🗑️ Deleted %d existing internal subtitle tracks for media ID %d", result.RowsAffected, mediaID)
 
-		// Create new tracks
+		// Create new tracks. An external file replaces its earlier row
+		// (it used to be added again on every scan).
 		for i, track := range tracks {
 			track.MediaID = mediaID
+			if track.TrackType == "external" && track.FilePath != "" {
+				if err := tx.Where("media_id = ? AND file_path = ? AND track_type = ?", mediaID, track.FilePath, "external").
+					Delete(&models.SubtitleTrack{}).Error; err != nil {
+					return fmt.Errorf("failed to replace external subtitle track: %w", err)
+				}
+			}
 			if err := tx.Create(&track).Error; err != nil {
 				log.Printf("❌ Failed to create subtitle track %d (%s): %v", i, track.Language, err)
 				return fmt.Errorf("failed to create subtitle track: %w", err)

@@ -148,3 +148,29 @@ func isTransportStream(path string, open func(string) (io.ReadCloser, error)) (o
 	}
 	return false, true
 }
+
+// SkipFolder reports whether a scan can leave the folder dir out entirely:
+// a hidden, system, app, code or extras folder inside a library root holds
+// no library titles (Reason rejects every video in it). A root itself, or a
+// folder outside every root, is never skipped.
+func SkipFolder(roots []string, dir string) bool {
+	dir = filepath.Clean(dir)
+	inside := false
+	for _, r := range roots {
+		r = filepath.Clean(r)
+		if r == "." || r == "" {
+			continue
+		}
+		if dir == r {
+			return false
+		}
+		if strings.HasPrefix(dir, r+string(filepath.Separator)) {
+			inside = true
+		}
+	}
+	if !inside {
+		return false
+	}
+	p := strings.ToLower(filepath.Base(dir))
+	return strings.HasPrefix(p, ".") || strings.HasPrefix(p, "$") || skipDirs[p]
+}

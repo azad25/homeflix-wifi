@@ -317,6 +317,24 @@ func (a *MediaServiceAdapter) DeleteSubtitleTrack(trackID uint) error {
 	return a.service.DeleteSubtitleTrack(trackID)
 }
 
+// MediaFileIndex, ExternalSubtitleRows, UpsertExternalSubtitleTrack and
+// DedupeExternalSubtitles let the library scan skip files it already knows.
+func (a *MediaServiceAdapter) MediaFileIndex() ([]models.MediaFileRow, error) {
+	return a.service.MediaFileIndex()
+}
+
+func (a *MediaServiceAdapter) ExternalSubtitleRows(mediaID uint, path string) (int64, int64, error) {
+	return a.service.ExternalSubtitleRows(mediaID, path)
+}
+
+func (a *MediaServiceAdapter) UpsertExternalSubtitleTrack(track *models.SubtitleTrack) error {
+	return a.service.UpsertExternalSubtitleTrack(track)
+}
+
+func (a *MediaServiceAdapter) DedupeExternalSubtitles() (int64, error) {
+	return a.service.DedupeExternalSubtitles()
+}
+
 func (a *MediaServiceAdapter) DeleteSubtitle(subtitleID uint) error {
 	return a.service.DeleteSubtitle(subtitleID)
 }

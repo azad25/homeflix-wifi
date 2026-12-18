@@ -15,6 +15,9 @@ import (
 func (s *MediaScanner) SyncDatabaseWithStorageWithProgress(progress *ProgressTracker) error {
 	progress.LogWithProgress("🔄 Starting comprehensive database-storage sync...")
 	s.SetStartTime(time.Now())
+	// Walk the drives once; moved files are looked up in that list.
+	s.beginTreeScan()
+	defer s.endScan()
 
 	// Phase 0: Detect drive changes
 	progress.UpdateOperation("🔍 Detecting drive changes and resolving paths...")
@@ -186,6 +189,8 @@ func (s *MediaScanner) SyncDatabaseWithStorage() error {
 
 func (s *MediaScanner) syncDatabaseWithStorageImpl() error {
 	s.SetStartTime(time.Now())
+	s.beginTreeScan()
+	defer s.endScan()
 	log.Printf("🔄 Starting comprehensive database-storage sync...")
 
 	// Phase 0: Detect drive changes and attempt smart path resolution
@@ -393,6 +398,13 @@ func (s *MediaScanner) getAllMediaFromDatabase() ([]models.Media, error) {
 // findFileInStorage searches for a file by name in the media storage
 func (s *MediaScanner) findFileInStorage(filename string) string {
 	var foundPath string
+
+	if s.useTreeSnapshot() {
+		if paths := s.treeSnapshot().byName[filename]; len(paths) > 0 {
+			return paths[0]
+		}
+		return ""
+	}
 
 	// Walk through the media path to find the file
 	filepath.Walk(s.GetMediaPath(), func(path string, info os.FileInfo, err error) error {

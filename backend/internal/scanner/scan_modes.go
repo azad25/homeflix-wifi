@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"homeflix-backend/internal/models"
@@ -232,43 +231,23 @@ func (s *MediaScanner) incrementalScanImpl() error {
 	// Load last scan time from cache or database
 	s.loadLastScanTime()
 
+	s.beginScan()
+	defer s.endScan()
+
+	// Every library folder, junk folders left out. A file counts as new when
+	// it changed since the last scan or the library doesn't know it yet (a
+	// copy or move keeps the old modification time).
 	var newFiles []FileInfo
-	var mu sync.Mutex
-
-	// Use parallel directory walking for speed
-	err := s.parallelWalk(s.GetMediaPath(), func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-
-		if info.IsDir() {
-			// Skip hidden and system directories
-			dirName := filepath.Base(path)
-			if strings.HasPrefix(dirName, ".") || dirName == "System Volume Information" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		// Only process files modified after last scan
-		if info.ModTime().After(s.GetLastScanTime()) {
-			ext := strings.ToLower(filepath.Ext(path))
-			isVideo := s.isVideoFileByExtension(ext)
-			isSubtitle := s.isSubtitleFileByExtension(ext)
-
-			if isVideo || isSubtitle {
-				mu.Lock()
-				newFiles = append(newFiles, FileInfo{
-					Path:       path,
-					Info:       info,
-					IsVideo:    isVideo,
-					IsSubtitle: isSubtitle,
-				})
-				mu.Unlock()
+	err := s.walkLibrary(func(path string, info os.FileInfo, isVideo, isSubtitle bool) {
+		changed := info.ModTime().After(s.GetLastScanTime())
+		if !changed && isVideo {
+			if _, known := s.knownFileAt(path); !known {
+				changed = true
 			}
 		}
-
-		return nil
+		if changed {
+			newFiles = append(newFiles, FileInfo{Path: path, Info: info, IsVideo: isVideo, IsSubtitle: isSubtitle})
+		}
 	})
 
 	if err != nil {
@@ -309,6 +288,8 @@ func (s *MediaScanner) SuperfastScan() error {
 
 func (s *MediaScanner) superfastScanImpl() error {
 	s.SetStartTime(time.Now())
+	s.beginScan()
+	defer s.endScan()
 	log.Printf("🚀 Starting superfast media library scan at: %s", s.GetMediaPath())
 
 	// Phase 1: Lightning-fast file discovery
@@ -341,14 +322,23 @@ func (s *MediaScanner) superfastScanImpl() error {
 	return nil
 }
 
-// needsMetadataUpdate checks if existing media has empty fields that need updating
+// needsMetadataUpdate: the entry misses something a scan can still fill in.
+// The file probe fills the technical fields. TMDB is only asked again for a
+// title it hasn't matched yet (a matched title with no cast listed on TMDB
+// used to be re-probed on every retry and never changed), and episodes
+// take their story and people from the show and episode lookups, so a
+// missing cast or director on an episode is not a gap.
 func (s *MediaScanner) needsMetadataUpdate(media *models.Media) bool {
-	// Check for empty critical fields
-	return media.Title == "" ||
-		media.Description == "" ||
-		media.Duration == 0 ||
-		media.Resolution == "" ||
-		media.Codec == "" ||
+	if media.Title == "" || media.Duration == 0 || media.Resolution == "" || media.Codec == "" {
+		return true
+	}
+	if media.Type == "episode" || media.SeriesID != nil {
+		return media.EpisodeTitle == "" && media.SeriesID != nil
+	}
+	if media.TMDBID > 0 {
+		return false
+	}
+	return media.Description == "" ||
 		media.Year == 0 ||
 		len(media.Cast) == 0 ||
 		len(media.Director) == 0
@@ -407,7 +397,9 @@ func (s *MediaScanner) BatchScanMediaLibraryWithProgress() error {
 	defer progress.Stop()
 
 	s.SetStartTime(time.Now())
-	progress.LogWithProgress("🚀 Starting batch-optimized media library scan at: " + s.GetMediaPath())
+	progress.LogWithProgress("🚀 Starting batch-optimized media library scan at: " + strings.Join(s.libraryWalkRoots(), ", "))
+	s.beginScan()
+	defer s.endScan()
 
 	// Resource monitoring setup
 	progress.LogWithProgress(fmt.Sprintf("🔧 Resource limits: Max goroutines=%d, Active=%d", s.maxGoroutines, s.getActiveGoroutines()))
@@ -439,7 +431,14 @@ func (s *MediaScanner) BatchScanMediaLibraryWithProgress() error {
 	// Phase 4: Comprehensive sync validation
 	progress.UpdatePhase("🔍 Phase 4: Validating complete sync...")
 	progress.LogWithProgress("🔍 Performing comprehensive sync validation...")
-	if err := s.validateCompleteSyncWithProgress(progress); err != nil {
+	// The files found in phase 1 (walking the drives again found the same).
+	var videoPaths []string
+	for _, f := range files {
+		if f.IsVideo {
+			videoPaths = append(videoPaths, f.Path)
+		}
+	}
+	if err := s.validateSyncWith(progress, videoPaths); err != nil {
 		progress.LogWithProgress(fmt.Sprintf("⚠️ Sync validation found issues: %v", err))
 	}
 
@@ -455,21 +454,37 @@ func (s *MediaScanner) BatchScanMediaLibraryWithProgress() error {
 
 // validateCompleteSyncWithProgress ensures all filesystem media files are in database
 func (s *MediaScanner) validateCompleteSyncWithProgress(progress *ProgressTracker) error {
-	progress.LogWithProgress("🔍 Starting comprehensive filesystem-database sync validation...")
-
-	// Step 1: Get all video files from filesystem
 	progress.UpdateOperation("📁 Discovering all video files in storage...")
 	allFiles, err := s.discoverAllVideoFiles()
 	if err != nil {
 		return fmt.Errorf("failed to discover video files: %v", err)
 	}
+	return s.validateSyncWith(progress, allFiles)
+}
+
+// validateSyncWith checks the video files on the drives (allFiles) against
+// the library: files this scan has not handled yet and the library doesn't
+// know are added. Files removed from the library on purpose stay removed.
+func (s *MediaScanner) validateSyncWith(progress *ProgressTracker, allFiles []string) error {
+	progress.LogWithProgress("🔍 Starting comprehensive filesystem-database sync validation...")
 	progress.LogWithProgress(fmt.Sprintf("📁 Found %d video files in storage", len(allFiles)))
 
-	// Step 2: Get all media from database
+	// Step 2: What the library has (one light query when available).
 	progress.UpdateOperation("📊 Loading all media from database...")
-	allMedia, err := s.getAllMediaFromDatabase()
-	if err != nil {
-		return fmt.Errorf("failed to load media from database: %v", err)
+	var allMedia []models.Media
+	if idx := s.index(); idx != nil {
+		s.known.mu.Lock()
+		for p, k := range idx.byPath {
+			if !k.deleted {
+				allMedia = append(allMedia, models.Media{ID: k.id, FilePath: p})
+			}
+		}
+		s.known.mu.Unlock()
+	} else {
+		var err error
+		if allMedia, err = s.getAllMediaFromDatabase(); err != nil {
+			return fmt.Errorf("failed to load media from database: %v", err)
+		}
 	}
 	progress.LogWithProgress(fmt.Sprintf("📊 Found %d media entries in database", len(allMedia)))
 
@@ -489,9 +504,13 @@ func (s *MediaScanner) validateCompleteSyncWithProgress(progress *ProgressTracke
 			progress.UpdateOperation(fmt.Sprintf("Validating files... (%d/%d)", processedCount, len(allFiles)))
 		}
 
-		if _, exists := dbPaths[filePath]; !exists {
-			missingFiles = append(missingFiles, filePath)
+		if _, exists := dbPaths[filePath]; exists || s.wasAttempted(filePath) {
+			continue
 		}
+		if k, known := s.knownFileAt(filePath); known && k.deleted {
+			continue // removed from the library on purpose
+		}
+		missingFiles = append(missingFiles, filePath)
 	}
 
 	// Step 5: Process any missing files
@@ -535,7 +554,11 @@ func (s *MediaScanner) validateCompleteSyncWithProgress(progress *ProgressTracke
 
 	if len(orphanedMedia) > 0 {
 		progress.LogWithProgress(fmt.Sprintf("⚠️ Found %d orphaned database entries (files no longer exist)", len(orphanedMedia)))
-		for _, media := range orphanedMedia {
+		for i, media := range orphanedMedia {
+			if i == 20 {
+				progress.LogWithProgress(fmt.Sprintf("🗑️ ... and %d more", len(orphanedMedia)-20))
+				break
+			}
 			progress.LogWithProgress(fmt.Sprintf("🗑️ Orphaned: %s (ID: %d) - File: %s", media.Title, media.ID, media.FilePath))
 		}
 	} else {

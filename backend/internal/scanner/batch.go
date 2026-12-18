@@ -23,6 +23,8 @@ func (s *MediaScanner) processFilesBatchWithProgress(files []FileInfo, progress 
 		batchNum := (i / batchSize) + 1
 		progress.UpdateOperation(fmt.Sprintf("Processing batch %d/%d (%d files)", batchNum, totalBatches, len(batch)))
 
+		worked := s.known.worked.Load()
+
 		// Process batch with progress updates
 		for _, file := range batch {
 			progress.UpdateOperation(fmt.Sprintf("Processing: %s", filepath.Base(file.Path)))
@@ -44,8 +46,10 @@ func (s *MediaScanner) processFilesBatchWithProgress(files []FileInfo, progress 
 			}
 		}
 
-		// Small delay between batches to prevent system overload
-		if end < len(files) {
+		// Small delay between batches to prevent system overload, only
+		// after a batch that did real work (5 known files cost nothing;
+		// the pause alone used to add 20 ms per file to every scan).
+		if end < len(files) && s.known.worked.Load() != worked {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}

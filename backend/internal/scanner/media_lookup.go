@@ -46,7 +46,19 @@ func (s *MediaScanner) findExistingMedia(path string, info os.FileInfo) (*models
 
 	// Strategy 3: Search by filename only (handle path changes, but no title matching)
 	filename := filepath.Base(path)
-	media, err = s.findMediaByFilename(filename)
+	if cands, ok := s.movedCandidates(path); ok {
+		// Entries whose own file is gone and that carry this file's name
+		// (or nearly): the file was moved or renamed.
+		var list []models.Media
+		for _, p := range cands {
+			if m, _ := s.GetMediaService().GetMediaByPath(p); m != nil {
+				list = append(list, *m)
+			}
+		}
+		media, err = s.findBestPathMatch(filename, list), nil
+	} else {
+		media, err = s.findMediaByFilename(filename)
+	}
 	if err != nil {
 		log.Printf("⚠️ Error searching by filename %s: %v", filename, err)
 	} else if media != nil {
@@ -291,6 +303,26 @@ func (s *MediaScanner) findFileInCurrentStorage(filename, originalPath string) s
 	// Extract the relative directory structure from the original path
 	originalDir := filepath.Dir(originalPath)
 
+	// During Scan & Sync: the one walk of the drives done for this run.
+	if s.useTreeSnapshot() {
+		best, bestScore := "", -1
+		origParts := strings.Split(originalDir, string(os.PathSeparator))
+		for _, p := range s.treeSnapshot().byName[filename] {
+			score := 0
+			for _, op := range origParts {
+				for _, cp := range strings.Split(filepath.Dir(p), string(os.PathSeparator)) {
+					if strings.EqualFold(op, cp) {
+						score++
+					}
+				}
+			}
+			if score > bestScore {
+				best, bestScore = p, score
+			}
+		}
+		return best
+	}
+
 	// Try to find similar directory structure in current media path
 	var foundPath string
 
@@ -342,6 +374,16 @@ func (s *MediaScanner) findMediaFileByTitle(title string) string {
 	var bestScore float64
 
 	normalizedTitle := s.normalizeTitleForComparison(title)
+
+	if s.useTreeSnapshot() {
+		t := s.treeSnapshot()
+		for _, p := range t.paths {
+			if similarity := s.calculateTitleSimilarity(normalizedTitle, t.title(s, p)); similarity > bestScore && similarity > 0.6 {
+				bestScore, bestMatch = similarity, p
+			}
+		}
+		return bestMatch
+	}
 
 	filepath.Walk(s.GetMediaPath(), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
