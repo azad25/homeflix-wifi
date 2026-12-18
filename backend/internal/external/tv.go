@@ -168,7 +168,7 @@ func (b tvBridge) handle(c *gin.Context) {
 	}
 	switch path {
 	case "media/:id", "series/:id", "series/:id/seasons", "series/:id/seasons/:season/episodes", "series/:id/poster", "series/:id/backdrop", "series/:id/logo", "series/:id/cast-images",
-		"stream/:id", "stream/:id/info", "stream/:id/hls", "stream/:id/hls/release", "media/:id/audio", "media/:id/subtitles", "media/:id/subtitles/:trackId/file", "media/:id/next-episode", "media/:id/cast-images",
+		"stream/:id", "stream/:id/info", "stream/:id/hls", "stream/:id/hls/release", "media/:id/audio", "media/:id/subtitles", "media/:id/subtitles/:trackId/file", "media/:id/next-episode", "media/:id/segments", "media/:id/cast-images",
 		"posters/:id", "backdrops/:id", "episode-stills/:id", "thumbnails/:id", "preview-clips/:id", "previews/:id", "track-view/:id", "recommendations/track-click/:id", "recommendations/similar/:id",
 		"playback/progress", "playback/progress/:id", "playback/initialize/:id", "mylist/:id", "mylist/check/:id", "ratings/:kind/:id":
 	default:
@@ -315,6 +315,8 @@ func (b tvBridge) handle(c *gin.Context) {
 			return
 		}
 		b.details(c, path, item, src)
+	case "media/:id/segments":
+		b.segments(c, item, id)
 	case "mylist/:id", "mylist/check/:id", "playback/progress/:id", "playback/progress", "playback/initialize/:id":
 		b.activityRequest(c, path, item, uint(id))
 	case "track-view/:id", "recommendations/track-click/:id", "stream/:id/hls", "stream/:id/hls/release":

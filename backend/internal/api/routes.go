@@ -15,6 +15,7 @@ import (
 	"homeflix-backend/internal/external"
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/scanner"
+	"homeflix-backend/internal/segments"
 	"homeflix-backend/internal/services"
 
 	"gorm.io/gorm"
@@ -36,6 +37,12 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 	api.GET("/admin/privacy", handlers.GetPrivacy())
 	api.PUT("/admin/privacy", handlers.PutPrivacy())
 	api.DELETE("/admin/privacy/log", handlers.ClearPrivacyLog())
+	// Skip Intro / Next Episode times (docs/SKIP_INTRO.md); the TheIntroDB key stays on the server.
+	if err := segments.Init(db); err != nil {
+		log.Printf("segments: cache table: %v", err)
+	}
+	api.GET("/admin/segments", handlers.GetSegmentSettings())
+	api.PUT("/admin/segments", handlers.PutSegmentSettings())
 	{
 		// The external catalog never receives the library's writable DB handle.
 		catalog := tvLocalCatalog(db)
@@ -71,6 +78,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/media/genre/:genre", handlers.GetMediaByGenre(mediaService))
 		api.GET("/media/search", handlers.SearchMedia(mediaService, searchService))
 		api.GET("/media/:id/next-episode", handlers.GetNextEpisode(mediaService))
+		api.GET("/media/:id/segments", handlers.GetMediaSegments(mediaService, db))
 		api.GET("/media/counts", handlers.GetLibraryCounts(db))
 		api.GET("/community", handlers.GetCommunity())
 
