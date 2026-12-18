@@ -16,16 +16,21 @@ import (
 )
 
 // The screen saver can run for hours, so it draws from every list the server
-// has. These are the library's lists; the ISP catalog and Coming Soon add
-// theirs in GetScreensaver. Each list is built once every few minutes.
+// has. These are the library's lists; the ISP catalog, Coming Soon and fresh
+// TMDB titles add theirs in GetScreensaver. Each list is built once every few
+// minutes. The library lists are kept short and, apart from the newest
+// additions and what is trending, to films of the last saverLibraryYears, so
+// new TMDB titles fill most of the rotation (Spread shares slides by list size).
 const (
-	saverPoolTTL    = 10 * time.Minute
-	saverRecent     = 80 // newest additions
-	saverRated      = 60 // best rated
-	saverPerGenre   = 6  // best rated of each genre
-	saverDiscover   = 80 // a fresh random sample of the rest
-	saverSeries     = 40 // newest series, and as many best rated
-	saverTMDBBudget = 2 * time.Second
+	saverPoolTTL      = 10 * time.Minute
+	saverRecent       = 30 // newest additions
+	saverRated        = 20 // best rated
+	saverPerGenre     = 2  // best rated of each genre
+	saverDiscover     = 20 // a fresh random sample of the rest
+	saverSeries       = 20 // newest series
+	saverSeriesRated  = 10 // best rated series
+	saverLibraryYears = 10 // rated, genre and random picks: released in the last 10 years
+	saverTMDBBudget   = 2 * time.Second
 )
 
 // TMDB lists used to find what is trending in the library, and the one used
@@ -198,22 +203,23 @@ func buildSaverLists(media *services.MediaService, tmdb *services.TMDBService) s
 		}
 
 		out.Recent = movies(film().Order("created_at DESC, id DESC").Limit(saverRecent))
-		out.Rated = movies(film().Where("rating > 0").Order("rating DESC, view_count DESC, id DESC").Limit(saverRated))
+		since := time.Now().Year() - saverLibraryYears
+		out.Rated = movies(film().Where("rating > 0 AND year >= ?", since).Order("rating DESC, view_count DESC, id DESC").Limit(saverRated))
 
 		// The best rated films of every genre, so no genre is left out.
 		var genreIDs []uint
 		db.Raw(`SELECT media_id FROM (
 			SELECT mg.media_id AS media_id, ROW_NUMBER() OVER (PARTITION BY mg.genre_id ORDER BY m.rating DESC, m.id DESC) AS rn
 			FROM media_genres mg JOIN media m ON m.id = mg.media_id
-			WHERE m.type = 'movie' AND NOT m.adult AND m.deleted_at IS NULL
-		) WHERE rn <= ?`, saverPerGenre).Scan(&genreIDs)
+			WHERE m.type = 'movie' AND NOT m.adult AND m.deleted_at IS NULL AND m.year >= ?
+		) WHERE rn <= ?`, since, saverPerGenre).Scan(&genreIDs)
 		out.Genres = byIDs(uniqueIDs(genreIDs, 0))
 
 		// A new random sample every time the lists are rebuilt.
-		out.Discover = movies(film().Order("RANDOM()").Limit(saverDiscover))
+		out.Discover = movies(film().Where("year >= ?", since).Order("RANDOM()").Limit(saverDiscover))
 
 		out.Series = series(db.Model(&models.Series{}).Order("created_at DESC, id DESC").Limit(saverSeries))
-		out.Series = append(out.Series, series(db.Model(&models.Series{}).Where("rating > 0").Order("rating DESC, id DESC").Limit(saverSeries))...)
+		out.Series = append(out.Series, series(db.Model(&models.Series{}).Where("rating > 0 AND year >= ?", since).Order("rating DESC, id DESC").Limit(saverSeriesRated))...)
 		return nil
 	})
 	return out

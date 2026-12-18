@@ -117,8 +117,16 @@ func TestScreensaverLibraryPool(t *testing.T) {
 		!lists.Played["tv:tmdb:23"] || lists.Played["key:"+fmt.Sprintf("new:%d", good.ID)] {
 		t.Fatalf("played = %v", lists.Played)
 	}
-	if len(lists.Genres) != 3 || len(lists.Discover) != 3 {
+	// Genre and random picks are films of the last saverLibraryYears, at
+	// most saverPerGenre per genre (here the two newest Drama rows, which
+	// have no usable art), so "Watched" (2014) is left out as too old.
+	if len(lists.Genres) != 0 || len(lists.Discover) != 2 {
 		t.Fatalf("genres = %d, discover = %d", len(lists.Genres), len(lists.Discover))
+	}
+	for _, it := range lists.Discover {
+		if it.Year < time.Now().Year()-saverLibraryYears {
+			t.Fatalf("old film in discover: %+v", it)
+		}
 	}
 	if s := keys(lists.Series)[fmt.Sprintf("series:%d", show.ID)]; s.MediaType != "tv" || s.PosterURL == "" || len(keys(lists.Series)) != 1 {
 		t.Fatalf("series = %+v", lists.Series)

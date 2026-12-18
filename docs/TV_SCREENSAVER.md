@@ -42,12 +42,15 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
 - **Library** (each list rebuilt at most every 10 minutes):
   - *Trending*: library films and series that are on TMDB's trending or popular lists
     this week.
-  - *New arrivals*: the 80 newest films by date added. `video_url` is the preview clip
+  - *New arrivals*: the 30 newest films by date added. `video_url` is the preview clip
     when the film has one, as for the app's tiles.
-  - *Best rated*: the 60 best rated films.
-  - *Every genre*: the 6 best rated films of each genre.
-  - *Discover*: 80 random films, a new sample each rebuild.
-  - *Series*: the 40 newest and the 40 best rated series (key `series:<id>`).
+  - *Best rated*: the 20 best rated films of the last 10 years.
+  - *Every genre*: the 2 best rated films of each genre, of the last 10 years.
+  - *Discover*: 20 random films of the last 10 years, a new sample each rebuild.
+  - *Series*: the 20 newest series and the 10 best rated of the last 10 years (key
+    `series:<id>`).
+  The library lists are kept short on purpose (December 2026): new TMDB titles fill most
+  of the rotation, older library titles less of it.
   Library slides are `kind: "new"`. Each needs a proper poster and backdrop: a local image
   file that passes the artwork rule below, or a TMDB image URL. When a film or series has
   both a TMDB poster and a TMDB backdrop, those are used (one TMDB entry, so they always
@@ -57,6 +60,23 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
   downloaded trailer once its state is `ready`. Trailers start past the studio cards
   (`video_start`) and play about 30 seconds (`video_duration`). Plus films on TMDB's
   upcoming list with a release date still ahead (art only, no trailer).
+- **Fresh TMDB titles** (handlers/screensaver_fresh.go; lists rebuilt at most every 10
+  minutes, TMDB answers cached 3 hours, 3 seconds per rebuild, a list that is late is
+  tried again after a minute). Titles the library doesn't have, as Coming Soon slides
+  (key `soon:<type>:<tmdb id>`, TMDB poster and backdrop, no video). Their release date
+  has passed, so `days_until` is 0 and the TV shows "Out now".
+  - *Last month*: films released in the last 35 days (TMDB now playing, pages 1-2, and
+    a discover query by popularity), and series that started in the last 35 days
+    (`release_label` "New Series").
+  - *New and trending*: TMDB's trending and popular films and series released in the
+    last 18 months, and series with new episodes this week (TMDB on the air,
+    `release_label` "New Episodes", which the TV shows as NEW SEASON).
+  - *For you*: films (2 pages) and series of the last 2 years in the household's top 3
+    genres, most popular first. Genres are counted from what was watched in the library
+    (playback progress and recently watched; a series for its episodes), what was rated
+    7 or more (counted twice) and, on the TV, what was played on the ISP. No history,
+    no "for you" list.
+  - News, reality, soap and talk shows are left out of the discover queries.
 - **ISP new and trending** (Android TV app only, when the ISP catalog is set up): titles
   from published sources with "Include in TV feed" on, and with artwork, as the TV lists
   show them (best encode of a movie, one slide per series). The feed is kept 10 minutes
@@ -101,7 +121,9 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
   before the rotation is built (the TV would draw an empty card).
 - Each title once: a title in an earlier list is left out of the later ones (same key,
   same TMDB ID, or same title, year and type). The order is library (as listed above),
-  ISP new, ISP trending, Coming Soon, TMDB upcoming. A Coming Soon series is only
+  ISP new, ISP trending, Coming Soon, TMDB upcoming, then the fresh TMDB lists (last
+  month, new and trending, for you). So a fresh title the library or an ISP source has
+  shows as that slide. A Coming Soon series is only
   compared with other Coming Soon slides, so a library series still gets its new-season
   trailer.
 - Rotation: every list is shuffled, then slides are taken from the lists in proportion

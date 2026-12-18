@@ -26,7 +26,9 @@ import (
 // every list the server has (see docs/TV_SCREENSAVER.md): the library's
 // TMDB-trending, newest, best rated, best of each genre, a
 // random sample and its series; for the Android TV app the ISP catalog's new
-// and trending titles; Coming Soon trailers and TMDB's upcoming films. Each
+// and trending titles; Coming Soon trailers and TMDB's upcoming films; and
+// fresh TMDB titles (last month, new and trending, and new titles in the
+// genres the household watches). Each
 // title appears once (library first, then ISP, then TMDB) and only with
 // proper artwork; titles the household has played or started are left out.
 // Every answer is a new shuffle, with the lists spread
@@ -83,7 +85,9 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 			}
 		}
 
-		// Titles the household played, in the library or on the ISP.
+		// Titles the household played, in the library or on the ISP. Their
+		// genres steer the "for you" TMDB picks.
+		genres := saverGenreCounts(mediaService)
 		played := saverPlayed{}
 		for k := range library.Played {
 			played[k] = true
@@ -96,11 +100,17 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 						mediaType = "tv"
 					}
 					played.add("", mediaType, p.TMDB, p.Title, p.Year)
+					for _, g := range p.Genres {
+						genres[g]++
+					}
 				}
 			}
 		}
 
-		lists := append(library.all(), ispNew, ispTrending, upcoming, library.Upcoming)
+		// Library first, then ISP, then Coming Soon, then fresh TMDB titles:
+		// a title keeps the first slide it has (dedupeSaverLists).
+		fresh := freshSaverLists(tmdbService, prefsFromCounts(genres))
+		lists := append(library.all(), ispNew, ispTrending, upcoming, library.Upcoming, fresh.Month, fresh.Fresh, fresh.ForYou)
 		for i := range lists {
 			lists[i] = completeSlides(lists[i], played)
 		}

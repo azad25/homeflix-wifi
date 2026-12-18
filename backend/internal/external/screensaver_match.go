@@ -109,6 +109,9 @@ type PlayedTitle struct {
 	Title string
 	Year  int
 	TMDB  int // the ISP's own TMDB id, 0 when it gave none
+	// Genres (as the source or its TMDB match names them), for the screen
+	// saver's "for you" picks.
+	Genres []string
 }
 
 type playedGroup struct {
@@ -125,10 +128,11 @@ func (b tvBridge) playedGroups(ctx context.Context, series bool) (map[playedGrou
 		Title    string
 		Year     int
 		TMDB     int
+		Genres   string
 	}
 	if b.chartBase(ctx, series).Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id").
 		Where("coalesce(a.played,0)>0 OR coalesce(a.position,0)>0").
-		Select("t.source_id AS source_id,"+titleGroup+" AS g,t.title AS title,coalesce(t.year,0) AS year,coalesce(t.tmdb,0) AS tmdb").
+		Select("t.source_id AS source_id,"+titleGroup+" AS g,t.title AS title,coalesce(t.year,0) AS year,coalesce(t.tmdb,0) AS tmdb,coalesce(nullif(d.genres,''),t.genres,'') AS genres").
 		Scan(&rows).Error != nil {
 		return nil, nil
 	}
@@ -144,7 +148,11 @@ func (b tvBridge) playedGroups(ctx context.Context, series bool) (map[playedGrou
 			continue
 		}
 		groups[k] = true
-		titles = append(titles, PlayedTitle{Type: kind, Title: r.Title, Year: r.Year, TMDB: r.TMDB})
+		p := PlayedTitle{Type: kind, Title: r.Title, Year: r.Year, TMDB: r.TMDB}
+		if r.Genres != "" {
+			p.Genres = names(r.Genres)
+		}
+		titles = append(titles, p)
 	}
 	return groups, titles
 }

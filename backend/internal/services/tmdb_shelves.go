@@ -87,6 +87,75 @@ func (t *TMDBService) tmdbGet(path string, q url.Values, out interface{}) error 
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// shelfResponse is a TMDB list answer (a list, trending or discover).
+type shelfResponse struct {
+	Results []struct {
+		ID           int     `json:"id"`
+		MediaType    string  `json:"media_type"`
+		Title        string  `json:"title"`
+		Name         string  `json:"name"`
+		Overview     string  `json:"overview"`
+		PosterPath   string  `json:"poster_path"`
+		BackdropPath string  `json:"backdrop_path"`
+		ReleaseDate  string  `json:"release_date"`
+		FirstAirDate string  `json:"first_air_date"`
+		VoteAverage  float64 `json:"vote_average"`
+		GenreIDs     []int   `json:"genre_ids"`
+		Adult        bool    `json:"adult"`
+	} `json:"results"`
+}
+
+// items are the answer's titles, without adult or artless ones. media is
+// the list's media type ("" for mixed lists, which say it per title).
+func (r shelfResponse) items(media string) []ShelfItem {
+	items := make([]ShelfItem, 0, len(r.Results))
+	for _, r := range r.Results {
+		mt := media
+		if mt == "" {
+			mt = r.MediaType
+		}
+		if r.Adult || (mt != "movie" && mt != "tv") || r.BackdropPath == "" {
+			continue // people in trending/all, or no artwork to show
+		}
+		it := ShelfItem{ID: r.ID, MediaType: mt, Title: r.Title, Overview: r.Overview, PosterPath: r.PosterPath,
+			BackdropPath: r.BackdropPath, Date: r.ReleaseDate, Rating: r.VoteAverage, GenreIDs: r.GenreIDs}
+		if mt == "tv" {
+			it.Title, it.Date = r.Name, r.FirstAirDate
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+// NewTMDBServiceAt is a TMDB client for another server (tests use a fake one).
+func NewTMDBServiceAt(baseURL, apiKey string, client *http.Client) *TMDBService {
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &TMDBService{apiKey: apiKey, baseURL: baseURL, httpClient: client}
+}
+
+// Discover runs a TMDB discover query (media "movie" or "tv") and returns
+// its titles the way Shelf does, cached for 3 hours like the shelves.
+func (t *TMDBService) Discover(media string, q url.Values) ([]ShelfItem, error) {
+	if media != "movie" && media != "tv" {
+		return nil, fmt.Errorf("bad media type")
+	}
+	key := "discover:" + media + ":" + q.Encode()
+	if v, ok := shelfCache.Load(key); ok {
+		if e := v.(shelfCacheEntry); time.Since(e.at) < 3*time.Hour {
+			return e.items, nil
+		}
+	}
+	var resp shelfResponse
+	if err := t.tmdbGet("/discover/"+media, q, &resp); err != nil {
+		return nil, err
+	}
+	items := resp.items(media)
+	shelfCache.Store(key, shelfCacheEntry{at: time.Now(), items: items})
+	return items, nil
+}
+
 // Shelf returns a named list (see Shelves), without adult or artless titles.
 func (t *TMDBService) Shelf(name string, page int) ([]ShelfItem, string, error) {
 	def, ok := Shelves[name]
@@ -102,41 +171,11 @@ func (t *TMDBService) Shelf(name string, page int) ([]ShelfItem, string, error) 
 			return e.items, def.Title, nil
 		}
 	}
-	var resp struct {
-		Results []struct {
-			ID           int     `json:"id"`
-			MediaType    string  `json:"media_type"`
-			Title        string  `json:"title"`
-			Name         string  `json:"name"`
-			Overview     string  `json:"overview"`
-			PosterPath   string  `json:"poster_path"`
-			BackdropPath string  `json:"backdrop_path"`
-			ReleaseDate  string  `json:"release_date"`
-			FirstAirDate string  `json:"first_air_date"`
-			VoteAverage  float64 `json:"vote_average"`
-			GenreIDs     []int   `json:"genre_ids"`
-			Adult        bool    `json:"adult"`
-		} `json:"results"`
-	}
+	var resp shelfResponse
 	if err := t.tmdbGet(def.Path, url.Values{"page": {strconv.Itoa(page)}}, &resp); err != nil {
 		return nil, def.Title, err
 	}
-	items := make([]ShelfItem, 0, len(resp.Results))
-	for _, r := range resp.Results {
-		mt := def.Media
-		if mt == "" {
-			mt = r.MediaType
-		}
-		if r.Adult || (mt != "movie" && mt != "tv") || r.BackdropPath == "" {
-			continue // people in trending/all, or no artwork to show
-		}
-		it := ShelfItem{ID: r.ID, MediaType: mt, Title: r.Title, Overview: r.Overview, PosterPath: r.PosterPath,
-			BackdropPath: r.BackdropPath, Date: r.ReleaseDate, Rating: r.VoteAverage, GenreIDs: r.GenreIDs}
-		if mt == "tv" {
-			it.Title, it.Date = r.Name, r.FirstAirDate
-		}
-		items = append(items, it)
-	}
+	items := resp.items(def.Media)
 	shelfCache.Store(key, shelfCacheEntry{at: time.Now(), items: items})
 	return items, def.Title, nil
 }
