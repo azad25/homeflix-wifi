@@ -68,3 +68,32 @@ func TestReason(t *testing.T) {
 		t.Errorf("root above library judged: %s", r)
 	}
 }
+
+func TestSkipFolder(t *testing.T) {
+	roots := []string{"/mnt/media", "/mnt/previews"}
+	skip := []string{
+		"/mnt/media/.git", "/mnt/media/Movies/node_modules", "/mnt/media/$RECYCLE.BIN",
+		"/mnt/media/Movies/Heat/Featurettes", "/mnt/media/hls_cache", "/mnt/media/TV/Dark/Samples",
+		"/mnt/media/System Volume Information",
+	}
+	keep := []string{
+		"/mnt/media", "/mnt/previews", "/mnt/media/Movies", "/mnt/media/TV/Dark/Season 1",
+		"/elsewhere/.git", // outside every root: not ours to judge
+	}
+	for _, d := range skip {
+		if !SkipFolder(roots, d) {
+			t.Errorf("SkipFolder(%q) = false, want true", d)
+		}
+	}
+	for _, d := range keep {
+		if SkipFolder(roots, d) {
+			t.Errorf("SkipFolder(%q) = true, want false", d)
+		}
+	}
+	// Every video under a skipped folder is also rejected by Reason.
+	for _, d := range skip {
+		if why := Reason(roots, d+"/Movie.2020.mkv", big, nil); why == "" {
+			t.Errorf("Reason kept %q inside a skipped folder", d)
+		}
+	}
+}

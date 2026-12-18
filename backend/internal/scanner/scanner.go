@@ -65,6 +65,9 @@ type MediaScanner struct {
 
 	// Skip patterns
 	skipPatterns []string
+
+	// What a scan already knows about the library (see scan_index.go).
+	known scanState
 }
 
 type ScanStats struct {
@@ -517,8 +520,9 @@ func max(a, b int) int {
 }
 
 // rescanRetryAfter: how long an unchanged file with incomplete metadata or
-// assets waits before a scan retries it.
-var rescanRetryAfter = 24 * time.Hour
+// assets waits before a scan retries it (a missing poster or TMDB match
+// rarely appears within a day; a changed file is always processed again).
+var rescanRetryAfter = 72 * time.Hour
 
 // libraryRoots: the folders the library is scanned from.
 func (s *MediaScanner) libraryRoots() []string {

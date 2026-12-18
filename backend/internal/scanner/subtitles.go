@@ -793,6 +793,19 @@ func (s *MediaScanner) processSubtitleFile(path string) error {
 		return nil
 	}
 
+	// Already stored: nothing to do. (Every scan used to add the same
+	// subtitle file again, so the rows piled up.)
+	l := s.lookup()
+	var tracks, legacy int64
+	if l != nil {
+		if tracks, legacy, err = l.ExternalSubtitleRows(media.ID, path); err != nil {
+			return err
+		}
+		if tracks > 0 && legacy > 0 {
+			return nil
+		}
+	}
+
 	// Extract language from filename
 	language := s.extractLanguageFromSubtitle(path)
 
@@ -811,10 +824,17 @@ func (s *MediaScanner) processSubtitleFile(path string) error {
 		IsHearing:   strings.Contains(strings.ToLower(path), "cc") || strings.Contains(strings.ToLower(path), "sdh"),
 	}
 
-	err = s.GetMediaService().CreateSubtitleTrack(subtitleTrack)
+	if l == nil {
+		err = s.GetMediaService().CreateSubtitleTrack(subtitleTrack)
+	} else if tracks == 0 {
+		err = l.UpsertExternalSubtitleTrack(subtitleTrack)
+	}
 	if err != nil {
 		log.Printf("❌ Failed to create subtitle track: %v", err)
 		return err
+	}
+	if legacy > 0 {
+		return nil
 	}
 
 	// Also create legacy subtitle entry for backward compatibility
@@ -828,14 +848,31 @@ func (s *MediaScanner) processSubtitleFile(path string) error {
 	return s.GetMediaService().CreateSubtitle(subtitle)
 }
 
+// subtitleLangSuffix: a language code before the extension ("movie.en.srt").
+var subtitleLangSuffix = regexp.MustCompile(`\.(en|es|fr|de|it|pt|ru|ja|ko|zh|ar)$`)
+
 func (s *MediaScanner) findCorrespondingVideo(subtitlePath string) string {
 	dir := filepath.Dir(subtitlePath)
 	baseName := strings.TrimSuffix(filepath.Base(subtitlePath), filepath.Ext(subtitlePath))
 
 	// Remove language suffix if present (e.g., "movie.en.srt" -> "movie")
-	baseName = regexp.MustCompile(`\.(en|es|fr|de|it|pt|ru|ja|ko|zh|ar)$`).ReplaceAllString(baseName, "")
+	baseName = subtitleLangSuffix.ReplaceAllString(baseName, "")
 
 	videoExts := []string{".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v"}
+
+	// With the library index, only videos the library has count (the caller
+	// needs the entry anyway): no file checks needed.
+	if idx := s.index(); idx != nil {
+		s.known.mu.Lock()
+		defer s.known.mu.Unlock()
+		for _, ext := range videoExts {
+			videoPath := filepath.Join(dir, baseName+ext)
+			if k, ok := idx.byPath[videoPath]; ok && !k.deleted {
+				return videoPath
+			}
+		}
+		return ""
+	}
 
 	for _, ext := range videoExts {
 		videoPath := filepath.Join(dir, baseName+ext)

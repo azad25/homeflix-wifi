@@ -55,6 +55,15 @@ func (s *MediaScanner) processVideoFile(path string, info os.FileInfo) error {
 		return nil
 	}
 
+	s.markAttempted(path)
+
+	// Removed from the library on purpose: leave it out. (It used to go
+	// through metadata and TMDB lookups on every scan, then fail to save.)
+	if k, known := s.knownFileAt(path); known && k.deleted {
+		s.IncrementSkippedFiles()
+		return nil
+	}
+
 	// Enhanced media detection with multiple search strategies
 	media, searchResult, err := s.findExistingMedia(path, info)
 	if err != nil {
@@ -64,33 +73,35 @@ func (s *MediaScanner) processVideoFile(path string, info os.FileInfo) error {
 
 	// Determine what needs to be done based on search result
 	var needsMetadataUpdate, needsAssetRegeneration, needsTitleFix bool
+	// unchangedFile: the stored entry already describes this very file.
+	unchangedFile := false
 
 	if media != nil {
 		// Media exists, analyze what needs updating
 		needsMetadataUpdate = s.needsMetadataUpdate(media)
 		missingAssets := media.ThumbnailPath == "" || media.PosterPath == "" || media.PreviewPath == ""
-		pathChanged := media.FilePath != path
+		pathChanged := media.FilePath != path || searchResult.PathChanged
 
 		// Skip title-based checks - only check if assets are missing
 		needsTitleFix = false // Disable title fixing to ensure all files are processed
 		needsAssetRegeneration = missingAssets
 
 		// Log the analysis
-		if searchResult.FoundBy != "" {
+		if searchResult.FoundBy != "" && searchResult.FoundBy != "path" {
 			log.Printf("🔍 Found existing media by %s: %s", searchResult.FoundBy, media.Title)
 		}
 
 		// Unchanged file processed recently: incomplete metadata/assets are
-		// retried at most once a day instead of on every scan (unmatched
+		// retried at most every few days (rescanRetryAfter) instead of on every scan (unmatched
 		// titles used to be fully re-probed and re-looked-up each time).
 		unchanged := !pathChanged && media.FileSize == info.Size() && media.UpdatedAt.After(info.ModTime())
+		unchangedFile = unchanged
 		if unchanged && time.Since(media.UpdatedAt) < rescanRetryAfter {
 			return nil
 		}
 
 		// Skip processing only if everything is perfect
 		if !needsMetadataUpdate && !needsAssetRegeneration && !pathChanged && !needsTitleFix {
-			log.Printf("✅ Media already exists with complete data and assets, skipping: %s", path)
 			return nil
 		}
 
@@ -111,6 +122,8 @@ func (s *MediaScanner) processVideoFile(path string, info os.FileInfo) error {
 		needsAssetRegeneration = true
 		log.Printf("🆕 Processing new media: %s", path)
 	}
+
+	s.known.worked.Add(1)
 
 	// Extract metadata from filename and path (with caching)
 	var metadata *FileMetadata
@@ -340,6 +353,7 @@ func (s *MediaScanner) processVideoFile(path string, info os.FileInfo) error {
 		return fmt.Errorf("❌ Failed to upsert media %s: %v", media.Title, err)
 	}
 	log.Printf("✅ Successfully processed media: %s", media.Title)
+	s.rememberFile(path, media.ID, info.Size())
 
 	// Assign genres based on filename/path analysis
 	genreNames := s.extractGenresFromPath(path, media.Title)
@@ -359,14 +373,24 @@ func (s *MediaScanner) processVideoFile(path string, info os.FileInfo) error {
 
 	// CRITICAL: Extract subtitle and audio track information SYNCHRONOUSLY
 	// This ensures tracks are available immediately after media is saved
-	log.Printf("🎬 Processing tracks for: %s", media.Title)
-	s.extractSubtitleAndAudioTracks(media, path)
-
-	// Also process tracks using the new method for enhanced track detection
-	if err := s.processMediaTracks(media); err != nil {
-		log.Printf("⚠️ Failed to process media tracks for %s: %v", media.Title, err)
+	// The tracks of a file that hasn't changed are already stored: probing
+	// it twice more on every retry found the same streams again.
+	if unchangedFile && s.hasStoredTracks(media.ID) {
+		if s.streamProfileService != nil {
+			if err := s.streamProfileService.EnsureProfile(media); err != nil {
+				log.Printf("⚠️ Stream profile for %s: %v", media.Title, err)
+			}
+		}
 	} else {
-		log.Printf("✅ Successfully processed tracks for: %s", media.Title)
+		log.Printf("🎬 Processing tracks for: %s", media.Title)
+		s.extractSubtitleAndAudioTracks(media, path)
+
+		// Also process tracks using the new method for enhanced track detection
+		if err := s.processMediaTracks(media); err != nil {
+			log.Printf("⚠️ Failed to process media tracks for %s: %v", media.Title, err)
+		} else {
+			log.Printf("✅ Successfully processed tracks for: %s", media.Title)
+		}
 	}
 
 	// Extract additional metadata using FFprobe and TMDB (async with recovery and shorter timeouts)
