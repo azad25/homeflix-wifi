@@ -2,14 +2,29 @@ package handlers
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"homeflix-backend/internal/services"
 )
 
 // Playback and Analytics Handlers
+
+// playbackUser is whose progress a request reads or writes. HomeFlix has one
+// household profile, "1", which the web app and the TV app send; a client
+// that leaves the header out (the TV's resume lookup does) gets the same
+// profile, so every device shares one Continue Watching list and one place
+// in each title.
+func playbackUser(c *gin.Context) string {
+	if id := strings.TrimSpace(c.GetHeader("X-User-ID")); id != "" && id != "anonymous" {
+		return id
+	}
+	return "1"
+}
 
 func TrackView(mediaService *services.MediaService, playbackService *services.PlaybackService) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -19,10 +34,7 @@ func TrackView(mediaService *services.MediaService, playbackService *services.Pl
 			return
 		}
 
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		// Ensure playback progress exists for this user and media
 		if err := playbackService.EnsurePlaybackProgress(userID, uint(mediaID)); err != nil {
@@ -66,15 +78,16 @@ func UpdatePlaybackProgress(playbackService *services.PlaybackService) gin.Handl
 			return
 		}
 
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		if err := playbackService.UpdatePlaybackProgress(userID, req.MediaID, req.Position, req.Duration); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update progress"})
 			return
 		}
+		services.Playback.Publish(services.PlaybackEvent{
+			MediaID: req.MediaID, Position: req.Position, Duration: req.Duration,
+			Completed: req.Duration > 0 && req.Position/req.Duration >= 0.9,
+		})
 
 		// Add to recently watched when progress is updated
 		if err := playbackService.AddToRecentlyWatched(userID, req.MediaID); err != nil {
@@ -94,10 +107,7 @@ func InitializePlaybackProgress(playbackService *services.PlaybackService) gin.H
 			return
 		}
 
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		if err := playbackService.EnsurePlaybackProgress(userID, uint(mediaID)); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to initialize progress"})
@@ -116,10 +126,7 @@ func GetPlaybackProgress(playbackService *services.PlaybackService) gin.HandlerF
 			return
 		}
 
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		progress, err := playbackService.GetPlaybackProgress(userID, uint(mediaID))
 		if err != nil {
@@ -146,10 +153,7 @@ func GetPlaybackProgress(playbackService *services.PlaybackService) gin.HandlerF
 
 func GetRecentlyWatched(playbackService *services.PlaybackService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		limit := 20
 		if l := c.Query("limit"); l != "" {
@@ -195,10 +199,7 @@ func GetRecentlyWatched(playbackService *services.PlaybackService) gin.HandlerFu
 
 func GetContinueWatching(playbackService *services.PlaybackService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		limit := 10
 		if l := c.Query("limit"); l != "" {
@@ -219,10 +220,7 @@ func GetContinueWatching(playbackService *services.PlaybackService) gin.HandlerF
 
 func GetWatchHistory(playbackService *services.PlaybackService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		limit := 50
 		if l := c.Query("limit"); l != "" {
@@ -243,10 +241,7 @@ func GetWatchHistory(playbackService *services.PlaybackService) gin.HandlerFunc 
 
 func GetWatchStats(playbackService *services.PlaybackService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID := c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = "anonymous"
-		}
+		userID := playbackUser(c)
 
 		stats, err := playbackService.GetWatchStats(userID)
 		if err != nil {
@@ -255,5 +250,37 @@ func GetWatchStats(playbackService *services.PlaybackService) gin.HandlerFunc {
 		}
 
 		c.JSON(http.StatusOK, stats)
+	}
+}
+
+// PlaybackEvents: GET /api/playback/events (Server-Sent Events). Sends a
+// "progress" event whenever any device saves its place in a title, so open
+// pages can refresh Continue Watching right away.
+func PlaybackEvents() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ch, unsubscribe := services.Playback.Subscribe()
+		defer unsubscribe()
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-store")
+		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
+		c.Status(http.StatusOK)
+		_, _ = fmt.Fprint(c.Writer, "retry: 3000\n: connected\n\n")
+		c.Writer.Flush()
+		keepAlive := time.NewTicker(20 * time.Second)
+		defer keepAlive.Stop()
+		c.Stream(func(w io.Writer) bool {
+			select {
+			case e := <-ch:
+				c.SSEvent("progress", e)
+				return true
+			case <-keepAlive.C:
+				_, _ = fmt.Fprint(w, ": keep-alive\n\n")
+				return true
+			case <-c.Request.Context().Done():
+				return false
+			}
+		})
 	}
 }

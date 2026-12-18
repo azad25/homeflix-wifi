@@ -385,6 +385,10 @@ func (b tvBridge) activityRequest(c *gin.Context, path string, item Item, id uin
 	stamp := tvTime(a.Played)
 	c.JSON(200, gin.H{"id": id, "media_id": id, "user_id": "1", "duration": a.Duration, "position": a.Position, "progress": 100 * float64(a.Position) / float64(max(a.Duration, 1)), "completed": a.Played > 0 && a.Position == 0, "last_watched": stamp, "created_at": stamp, "updated_at": stamp})
 }
+// ProgressChanged, when set, hears every place saved in a streamed title
+// (the server passes it on so every screen's Continue Watching updates).
+var ProgressChanged func(mediaID uint, position, duration float64)
+
 func tvTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
 
 func tvMedia(v viewerItem, seriesID uint, series bool) gin.H {

@@ -17,6 +17,7 @@ import TVHero, { TVHeroSlide } from "@/components/tv/TVHero";
 import TVShelf from "@/components/tv/TVShelf";
 import TMDBShelf from "@/components/tv/TMDBShelf";
 import TVArtworkCard from "@/components/tv/TVArtworkCard";
+import ContinueWatchingShelf from "@/components/tv/ContinueWatchingShelf";
 import { TVGridSkeleton, TVPageHeader } from "@/components/tv/TVPage";
 import { mediaYouTubeKey } from "@/lib/mediaArt";
 import { fetchTrailerKey } from "@/lib/tmdbItem";
@@ -44,14 +45,6 @@ interface Series {
   /** Latest episode with a file; its preview clip is the hero background. */
   preview_episode_id?: number;
   created_at?: string;
-}
-
-interface RecentItem {
-  media_id: number;
-  last_watched_at?: string;
-  progress_seconds: number;
-  duration_seconds: number;
-  media: Media & { series_title?: string };
 }
 
 const api = () => getApiUrl();
@@ -85,7 +78,6 @@ export default function TVShowsPage() {
     }
     return combined;
   },[local,latest?.data]);
-  const [recent, setRecent] = useState<RecentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [startTime, setStartTime] = useState(0);
@@ -104,24 +96,6 @@ export default function TVShowsPage() {
       .catch((e: unknown) => console.error("Failed to load TV series:", e))
       .finally(() => !cancelled && setLoading(false));
 
-    fetch(`${api()}/api/playback/recently-watched?limit=20`, { headers: { "X-User-ID": "1" } })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((items: RecentItem[]) => {
-        if (cancelled || !Array.isArray(items)) return;
-        // One entry per show: the most recently watched episode.
-        const seen = new Set<number>();
-        setRecent(
-          items.filter((it) => {
-            const m = it?.media;
-            if (!m || m.type !== "episode") return false;
-            const sid = m.series_id || m.id;
-            if (seen.has(sid)) return false;
-            seen.add(sid);
-            return true;
-          })
-        );
-      })
-      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -227,30 +201,7 @@ export default function TVShowsPage() {
       )}
 
       <main className="discovery-page relative z-10 -mt-6 space-y-10 pb-24 md:-mt-10 md:space-y-12">
-        {recent.length > 0 && (
-          <TVShelf title="Continue Watching">
-            {recent.map((it, i) => {
-              const m = it.media as any;
-              const left = Math.max(0, (it.duration_seconds || 0) - (it.progress_seconds || 0));
-              const label = [
-                m.season_number && m.episode_number ? `S${m.season_number}:E${m.episode_number}` : null,
-                left > 60 ? `${Math.round(left / 60)} min left` : null,
-              ].filter(Boolean).join(" · ");
-              const sid = m.series_id || m.id;
-              return (
-                <TVArtworkCard
-                  key={`cw-${it.media_id}`}
-                  title={m.series_title || m.series?.title || m.title}
-                  image={m.episode_still_path ? `${api()}/api/episode-stills/${m.id}` : `${api()}/api/series/${sid}/backdrop`}
-                  caption={label || m.episode_title || undefined}
-                  progress={it.duration_seconds ? it.progress_seconds / it.duration_seconds : undefined}
-                  priority={i < 4}
-                  onSelect={() => play(it.media, it.progress_seconds || 0)}
-                />
-              );
-            })}
-          </TVShelf>
-        )}
+        <ContinueWatchingShelf kind="tv" onPlay={play} />
 
         <ISPShelf title="English-language series" kind="tv" language="en" surface="latest" />
         <LibraryMix title="Series spotlight" kind="tv" style="spotlight" limit={8}/>

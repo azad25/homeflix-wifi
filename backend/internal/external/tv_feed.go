@@ -2,8 +2,10 @@ package external
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -42,6 +44,26 @@ type tvArray struct {
 	gin.ResponseWriter
 	extra []gin.H
 	limit int
+	// byTime: one list newest first (Continue Watching), local and streamed
+	// titles mixed by when they were last watched.
+	byTime bool
+}
+
+// watchedAt reads a Continue Watching row's last-watched time.
+func watchedAt(row json.RawMessage) time.Time {
+	var r struct {
+		At   string `json:"last_watched_at"`
+		Last string `json:"last_watched"`
+	}
+	if json.Unmarshal(row, &r) != nil {
+		return time.Time{}
+	}
+	for _, v := range []string{r.At, r.Last} {
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 func (w *tvArray) Write(data []byte) (int, error) {
@@ -76,6 +98,20 @@ func (w *tvArray) Write(data []byte) (int, error) {
 			}
 			combined = append(combined, raw)
 		}
+	}
+	if w.byTime {
+		at := make(map[int]time.Time, len(combined))
+		order := make([]int, len(combined))
+		for i := range combined {
+			order[i] = i
+			at[i] = watchedAt(combined[i])
+		}
+		sort.SliceStable(order, func(a, b int) bool { return at[order[a]].After(at[order[b]]) })
+		sorted := make([]json.RawMessage, len(combined))
+		for i, k := range order {
+			sorted[i] = combined[k]
+		}
+		combined = sorted
 	}
 	if w.limit > 0 && len(combined) > w.limit {
 		combined = combined[:w.limit]
@@ -320,7 +356,7 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 		return
 	}
 	prev := c.Writer
-	c.Writer = &tvArray{ResponseWriter: prev, extra: extra, limit: limit}
+	c.Writer = &tvArray{ResponseWriter: prev, extra: extra, limit: limit, byTime: recent}
 	defer func() { c.Writer = prev }()
 	c.Next()
 }

@@ -609,4 +609,8 @@ func (s *service) updateActivity(c *gin.Context) {
 		return
 	}
 	c.Status(204)
+	if b.Saved == nil && ProgressChanged != nil {
+		// A finished title is stored at position 0 (it leaves Continue Watching).
+		ProgressChanged(tvID(i.ID), float64(a.Position), float64(a.Duration))
+	}
 }
