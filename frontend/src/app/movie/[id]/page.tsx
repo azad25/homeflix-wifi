@@ -874,8 +874,10 @@ export default function MoviePage() {
       const playingVideo = event.target as HTMLVideoElement;
       const backgroundVideo = videoRef.current;
 
-      // If any video starts playing and it's not our background video, stop the background video
-      if (backgroundVideo && playingVideo !== backgroundVideo) {
+      // Only the full player stops the background video. A preview or row
+      // trailer elsewhere on the page used to pause it too.
+      const isMainPlayer = playingVideo instanceof Element && !!playingVideo.closest?.('[data-hfx-main]');
+      if (backgroundVideo && playingVideo !== backgroundVideo && isMainPlayer) {
         backgroundVideo.pause();
         backgroundVideo.muted = true;
         backgroundVideo.volume = 0;
@@ -2242,8 +2244,8 @@ export default function MoviePage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar />
 
-      {/* Hero Section */}
-      <div className="relative h-screen overflow-hidden">
+      {/* Hero Section: keeps the sound; the rows below never take it */}
+      <div data-hfx-hero="" className="relative h-screen overflow-hidden">
         {/* Backdrop Background Image - Shows when video not playing, not loaded, player is open, or forcing backdrop (but NOT when using YouTube fallback and it's playing) */}
         <div
           className={`absolute inset-0 pointer-events-none transition-opacity duration-1000 ${ispTitle || isPlayerOpen || (forceShowBackdrop && !useYouTubeFallback) || (!useYouTubeFallback && (!isVideoLoaded || !isVideoPlaying)) || (useYouTubeFallback && !isVideoPlaying) ? 'opacity-100' : 'opacity-0'
@@ -3273,6 +3275,8 @@ export default function MoviePage() {
       </div >
 
 
+      {/* Rows: their hover trailers stay muted unless the user taps one's sound button */}
+      <div data-hfx-trailer="user">
       <div className="mb-6 w-full px-4 md:px-8 xl:px-12">
         <RecentlyWatched
           onPlay={handlePlay}
@@ -3305,6 +3309,7 @@ export default function MoviePage() {
       </div>
 
       </>}
+      </div>
       {/* Video Player Modal */}
       {
         media && (() => {

@@ -61,7 +61,9 @@ export function RelatedStreams({ item }: { item: number | string }) {
     return () => controller.abort();
   }, [item]);
   if (!items?.length) return null;
-  return <section className="tv-gutter relative z-10 my-10">
+  // Its hover trailers stay muted and never take the title's hero sound,
+  // unless the user taps a tile's own sound button.
+  return <section data-hfx-trailer="user" className="tv-gutter relative z-10 my-10">
     <h2 className="tv-shelf-title">More Like This</h2>
     <div className="mt-4 grid grid-flow-row-dense grid-cols-2 auto-rows-[7.5rem] gap-2.5 sm:grid-cols-4 sm:auto-rows-[8.5rem] md:gap-3 lg:grid-cols-6 lg:auto-rows-[9.5rem]">
       {items.map((v, i) => <BentoTile key={ispKey(v)} item={v} shape={i === 0 ? "large" : i === 5 || i === 6 || i === 13 || i === 14 ? "wide" : "poster"} />)}
