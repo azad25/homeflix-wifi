@@ -34,11 +34,27 @@ title logo and the HomeFlix logo.
 }
 ```
 
-- **New arrivals**: the newest movies by date added (`created_at`). `video_url` is the
-  preview clip when the movie has one, as for the app's tiles.
-- **Coming soon**: the Coming Soon lineup (docs/COMING_SOON.md). `video_url` is the
-  downloaded trailer once its state is `ready`. Trailers start past the studio cards
-  (`video_start`) and play about 30 seconds (`video_duration`).
+- **New arrivals** (about a third of the slides): the newest movies by date added
+  (`created_at`), films of the last 10 years first. `video_url` is the preview clip
+  when the movie has one, as for the app's tiles.
+- **Coming soon** (about a third, more when TMDB has too few titles): the Coming Soon
+  lineup (docs/COMING_SOON.md), trailers first. `video_url` is the downloaded trailer
+  once its state is `ready`. Trailers start past the studio cards (`video_start`) and
+  play about 30 seconds (`video_duration`).
+- **Fresh TMDB titles** (the rest; handlers/screensaver_fresh.go, lists rebuilt at most
+  every 10 minutes, TMDB answers cached 3 hours): titles the library doesn't have (by
+  TMDB ID), as Coming Soon slides (key `soon:<type>:<tmdb id>`, TMDB poster and
+  backdrop, no video, `days_until` 0 so the TV shows "Out now"), taking turns from:
+  - *Last month*: films released in the last 35 days (TMDB now playing, pages 1-2, and
+    a discover query by popularity) and series that started in the last 35 days
+    (`release_label` "New Series").
+  - *New and trending*: TMDB's trending and popular films and series released in the
+    last 18 months, and series with new episodes this week (`release_label` "New
+    Episodes", which the TV shows as NEW SEASON).
+  - *For you*: films and series of the last 2 years in the household's top 3 genres,
+    counted from what was watched (playback progress, recently watched; a series for
+    its episodes) and rated 7 or more (counted twice). No history, no "for you" list.
+  - News, reality, soap and talk shows are left out of the discover queries.
 - Order: new and coming soon alternate, new first; slides with a video come before
   slides that only have art. Slides with no art at all are left out.
 - URLs are server-relative (`/api/...`) or absolute TMDB image URLs.

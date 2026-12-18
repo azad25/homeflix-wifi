@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"fmt"
+	"math/rand"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"homeflix-backend/internal/models"
 	"homeflix-backend/internal/services"
@@ -18,39 +21,126 @@ import (
 // GetScreensaver — GET /api/screensaver?limit=24
 //
 // The TV app's idle screen saver: trailers of upcoming movies and series
-// (Coming Soon) mixed with preview clips of movies recently added to the
-// library, each with its backdrop, poster and title logo. Slides with a video
-// come first; the rest show their art. cs may be nil (no TMDB key).
-func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService) gin.HandlerFunc {
+// (Coming Soon) and fresh TMDB titles (released in the last month, new and
+// trending, and new titles in the genres the household watches; see
+// screensaver_fresh.go), mixed with movies recently added to the library,
+// newer releases first. About a third of the slides are library films, a
+// third Coming Soon trailers and a third fresh TMDB titles. Slides with a video come first in
+// each half; the rest show their art. cs and tmdb may be nil (no TMDB key).
+func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService, tmdb ...*services.TMDBService) gin.HandlerFunc {
+	var tmdbService *services.TMDBService
+	if len(tmdb) > 0 {
+		tmdbService = tmdb[0]
+	}
 	return func(c *gin.Context) {
 		limit := 24
 		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 && l <= 60 {
 			limit = l
 		}
 
-		var upcoming []screensaver.Item
+		var comingSoon []screensaver.Item
 		if cs != nil {
 			snap := cs.Snapshot(false)
 			for _, e := range append(append([]comingsoon.Entry{}, snap.Movies...), snap.Series...) {
-				upcoming = append(upcoming, screensaverUpcoming(comingSoonView(e, nil)))
+				comingSoon = append(comingSoon, screensaverUpcoming(comingSoonView(e, nil)))
 			}
 		}
 
 		var arrivals []screensaver.Item
+		owned := map[string]bool{}
 		if mediaService != nil {
-			if recent, err := mediaService.GetRecentlyAdded(limit * 2); err == nil {
+			if recent, err := mediaService.GetRecentlyAdded(limit * 3); err == nil {
+				since := time.Now().Year() - saverLibraryYears
+				var newer, older []screensaver.Item
 				for _, m := range recent {
-					if m.Adult {
+					if m.Adult || m.Type != "movie" {
 						continue
 					}
-					arrivals = append(arrivals, screensaverArrival(m))
+					if m.Year >= since {
+						newer = append(newer, screensaverArrival(m))
+					} else {
+						older = append(older, screensaverArrival(m))
+					}
 				}
+				arrivals = append(newer, older...)
 			}
+			owned = libraryTMDBIDs(mediaService)
 		}
+		if share := (limit + 2) / 3; len(arrivals) > share {
+			arrivals = arrivals[:share]
+		}
+
+		fresh := freshSaverLists(tmdbService, prefsFromCounts(saverGenreCounts(mediaService)))
+		rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+		var lists [][]screensaver.Item
+		for _, l := range [][]screensaver.Item{fresh.Month, fresh.Fresh, fresh.ForYou} {
+			l = notOwned(l, owned)
+			rng.Shuffle(len(l), func(i, j int) { l[i], l[j] = l[j], l[i] })
+			lists = append(lists, l)
+		}
+		freshItems := takeTurns(lists...)
+		// Coming Soon trailers get a third too (more when TMDB has too few).
+		sort.SliceStable(comingSoon, func(i, j int) bool { return comingSoon[i].HasVideo() && !comingSoon[j].HasVideo() })
+		if share := max((limit+2)/3, limit-len(arrivals)-len(freshItems)); len(comingSoon) > share {
+			comingSoon = comingSoon[:share]
+		}
+		upcoming := append(comingSoon, freshItems...)
 
 		c.Header("Cache-Control", "no-cache")
 		c.JSON(http.StatusOK, gin.H{"items": screensaver.Mix(arrivals, upcoming, limit)})
 	}
+}
+
+// Library lists for the screen saver: films of the last 10 years come first.
+const saverLibraryYears = 10
+
+// takeTurns takes one slide from each list in turn.
+func takeTurns(lists ...[]screensaver.Item) []screensaver.Item {
+	var out []screensaver.Item
+	for i := 0; ; i++ {
+		added := false
+		for _, l := range lists {
+			if i < len(l) {
+				out = append(out, l[i])
+				added = true
+			}
+		}
+		if !added {
+			return out
+		}
+	}
+}
+
+// libraryTMDBIDs are the library's films and series by "<type>:<tmdb id>",
+// so a fresh TMDB title the library has isn't shown as coming soon.
+func libraryTMDBIDs(media *services.MediaService) map[string]bool {
+	out := map[string]bool{}
+	if media == nil || media.DBManager == nil {
+		return out
+	}
+	_ = media.DBManager.WithReadOnly(func(db *gorm.DB) error {
+		var movies, series []int
+		db.Model(&models.Media{}).Where("type = ? AND tmdb_id > 0", "movie").Pluck("tmdb_id", &movies)
+		db.Model(&models.Series{}).Where("tmdb_id > 0").Pluck("tmdb_id", &series)
+		for _, id := range movies {
+			out["movie:"+strconv.Itoa(id)] = true
+		}
+		for _, id := range series {
+			out["tv:"+strconv.Itoa(id)] = true
+		}
+		return nil
+	})
+	return out
+}
+
+func notOwned(items []screensaver.Item, owned map[string]bool) []screensaver.Item {
+	out := items[:0:0]
+	for _, it := range items {
+		if !owned[it.MediaType+":"+strconv.Itoa(it.TMDBID)] {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func screensaverUpcoming(v ComingSoonItem) screensaver.Item {

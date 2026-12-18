@@ -622,7 +622,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 			api.POST("/admin/comingsoon/ytdlp", handlers.UpdateComingSoonTool(comingSoon))
 		}
 		// TV app screen saver: upcoming trailers mixed with clips of new arrivals.
-		api.GET("/screensaver", handlers.GetScreensaver(comingSoon, mediaService))
+		api.GET("/screensaver", handlers.GetScreensaver(comingSoon, mediaService, tmdbService))
 		api.GET("/autodownload/settings", handlers.GetAutoDownloadSettings(autoDL))
 		api.PUT("/autodownload/settings", handlers.UpdateAutoDownloadSettings(autoDL))
 
