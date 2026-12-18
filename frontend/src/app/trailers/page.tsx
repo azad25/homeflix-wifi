@@ -1015,7 +1015,7 @@ export default function TrailersPage() {
               <div className="relative aspect-video w-full overflow-hidden bg-black md:rounded-xl">
                 <iframe
                   key={modal.videoKey}
-                  src={`https://www.youtube-nocookie.com/embed/${modal.videoKey}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
+                  src={`https://www.youtube-nocookie.com/embed/${modal.videoKey}?autoplay=1&rel=0&modestbranding=1&playsinline=1&cc_load_policy=0&iv_load_policy=3`}
                   title={`${modal.movie.title} trailer`}
                   className="absolute inset-0 h-full w-full"
                   allow="autoplay; encrypted-media; picture-in-picture; fullscreen"

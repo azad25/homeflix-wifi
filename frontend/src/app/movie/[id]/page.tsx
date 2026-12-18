@@ -47,7 +47,7 @@ import {
 import DynamicTitle from '@/components/DynamicTitle';
 import { useNavigate } from "@/hooks/useNavigate";
 import RecentlyWatched from "@/components/RecentlyWatched";
-import { loadYouTubeAPI } from '@/lib/youtube';
+import { loadYouTubeAPI, plainBackgroundIframe } from '@/lib/youtube';
 import { youtubeHost } from '@/lib/privacy';
 
 // Local Related Media Component for local media files
@@ -622,6 +622,8 @@ export default function MoviePage() {
   // Refs and state declarations first
   const videoRef = useRef<HTMLVideoElement>(null);
   const trailerRef = useRef<HTMLIFrameElement>(null);
+  // The hero's own YouTube iframe plays as plain video (lib/youtube.ts).
+  useEffect(() => plainBackgroundIframe(trailerRef, 5), []);
   const isMountedRef = useRef(true);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const performanceOptimizationRef = useRef({

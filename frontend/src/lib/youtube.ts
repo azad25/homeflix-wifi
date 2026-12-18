@@ -278,10 +278,160 @@ function visibilityObserver(): IntersectionObserver | null {
   return observer;
 }
 
+// ---------------------------------------------------------------------------
+// Plain background video.
+//
+// Every player made with controls: 0 is a background player (hero, rows,
+// hover trailers, widgets, notifications...). It must look like our own video,
+// never like YouTube:
+// - no captions (even when the viewer's YouTube settings turn them on), no
+//   annotations or cards, no related videos;
+// - the frame is only visible while it plays: unstarted, paused, cued or
+//   ended frames (YouTube's title, play button, "More videos" overlay, end
+//   screen) are hidden, so whatever the page shows behind it shows instead;
+// - it never reaches YouTube's end screen: END_GUARD_S seconds before the end
+//   a looping player starts again, any other gets its "ended" event then and
+//   is paused out of sight;
+// - clicks pass through the frame to the page, so YouTube's own UI can't open.
+// ---------------------------------------------------------------------------
+const PLAIN_VARS = { controls: 0, cc_load_policy: 0, iv_load_policy: 3, rel: 0, modestbranding: 1, playsinline: 1, disablekb: 1, fs: 0 };
+/** Seconds before the end at which a background trailer counts as finished. */
+export const END_GUARD_S = 5;
+const background = new WeakSet<any>();
+const guardEnded = new WeakSet<any>();
+const guardPaused = new WeakSet<any>();
+const played = new WeakSet<any>();
+const plainInfo = new WeakMap<any, { loop: boolean; start: number; onState?: (e: any) => void }>();
+
+function captionsOff(p: any) {
+  safe(() => p.unloadModule?.("captions"));
+  safe(() => p.unloadModule?.("cc"));
+  safe(() => p.setOption?.("captions", "track", {}));
+}
+
+function showFrame(frame: HTMLElement | null | undefined, on: boolean) {
+  if (!frame) return;
+  frame.style.pointerEvents = "none";
+  if (!frame.style.transition) frame.style.transition = "opacity 0.4s ease";
+  frame.style.opacity = on ? "" : "0";
+}
+
+function plainVisibility(p: any, state?: number) {
+  const s = state ?? safe(() => p.getPlayerState?.());
+  const on = !guardEnded.has(p) && (s === 1 || (s === 3 && played.has(p)));
+  showFrame(safe(() => p.getIframe?.()), on);
+}
+
+/** Runs every half second for each background player. */
+function guardEnd(p: any) {
+  const info = plainInfo.get(p);
+  if (!info) return;
+  const state = safe(() => p.getPlayerState?.());
+  const dur = Number(safe(() => p.getDuration?.())) || 0;
+  const t = Number(safe(() => p.getCurrentTime?.())) || 0;
+  const near = dur > END_GUARD_S * 3 && t >= dur - END_GUARD_S;
+  if (!near) guardEnded.delete(p);
+  if (state === 1 && near && !guardEnded.has(p)) {
+    if (info.loop) {
+      safe(() => p.seekTo(Math.min(info.start, Math.max(0, dur - END_GUARD_S * 3)), true));
+    } else {
+      guardEnded.add(p);
+      showFrame(safe(() => p.getIframe?.()), false);
+      safe(() => info.onState?.({ target: p, data: 0 }));
+      // The page didn't start it again or move on: stop it out of sight,
+      // before YouTube's end screen.
+      setTimeout(() => {
+        const t2 = Number(safe(() => p.getCurrentTime?.())) || 0;
+        const d2 = Number(safe(() => p.getDuration?.())) || 0;
+        if (safe(() => p.getPlayerState?.()) === 1 && d2 > 0 && t2 >= d2 - END_GUARD_S - 0.5) {
+          guardPaused.add(p);
+          safe(() => p.pauseVideo());
+        }
+      }, 300);
+    }
+  }
+  plainVisibility(p, state);
+}
+
+/**
+ * The same rules for a YouTube iframe a page builds itself (src with
+ * enablejsapi=1 and loop), read from the messages the iframe already sends
+ * once the page has asked it to ("listening"). Returns a cleanup.
+ */
+export function plainBackgroundIframe(ref: { current: HTMLIFrameElement | null }, start = 0): () => void {
+  if (typeof window === "undefined") return () => {};
+  let dur = 0;
+  let t = 0;
+  let state = -1;
+  let hasPlayed = false;
+  let lastSeek = 0;
+  let src = "";
+  const command = (func: string, args: any = "") =>
+    safe(() => ref.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*"));
+  const onMessage = (e: MessageEvent) => {
+    const frame = ref.current;
+    if (!frame || e.source !== frame.contentWindow || typeof e.data !== "string") return;
+    if (frame.src !== src) {
+      src = frame.src;
+      hasPlayed = false;
+      state = -1;
+      dur = 0;
+      t = 0;
+    }
+    let data: any;
+    try {
+      data = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    if (data?.event === "onStateChange" && typeof data.info === "number") state = data.info;
+    if (data?.event === "infoDelivery" && data.info) {
+      if (typeof data.info.playerState === "number") state = data.info.playerState;
+      if (typeof data.info.duration === "number") dur = data.info.duration;
+      if (typeof data.info.currentTime === "number") t = data.info.currentTime;
+    }
+    if (state === 1 && !hasPlayed) {
+      hasPlayed = true;
+      command("unloadModule", ["captions"]);
+      command("unloadModule", ["cc"]);
+    }
+    if (state === 1 && dur > END_GUARD_S * 3 && t >= dur - END_GUARD_S && Date.now() - lastSeek > 2000) {
+      lastSeek = Date.now();
+      command("seekTo", [Math.min(start, Math.max(0, dur - END_GUARD_S * 3)), true]);
+    }
+    showFrame(frame, state === 1 || (state === 3 && hasPlayed));
+  };
+  window.addEventListener("message", onMessage);
+  // Ask the iframe for its state too, in case the page never does; stop once
+  // it answers (an iframe that changed video is asked again).
+  let heard = "";
+  const ask = setInterval(() => {
+    const frame = ref.current;
+    const w = frame?.contentWindow;
+    if (!frame || !w || frame.src === heard) return;
+    safe(() => w.postMessage(JSON.stringify({ event: "listening", id: "hfx-plain" }), "*"));
+  }, 1000);
+  const mark = (e: MessageEvent) => {
+    const frame = ref.current;
+    if (frame && e.source === frame.contentWindow) heard = frame.src;
+  };
+  window.addEventListener("message", mark);
+  return () => {
+    clearInterval(ask);
+    window.removeEventListener("message", onMessage);
+    window.removeEventListener("message", mark);
+  };
+}
+
 function installAudioFocus(YT: any) {
   if (!YT?.Player || YT.Player.__hfxAudioFocus) return;
   const Original = YT.Player;
   function Player(this: any, el: any, opts: any = {}) {
+    const vars = opts.playerVars || {};
+    const plain = Number(vars.controls) === 0;
+    // Background players: plain video. Players with controls: no captions or
+    // annotations by default (the viewer can still turn captions on).
+    opts = { ...opts, playerVars: plain ? { ...vars, ...PLAIN_VARS } : { cc_load_policy: 0, iv_load_policy: 3, rel: 0, ...vars } };
     const events = { ...(opts.events || {}) };
     const userReady = events.onReady;
     const userState = events.onStateChange;
@@ -322,6 +472,10 @@ function installAudioFocus(YT: any) {
         }
       }
       const frame = safe(() => p.getIframe?.());
+      if (plain) {
+        captionsOff(p);
+        plainVisibility(p);
+      }
       if (frame) {
         byFrame.set(frame, p);
         visibilityObserver()?.observe(frame);
@@ -331,6 +485,24 @@ function installAudioFocus(YT: any) {
     };
     events.onStateChange = (e: any) => {
       const p = e.target;
+      if (plain) {
+        // Our own pause before the end screen, and the real end after the
+        // early "ended" we already sent, are not the page's business.
+        if (e.data === 2 && guardPaused.has(p)) {
+          guardPaused.delete(p);
+          plainVisibility(p, 2);
+          return;
+        }
+        if (e.data === 0 && guardEnded.has(p)) {
+          plainVisibility(p, 0);
+          return;
+        }
+        if (e.data === 1) {
+          played.add(p);
+          captionsOff(p);
+        }
+        plainVisibility(p, e.data);
+      }
       if (e.data === 1) {
         let quiet = false;
         const frame = safe(() => p.getIframe?.());
@@ -353,6 +525,11 @@ function installAudioFocus(YT: any) {
     // Privacy guard: youtube-nocookie.com unless switched off in Settings.
     self = new Original(el, withPrivacyHost({ ...opts, events }));
     players.add(self);
+    if (plain) {
+      background.add(self);
+      showFrame(safe(() => self.getIframe?.()), false);
+      plainInfo.set(self, { loop: Number(vars.loop) === 1, start: Number(vars.start) || 0, onState: userState });
+    }
     const destroy = self.destroy?.bind(self);
     self.destroy = () => {
       const loud = safe(() => self.isMuted?.()) === false;
@@ -372,6 +549,11 @@ function installAudioFocus(YT: any) {
 
 // Players whose iframe left the page without destroy() (component unmounted).
 if (typeof window !== "undefined") {
+  setInterval(() => {
+    players.forEach((p) => {
+      if (background.has(p)) guardEnd(p);
+    });
+  }, 500);
   setInterval(() => {
     players.forEach((p) => {
       const frame = safe(() => p.getIframe?.());

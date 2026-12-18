@@ -53,7 +53,7 @@ export default function ComingSoonCallout({ tmdbId, type, className = "" }: { tm
             <video src={local} poster={it.backdrop_url} controls playsInline preload="metadata" className="absolute inset-0 h-full w-full object-cover" />
           ) : it.trailer.youtube_id ? (
             <iframe
-              src={`https://www.youtube-nocookie.com/embed/${it.trailer.youtube_id}?rel=0`}
+              src={`https://www.youtube-nocookie.com/embed/${it.trailer.youtube_id}?rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&playsinline=1`}
               title={`${it.title} trailer`}
               allow="encrypted-media; fullscreen; picture-in-picture"
               allowFullScreen
