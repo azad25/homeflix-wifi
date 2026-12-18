@@ -305,6 +305,7 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		api.GET("/playback/recent", handlers.GetRecentlyWatched(playbackService))
 		api.GET("/playback/recently-watched", handlers.GetRecentlyWatched(playbackService))
 		api.GET("/playback/continue", handlers.GetContinueWatching(playbackService))
+		api.GET("/playback/events", handlers.PlaybackEvents())
 		api.GET("/playback/history", handlers.GetWatchHistory(playbackService))
 		api.GET("/playback/stats", handlers.GetWatchStats(playbackService))
 
@@ -344,6 +345,9 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		library := newLibraryVersion(db, nil)
 		api.GET("/library/version", GetLibraryVersion(library))
 		go watchLibrary(context.Background(), library, castHub)
+		// Continue Watching on every screen: TVs hear about a new place in a
+		// title over the cast socket ("progress_changed"), web pages over SSE.
+		services.Playback.OnPublish(func(e services.PlaybackEvent) { castHub.Broadcast(e) })
 
 		// TV app self-updates (see docs/TV_APP_UPDATES.md): drop an APK into
 		// ./app-updates/tv (or upload it); TVs are told over the cast socket.

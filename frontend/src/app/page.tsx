@@ -10,6 +10,7 @@ import HomeflixHero from '@/components/LocalMoviesHeroSlider';
 import ErrorBoundary from "@/components/ErrorBoundary";
 import ForYouShelves from "@/components/tv/ForYouShelves";
 import TMDBShelf from "@/components/tv/TMDBShelf";
+import ContinueWatchingShelf from "@/components/tv/ContinueWatchingShelf";
 import ComingSoonShowcase from "@/components/comingsoon/ComingSoonShowcase";
 
 // Memoized components for better performance
@@ -23,6 +24,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+  const [startAt, setStartAt] = useState(0);
 
   // Check if there's a custom home page and redirect
   useEffect(() => {
@@ -87,6 +89,14 @@ export default function Home() {
     } else {
       setSelectedMedia(media);
     }
+    setStartAt(0);
+    setIsPlayerOpen(true);
+  }, []);
+
+  // Continue Watching: resume where any device left off.
+  const handleResume = useCallback((media: Media, at: number) => {
+    setSelectedMedia(media);
+    setStartAt(at);
     setIsPlayerOpen(true);
   }, []);
 
@@ -104,6 +114,7 @@ export default function Home() {
   }, []);
 
   const handlePlayNext = useCallback((nextMedia: Media) => {
+    setStartAt(0);
     setSelectedMedia(nextMedia);
   }, []);
 
@@ -122,6 +133,11 @@ export default function Home() {
           you scroll to them. Only the hero has sound. */}
       {/* The rows start over the hero's faded bottom, so the two blend. */}
       <div data-hfx-trailer="" className="relative z-10 -mt-[14vh] pb-20 md:-mt-[18vh]">
+        {/* One Continue Watching list shared by every device, updated live */}
+        <ErrorBoundary>
+          <ContinueWatchingShelf onPlay={handleResume} className="relative z-10 mb-9 md:mb-12" />
+        </ErrorBoundary>
+
         {/* Personalised rows learned from watch history */}
         <ErrorBoundary>
           <div className="relative z-10">
@@ -145,7 +161,7 @@ export default function Home() {
           media={selectedMedia}
           isOpen={isPlayerOpen}
           onClose={handleClosePlayer}
-          startTime={0}
+          startTime={startAt}
           onPlayNext={handlePlayNext}
         />
       )}
