@@ -333,13 +333,18 @@ func theIntroDB(ctx context.Context, q Query, id ids, key string) (Result, bool,
 		return Result{}, false, errors.New("theintrodb cooling down")
 	}
 	v := url.Values{}
+	// Our season and episode numbers follow TMDB. TheIntroDB v4 uses the
+	// order of the ID sent, so tvdb_id would select TVDB's episode order,
+	// which differs for some shows.
 	switch {
-	case id.TVDB > 0:
-		v.Set("tvdb_id", strconv.Itoa(id.TVDB))
+	case q.TMDB > 0:
+		v.Set("tmdb_id", strconv.Itoa(q.TMDB))
 	case id.IMDB != "":
 		v.Set("imdb_id", id.IMDB)
+	case id.TVDB > 0:
+		v.Set("tvdb_id", strconv.Itoa(id.TVDB))
 	default:
-		v.Set("tmdb_id", strconv.Itoa(q.TMDB))
+		return Result{}, false, nil
 	}
 	v.Set("season", strconv.Itoa(q.Season))
 	v.Set("episode", strconv.Itoa(q.Episode))

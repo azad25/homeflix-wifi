@@ -38,7 +38,7 @@ func setup(t *testing.T) *fakes {
 	f.tidb = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.tidbCalls.Add(1)
 		f.auth.Store(r.Header.Get("Authorization"))
-		if r.URL.Path != "/media" || r.URL.Query().Get("tvdb_id") != "81189" || r.URL.Query().Get("season") != "1" || r.URL.Query().Get("episode") != "2" {
+		if r.URL.Path != "/media" || r.URL.Query().Get("tmdb_id") != "1396" || r.URL.Query().Get("tvdb_id") != "" || r.URL.Query().Get("season") != "1" || r.URL.Query().Get("episode") != "2" {
 			w.WriteHeader(404)
 			return
 		}
