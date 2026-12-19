@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check } from "lucide-react";
+import { sizes, type Size } from "./subtitles";
+import type { SubtitleState } from "./SubtitleOverlay";
 import { getApiUrl } from "@/lib/api";
 
 interface Track {
@@ -44,54 +46,48 @@ const audioLabel = (t: Track) => {
   return extra.length ? `${parts[0]} [${extra.join(", ")}]` : parts[0];
 };
 
-const subtitleLabel = (t: Track) => {
-  const flags = [t.is_hearing_impaired ? "CC" : null, t.is_forced ? "Forced" : null].filter(Boolean);
-  return flags.length ? `${languageName(t.language)} (${flags.join(", ")})` : languageName(t.language);
-};
+const Row = ({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) => (
+  <li>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={active}
+      onClick={onClick}
+      className={`flex w-full items-center gap-3 rounded-lg py-2.5 pl-1 pr-3 text-left text-[17px] transition-colors md:text-[19px] ${
+        active ? "text-white" : "text-white/55 hover:text-white"
+      }`}
+    >
+      <span className="flex w-6 shrink-0 justify-center">{active && <Check className="h-5 w-5" />}</span>
+      <span className="truncate">{label}</span>
+    </button>
+  </li>
+);
 
 interface AudioSubtitlesPanelProps {
   open: boolean;
   onClose: () => void;
-  mediaId: number;
-  currentAudio: number | null;
-  currentSubtitle: number | null;
-  subtitlesOn: boolean;
-  onSelectAudio: (id: number) => void;
-  onSelectSubtitle: (id: number | null) => void;
+  mediaId?: number;
+  currentAudio?: number | null;
+  onSelectAudio?: (id: number) => void;
+  subtitles: SubtitleState;
+  extras?: React.ReactNode;
 }
 
-/** Netflix-style Audio | Subtitles panel anchored to the right edge. */
 export default function AudioSubtitlesPanel({
-  open,
-  onClose,
-  mediaId,
-  currentAudio,
-  currentSubtitle,
-  subtitlesOn,
-  onSelectAudio,
-  onSelectSubtitle,
+  open, onClose, mediaId, currentAudio, onSelectAudio, subtitles, extras,
 }: AudioSubtitlesPanelProps) {
   const [audio, setAudio] = useState<Track[]>([]);
-  const [subs, setSubs] = useState<Track[]>([]);
-  const [loaded, setLoaded] = useState<number | null>(null);
-
   useEffect(() => {
-    if (!open || loaded === mediaId) return;
-    let cancelled = false;
-    const base = getApiUrl();
-    Promise.all([
-      fetch(`${base}/api/media/${mediaId}/audio`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-      fetch(`${base}/api/media/${mediaId}/subtitles`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([a, s]) => {
-      if (cancelled) return;
-      setAudio(Array.isArray(a) ? a : []);
-      setSubs(Array.isArray(s) ? s : []);
-      setLoaded(mediaId);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, mediaId, loaded]);
+    if (!open || mediaId == null) return;
+    const controller = new AbortController();
+    setAudio([]);
+    fetch(`${getApiUrl()}/api/media/${mediaId}/audio`, { signal: controller.signal })
+      .then(r => r.ok ? r.json() : [])
+      .then(rows => {
+        if (!controller.signal.aborted && Array.isArray(rows)) setAudio(rows);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [open, mediaId]);
 
   useEffect(() => {
     if (!open) return;
@@ -106,24 +102,6 @@ export default function AudioSubtitlesPanel({
   }, [open, onClose]);
 
   const selectedAudio = currentAudio ?? audio.find((a) => a.is_default)?.id ?? audio[0]?.id ?? null;
-  const selectedSub = subtitlesOn ? currentSubtitle : null;
-
-  const Row = ({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) => (
-    <li>
-      <button
-        type="button"
-        role="menuitemradio"
-        aria-checked={active}
-        onClick={onClick}
-        className={`flex w-full items-center gap-3 rounded-lg py-2.5 pl-1 pr-3 text-left text-[17px] transition-colors md:text-[19px] ${
-          active ? "text-white" : "text-white/55 hover:text-white"
-        }`}
-      >
-        <span className="flex w-6 shrink-0 justify-center">{active && <Check className="h-5 w-5" />}</span>
-        <span className="truncate">{label}</span>
-      </button>
-    </li>
-  );
 
   return (
     <AnimatePresence>
@@ -140,33 +118,55 @@ export default function AudioSubtitlesPanel({
           <motion.div
             key="tracks-panel"
             role="dialog"
-            aria-label="Audio and subtitles"
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 24 }}
+            aria-label={onSelectAudio ? "Audio and subtitles" : "Subtitles"}
+            initial={{ opacity: 0, y: "100%" }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: "100%" }}
             transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-24 right-0 top-20 z-[56] flex w-[min(760px,100%)] rounded-l-2xl bg-[#262626]/95 text-white shadow-2xl backdrop-blur-xl md:bottom-28"
+            onKeyDown={e => e.stopPropagation()}
+            className="absolute bottom-0 right-0 z-[56] flex h-[52%] w-[min(700px,100%)] flex-col rounded-t-2xl border border-white/10 bg-neutral-950/95 text-white shadow-2xl backdrop-blur-xl"
           >
-            <section className="flex min-w-0 flex-1 flex-col border-r border-white/10 px-6 py-6 md:px-10">
-              <h3 className="mb-3 text-[22px] font-bold md:text-[26px]">Audio</h3>
-              <ul className="-mr-4 flex-1 overflow-y-auto pr-4 [scrollbar-width:thin]" role="menu">
-                {audio.length === 0 && <Row active label="Default" onClick={() => undefined} />}
-                {audio.map((t) => (
-                  <Row key={t.id} active={t.id === selectedAudio} label={audioLabel(t)} onClick={() => onSelectAudio(t.id)} />
-                ))}
-              </ul>
-            </section>
-            <section className="flex min-w-0 flex-1 flex-col px-6 py-6 md:px-10">
-              <h3 className="mb-3 text-[22px] font-bold md:text-[26px]">Subtitles</h3>
-              <ul className="-mr-4 flex-1 overflow-y-auto pr-4 [scrollbar-width:thin]" role="menu">
-                <Row active={selectedSub === null} label="Off" onClick={() => onSelectSubtitle(null)} />
-                {subs.length > 0 && <li aria-hidden="true" className="my-2 ml-10 h-px bg-white/10" />}
-                {subs.map((t) => (
-                  <Row key={t.id} active={t.id === selectedSub} label={subtitleLabel(t)} onClick={() => onSelectSubtitle(t.id)} />
-                ))}
-              </ul>
-            </section>
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-2">
+              <h3 className="font-semibold">{onSelectAudio ? "Audio & Subtitles" : "Subtitles"}</h3>
+              <button type="button" onClick={onClose} className="rounded-full bg-white/10 px-4 py-1 text-sm">Done</button>
+            </div>
+            <div className="flex min-h-0 flex-1">
+              {onSelectAudio && (
+                <section className="w-2/5 overflow-y-auto border-r border-white/10 p-3">
+                  <h4 className="text-sm text-white/70">Audio</h4>
+                  <ul role="menu">
+                    {!audio.length && <Row active label="Default" onClick={() => undefined} />}
+                    {audio.map(t => (
+                      <Row key={t.id} active={t.id === selectedAudio} label={audioLabel(t)} onClick={() => onSelectAudio(t.id)} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <section className="min-w-0 flex-1 overflow-y-auto p-3">
+                <button type="button" role="switch" aria-checked={subtitles.enabled} onClick={subtitles.toggle}
+                  className="flex w-full items-center justify-between pb-2">
+                  Subtitles <span className="text-sm">{subtitles.enabled ? "On" : "Off"}</span>
+                </button>
+                <div role="group" aria-label="Subtitle size" className="flex rounded-xl bg-white/10 p-1">
+                  {(Object.keys(sizes) as Size[]).map(size => (
+                    <button type="button" key={size} aria-pressed={size === subtitles.size}
+                      onClick={() => subtitles.resize(size)}
+                      className="flex-1 rounded-lg py-2 text-xs aria-pressed:bg-white aria-pressed:text-black md:text-sm">{size}</button>
+                  ))}
+                </div>
+                {extras}
+                {subtitles.status && <p role="status" className="py-2 text-sm">
+                  {subtitles.status}
+                  {subtitles.error && <button className="ml-2 underline" onClick={subtitles.retry}>Retry</button>}
+                </p>}
+                <ul role="menu" aria-label="Subtitle language">
+                  {subtitles.tracks.map(t => (
+                    <Row key={t.id} active={t === subtitles.selected} label={t.label} onClick={() => subtitles.select(t.label)} />
+                  ))}
+                </ul>
+              </section>
+            </div>
           </motion.div>
         </>
       )}
