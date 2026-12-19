@@ -10,7 +10,7 @@ the video itself (see "Later" below).
 ## Where the times come from
 
 1. **TheIntroDB** (`https://api.theintrodb.org/v4/media`): intro, recap and
-   credits, keyed by TVDB, IMDb or TMDB id plus season and episode. Works
+   credits, keyed by TMDB id plus season and episode (TMDB numbering; v4 reads numbers in the order of the id sent, so we never send tvdb_id with TMDB numbers). Works
    without a key; a personal key (free account) gives higher limits and your
    own submissions.
 2. **IntroDB** (`https://api.introdb.app/segments`): fallback by IMDb id, no key.
