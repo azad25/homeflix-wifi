@@ -1,12 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
 import { Media } from '@/types/media';
 import { getApiUrl } from '@/lib/api';
 import { useNavigate } from '@/hooks/useNavigate';
 import { updatePlaybackProgress } from '@/lib/playback';
-import AutoSlidingBanner from './AutoSlidingBanner';
 
 interface NewMoviesPauseSectionProps {
     currentMediaId: number;
@@ -65,114 +63,24 @@ const NewMoviesPauseSection: React.FC<NewMoviesPauseSectionProps> = ({
         navigate.push(`/movie/${movie.id}`);
     };
 
-    const getBackdropUrl = (movie: Media) => {
-        if (movie.tmdb_backdrop_url) return movie.tmdb_backdrop_url;
-        if (movie.banner_path) return `${apiUrl}/api/admin/assets/${movie.banner_path.split('/').pop()}`;
-        return `${apiUrl}/api/thumbnails/${movie.id}`;
-    };
-
-    const getLogoUrl = (movie: Media) => {
-        if (!movie.logo_path) return null;
-        if (movie.logo_path.startsWith('http')) return movie.logo_path;
-        if (movie.logo_path.startsWith('/api/')) return `${apiUrl}${movie.logo_path}`;
-        const filename = movie.logo_path.includes('/') ? movie.logo_path.split('/').pop() : movie.logo_path;
-        return `${apiUrl}/api/logos/${filename}`;
-    };
-
-    if (isLoading || newMovies.length === 0) {
-        return null;
-    }
-
-    const sliderMovies = newMovies.slice(0, 3);
-    const sideBackdropMovies = newMovies.slice(3, 5);
-
+    if (isLoading || !newMovies.length) return null;
     return (
-        <motion.div
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 20, opacity: 0 }}
-            transition={{ delay: 0.4, duration: 0.3 }}
-            className="absolute top-[70%] left-1/2 -translate-x-1/2 w-full max-w-[44rem] px-3 md:px-4"
-            onClick={(e) => e.stopPropagation()}
-        >
-            <div className="w-full">
-                <h3 className="text-white/80 text-xs font-medium mb-3 uppercase tracking-wider px-1">
-                    New in Library
-                </h3>
-
-                <div className="grid grid-cols-12 gap-3 md:gap-4 items-stretch">
-                    <motion.div
-                        initial={{ opacity: 0, scale: 0.96 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={{ delay: 0.45, duration: 0.3 }}
-                        className="col-span-12 md:col-span-7 relative aspect-[16/7] rounded-xl overflow-hidden shadow-2xl border border-white/15"
-                    >
-                        <AutoSlidingBanner
-                            movies={sliderMovies}
-                            getBackdropUrl={getBackdropUrl}
-                            getLogoUrl={getLogoUrl}
-                            onClick={handleMovieClick}
-                            isLarge={true}
-                            showNewTag={true}
-                            newTagText="New"
-                            logoMinWidthClass="min-w-[120px]"
-                            logoMaxWidthClass="max-w-[50%]"
-                            requireCurrentYearForNewTag={true}
-                            recentMovieIds={sliderMovies.map(movie => movie.id)}
-                        />
-                    </motion.div>
-
-                    <div className="col-span-12 md:col-span-5 flex gap-3 md:gap-4">
-                        {sideBackdropMovies.map((movie, index) => {
-                            const logoUrl = getLogoUrl(movie);
-                            return (
-                                <motion.button
-                                    key={movie.id}
-                                    initial={{ opacity: 0, x: 12 }}
-                                    animate={{ opacity: 1, x: 0 }}
-                                    transition={{ delay: 0.52 + index * 0.08, duration: 0.28 }}
-                                    onClick={() => handleMovieClick(movie)}
-                                    className="group relative aspect-square rounded-xl overflow-hidden border border-white/10 shadow-xl flex-1"
-                                    title={movie.title}
-                                >
-                                    <img
-                                        src={getBackdropUrl(movie)}
-                                        alt={movie.title}
-                                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                                        loading="lazy"
-                                        onError={(e) => {
-                                            const target = e.target as HTMLImageElement;
-                                            target.src = `${apiUrl}/api/thumbnails/${movie.id}`;
-                                        }}
-                                    />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
-                                    <div className="absolute bottom-3 left-3 right-3">
-                                        {logoUrl ? (
-                                            <img
-                                                src={logoUrl}
-                                                alt={movie.title}
-                                                className="w-2/3 max-h-[50%] object-contain object-left drop-shadow-2xl"
-                                                onError={(e) => {
-                                                    e.currentTarget.style.display = 'none';
-                                                    const fallback = e.currentTarget.nextElementSibling as HTMLElement;
-                                                    if (fallback) fallback.style.display = 'block';
-                                                }}
-                                            />
-                                        ) : null}
-                                        <h4
-                                            className="text-white text-sm font-bold drop-shadow-lg line-clamp-1"
-                                            style={{ display: logoUrl ? 'none' : 'block' }}
-                                        >
-                                            {movie.title}
-                                        </h4>
-                                    </div>
-                                </motion.button>
-                            );
-                        })}
-                    </div>
-                </div>
+        <section data-movie-row="" className="min-w-0 [@media(max-height:500px)]:hidden">
+            <h3 className="mb-2 text-base font-semibold md:text-lg">New Movies</h3>
+            <div className="flex snap-x gap-3 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:thin]">
+                {newMovies.map(movie => (
+                    <button type="button" key={movie.id} aria-label={movie.title} onClick={() => handleMovieClick(movie)}
+                        className="group relative aspect-[2/3] w-[clamp(78px,13vh,108px)] shrink-0 snap-start overflow-hidden rounded-xl bg-white/10 text-left md:w-[min(14vw,15vh)]">
+                        <img alt="" loading="lazy" className="size-full object-cover transition-transform group-hover:scale-105"
+                            src={movie.poster_url || movie.tmdb_poster_url || apiUrl + "/api/posters/" + movie.id}
+                            onError={e => { e.currentTarget.style.visibility = "hidden"; }} />
+                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black to-transparent px-2 pb-2 pt-6">
+                            <span className="line-clamp-2 text-xs font-medium leading-tight text-white">{movie.title}</span>
+                        </span>
+                    </button>
+                ))}
             </div>
-        </motion.div>
+        </section>
     );
 };
 

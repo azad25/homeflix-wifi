@@ -2,29 +2,18 @@
 
 import { useEffect, useState, type RefObject } from "react";
 import { getApiUrl } from "@/lib/api";
-import { activeText, labelTracks, parseSubtitles, sizes, type Size } from "./subtitles";
+import { activeText, labelTracks, parseSubtitles, sizes, chooseTrack, readPreferences, type Preferences, type Size } from "./subtitles";
 
 type Track = {
   id: number;
   language: string;
-  is_default?: boolean;
-  is_forced?: boolean;
   load: (signal: AbortSignal) => Promise<string>;
 };
 
-type Preferences = { enabled: boolean; size: Size; label: string };
 const key = "homeflix.subtitles.v1";
 function preferences(): Preferences {
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) || "{}");
-    return {
-      enabled: saved.enabled === true,
-      size: Object.hasOwn(sizes, saved.size) ? saved.size : "Medium",
-      label: typeof saved.label === "string" ? saved.label : "",
-    };
-  } catch {
-    return { enabled: false, size: "Medium", label: "" };
-  }
+  try { return readPreferences(localStorage.getItem(key)); }
+  catch { return readPreferences(null); }
 }
 
 class Unavailable extends Error {}
@@ -71,9 +60,7 @@ export function useSubtitles(source: Loader | null) {
   const [file, setFile] = useState<{ track: Track; cues: ReturnType<typeof parseSubtitles>; error?: string }>();
   const current = list?.source === source ? list : undefined;
   const tracks = current?.tracks ?? [];
-  const selected = prefs.enabled ? tracks.find(t => t.label === prefs.label)
-    ?? tracks.find(t => t.language === prefs.label.replace(/ \d+$/, ""))
-    ?? tracks.find(t => t.is_default) ?? tracks.find(t => t.is_forced) ?? tracks[0] : undefined;
+  const selected = chooseTrack(tracks, prefs);
 
   useEffect(() => {
     setList(undefined);
@@ -122,8 +109,7 @@ export function useSubtitles(source: Loader | null) {
   }
   const result = selected && file?.track === selected ? file : undefined;
   const error = current?.failed ? "Could not load subtitle tracks." : result?.error;
-  const status = error || (!current ? "Loading subtitle tracks…" : !tracks.length ? "No subtitles available"
-    : selected && !result ? "Loading subtitles…" : "");
+  const status = error || (selected && !result ? "Loading subtitles…" : "");
   return {
     tracks, selected, status, error, cues: result?.cues, ...prefs,
     retry: () => reload(n => n + 1),
@@ -135,8 +121,8 @@ export function useSubtitles(source: Loader | null) {
 
 export type SubtitleState = ReturnType<typeof useSubtitles>;
 
-export function SubtitleOverlay({ video, state, controls, offset = 0 }: {
-  video: RefObject<HTMLVideoElement | null>; state: SubtitleState; controls: boolean; offset?: number;
+export function SubtitleOverlay({ video, state, controls, hidden, offset = 0 }: {
+  video: RefObject<HTMLVideoElement | null>; state: SubtitleState; controls: boolean; hidden: boolean; offset?: number;
 }) {
   const { cues, size } = state;
   const [height, setHeight] = useState(0);
@@ -180,7 +166,7 @@ export function SubtitleOverlay({ video, state, controls, offset = 0 }: {
       previous = text;
     };
     sync();
-    const events = ["seeking", "seeked", "timeupdate", "loadedmetadata", "ended"];
+    const events = ["play", "seeking", "seeked", "timeupdate", "loadedmetadata", "ended"];
     events.forEach(event => el.addEventListener(event, sync));
     const timer = window.setInterval(() => { if (!el.paused) sync(); }, 50);
     return () => {
@@ -189,9 +175,10 @@ export function SubtitleOverlay({ video, state, controls, offset = 0 }: {
     };
   }, [video, cues, offset]);
 
+  if (hidden) return null;
   return <>
     {cues && line.cues === cues && line.text && (
-      <div dir="auto" className="pointer-events-none absolute inset-x-[5%] z-20 whitespace-pre-line text-center font-semibold text-white transition-[bottom] duration-200"
+      <div dir="auto" className="pointer-events-none absolute inset-x-[5%] z-10 whitespace-pre-line text-center font-semibold text-white transition-[bottom] duration-200"
         style={{
           bottom: `max(calc(50% - ${height * (0.5 - 0.055)}px), ${controls ? "min(120px, 32%)" : "0px"})`,
           fontSize: height * sizes[size], lineHeight: 1.2, overflowWrap: "anywhere",
@@ -199,7 +186,7 @@ export function SubtitleOverlay({ video, state, controls, offset = 0 }: {
         }}>{line.text}</div>
     )}
     {state.enabled && state.status && (
-      <div role="status" className="absolute top-[15%] inset-x-0 z-30 text-center text-sm text-white drop-shadow-lg pointer-events-none">
+      <div role="status" className="absolute top-[15%] inset-x-0 z-10 text-center text-sm text-white drop-shadow-lg pointer-events-none">
         {state.status}
         {state.error && <button className="pointer-events-auto ml-3 underline" onClick={state.retry}>Retry</button>}
       </div>

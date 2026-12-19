@@ -1,7 +1,7 @@
 // Run with node --experimental-strip-types --test tests/subtitles.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCue, parseSubtitles, activeText, labelTracks, sizes } from "../src/components/player/subtitles.ts";
+import { readPreferences, chooseTrack, cleanCue, parseSubtitles, activeText, labelTracks, sizes } from "../src/components/player/subtitles.ts";
 
 test("clean formatting, empty lines, and escaped markup without losing dialogue", () => {
   assert.equal(cleanCue(String.raw`{\an8}<font color="red"><i>One</i></font>\N{\b1}\N<b>Two</b><br/>Three &amp; four`),
@@ -28,4 +28,28 @@ test("labels preserve track IDs and omit release names and Bengali choices", () 
   const tracks = labelTracks(input.map((language, id) => ({ id, language, title: "never show.srt" })));
   assert.deepEqual(tracks.map(t => [t.id, t.label]), [[0,"English"],[2,"English 2"],[6,"Hindi"],[7,"Unknown"]]);
   assert.deepEqual(Object.values(sizes), [0.04, 0.048, 0.058]);
+});
+
+test("first play displays English even when a different track is first", () => {
+  const tracks = labelTracks([
+    { language: "fr", is_default: true, body: "Bonjour" },
+    { language: "eng", body: "Hello" },
+  ]);
+  const selected = chooseTrack(tracks, readPreferences(null));
+  const cues = parseSubtitles("WEBVTT\n\n00:00.000 --> 00:03.000\n" + selected?.body);
+  assert.equal(activeText(cues, 1), "Hello");
+});
+
+test("only explicit off disables captions, and saved language wins when re-enabled", () => {
+  const tracks = labelTracks(["es","en","fr","fr"].map(language => ({ language })));
+  const off = readPreferences('{"enabled":false,"label":"French 2"}');
+  assert.equal(chooseTrack(tracks, off), undefined);
+  const on = { ...off, enabled: true };
+  assert.equal(chooseTrack(tracks, on), tracks[3]);
+  assert.equal(chooseTrack(tracks.slice(0,3), on), tracks[2]);
+  assert.equal(chooseTrack(tracks.slice(0,2), on), tracks[1]);
+  assert.equal(chooseTrack(tracks.slice(0,1), on), tracks[0]);
+  assert.equal(chooseTrack([], on), undefined);
+  for (const raw of ["{}", "invalid", "null", '{"enabled":0}'])
+    assert.equal(readPreferences(raw).enabled, true);
 });
