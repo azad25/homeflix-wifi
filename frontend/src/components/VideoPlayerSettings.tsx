@@ -1,32 +1,13 @@
 "use client";
 
-/**
- * NETFLIX-STYLE VIDEO PLAYER SETTINGS PANEL
- * 
- * Features:
- * - Subtitle track selection (internal and external)
- * - Audio track selection (multi-language support)
- * - Playback speed control
- * - Quality selection
- * - Accessibility options
- */
+import React, { useEffect, useState } from "react";
+import { Captions, Gauge, Monitor, TrendingUp, Volume2, Waves } from "lucide-react";
+import { PlayerPanel, PanelRow } from "./player/PlayerPanel";
+import { audioLabel, AudioRows, type AudioTrack } from "./player/AudioSubtitlesPanel";
 
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Settings, 
-  Subtitles, 
-  Volume2, 
-  Play, 
-  Monitor,
-  ChevronRight,
-  ChevronLeft,
-  X,
-  Check,
-  Waves,
-  TrendingUp
-} from 'lucide-react';
-import { getApiUrl } from '@/lib/api';
+const titles = {
+  main: "Settings", audio: "Audio Track", playback: "Playback Speed", boost: "Volume Boost",
+};
 
 // Cookie utility functions
 const setCookie = (name: string, value: string, days: number = 365) => {
@@ -46,29 +27,16 @@ const getCookie = (name: string): string | null => {
   return null;
 };
 
-interface AudioTrack {
-  id: number;
-  stream_index: number;
-  language: string;
-  title: string;
-  codec_name: string;
-  channels: number;
-  sample_rate: number;
-  bitrate: number;
-  is_default: boolean;
-}
-
 interface VideoPlayerSettingsProps {
   isOpen: boolean;
   onClose: () => void;
-  mediaId: number;
+  audio: AudioTrack[];
   subtitleLabel?: string;
   currentAudioTrack?: number | null;
   playbackRate: number;
   onOpenSubtitles: () => void;
   onAudioTrackChange: (trackId: number) => void;
   onPlaybackRateChange: (rate: number) => void;
-  settingsButtonRef?: React.RefObject<HTMLButtonElement | null>;
   stableVolumeEnabled?: boolean;
   volumeBoostEnabled?: boolean;
   volumeBoostLevel?: number;
@@ -79,24 +47,23 @@ interface VideoPlayerSettingsProps {
 const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
   isOpen,
   onClose,
-  mediaId,
+  audio,
   subtitleLabel,
   currentAudioTrack,
   playbackRate,
   onOpenSubtitles,
   onAudioTrackChange,
   onPlaybackRateChange,
-  settingsButtonRef,
   stableVolumeEnabled = false,
   volumeBoostEnabled = false,
   volumeBoostLevel = 1.0,
   onStableVolumeChange,
   onVolumeBoostChange
 }) => {
-  const [activePanel, setActivePanel] = useState<string>('main');
-  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [position, setPosition] = useState({ bottom: 60, right: 20 });
+  const [page, setPage] = useState<keyof typeof titles>("main");
+  const current = audio.find(t => t.id === currentAudioTrack) ?? audio.find(t => t.is_default) ?? audio[0];
+
+  useEffect(() => { if (!isOpen) setPage("main"); }, [isOpen]);
 
   // Load saved settings from cookies when settings opens
   useEffect(() => {
@@ -116,401 +83,39 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
     }
   }, [playbackRate]);
 
-  // Load tracks when component opens
-  useEffect(() => {
-    if (isOpen && mediaId) {
-      loadTracks();
-    }
-  }, [isOpen, mediaId]);
-
-  // Calculate position based on settings button
-  useEffect(() => {
-    if (isOpen && settingsButtonRef?.current) {
-      const rect = settingsButtonRef.current.getBoundingClientRect();
-      const panelHeight = 500; // Approximate panel height
-      setPosition({
-        bottom: window.innerHeight - rect.top + rect.height + 20, // Add button height + 20px gap
-        right: window.innerWidth - rect.right - 10 // Shift slightly to the left
-      });
-    }
-  }, [isOpen, settingsButtonRef]);
-
-  const loadTracks = async () => {
-    setLoading(true);
-    try {
-      // Load audio tracks
-      const audioResponse = await fetch(`${getApiUrl()}/api/media/${mediaId}/audio`);
-      if (audioResponse.ok) {
-        const audio = await audioResponse.json();
-        setAudioTracks(audio || []);
-      }
-    } catch (error) {
-      console.error('Failed to load tracks:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const playbackRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-  
-  const renderMainPanel = () => (
-    <div className="space-y-0.5">
-      
-      {/* Subtitle Settings */}
-      <button
-        onClick={onOpenSubtitles}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Subtitles className="w-5 h-5 text-white" />
-          <span className="text-white">Subtitles</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-white/55 text-sm">
-            {subtitleLabel || 'Off'}
-          </span>
-          <ChevronRight className="w-4 h-4 text-white/55" />
-        </div>
-      </button>
-
-      {/* Audio Track Settings */}
-      <button
-        onClick={() => setActivePanel('audio')}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Volume2 className="w-5 h-5 text-white" />
-          <span className="text-white">Audio Track</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-white/55 text-sm">
-            {audioTracks.find(t => t.id === currentAudioTrack)?.language || 'Default'}
-          </span>
-          <ChevronRight className="w-4 h-4 text-white/55" />
-        </div>
-      </button>
-
-      {/* Stable Volume */}
-      <button
-        onClick={() => {
-          const newEnabled = !stableVolumeEnabled;
-          onStableVolumeChange?.(newEnabled);
-        }}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Waves className="w-5 h-5 text-white" />
-          <span className="text-white">Stable Volume</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={`text-sm ${stableVolumeEnabled ? 'text-white' : 'text-white/55'}`}>
-            {stableVolumeEnabled ? 'On' : 'Off'}
-          </span>
-          <div className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            stableVolumeEnabled ? 'bg-white' : 'bg-white/20'
-          }`}>
-            <span className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
-              stableVolumeEnabled ? 'translate-x-5 bg-black' : 'translate-x-1 bg-white'
-            }`} />
-          </div>
-        </div>
-      </button>
-
-      {/* Volume Boost */}
-      <button
-        onClick={() => setActivePanel('volumeBoost')}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <TrendingUp className="w-5 h-5 text-white" />
-          <span className="text-white">Volume Boost</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-white/55 text-sm">
-            {volumeBoostEnabled ? `${Math.round(volumeBoostLevel * 100)}%` : 'Off'}
-          </span>
-          <ChevronRight className="w-4 h-4 text-white/55" />
-        </div>
-      </button>
-
-      {/* Playback Speed */}
-      <button
-        onClick={() => setActivePanel('playback')}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Play className="w-5 h-5 text-white" />
-          <span className="text-white">Playback Speed</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-white/55 text-sm">{playbackRate}x</span>
-          <ChevronRight className="w-4 h-4 text-white/55" />
-        </div>
-      </button>
-
-      {/* Quality (placeholder for future implementation) */}
-      <button
-        onClick={() => setActivePanel('quality')}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Monitor className="w-5 h-5 text-white" />
-          <span className="text-white">Quality</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-white/55 text-sm">Auto</span>
-          <ChevronRight className="w-4 h-4 text-white/55" />
-        </div>
-      </button>
-    </div>
-  );
-
-  const renderAudioPanel = () => (
-    <div className="space-y-2">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Audio</h3>
-      </div>
-
-      {/* Audio Tracks */}
-      {loading ? (
-        <div className="text-center py-4">
-          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto"></div>
-          <p className="text-white/55 mt-2">Loading tracks...</p>
-        </div>
-      ) : (
-        audioTracks.map((track) => (
-          <button
-            key={track.id}
-            onClick={() => onAudioTrackChange(track.id)}
-            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors ${
-              currentAudioTrack === track.id 
-                ? 'bg-white/15' 
-                : 'hover:bg-white/10'
-            }`}
-          >
-            <div className="text-left">
-              <div className="text-white font-medium">{track.language}</div>
-              <div className="text-white/55 text-sm">
-                {track.title} • {track.codec_name.toUpperCase()}
-                {track.channels && ` • ${track.channels}ch`}
-                {track.is_default && ' • Default'}
-              </div>
-            </div>
-            {currentAudioTrack === track.id && <Check className="w-4 h-4 text-white" />}
-          </button>
-        ))
-      )}
-
-      {!loading && audioTracks.length === 0 && (
-        <div className="text-center py-4">
-          <p className="text-white/55">No audio tracks available</p>
-        </div>
-      )}
-    </div>
-  );
-
-  const renderPlaybackPanel = () => (
-    <div className="space-y-2">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Playback Speed</h3>
-      </div>
-
-      {playbackRates.map((rate) => (
-        <button
-          key={rate}
-          onClick={() => {
-            onPlaybackRateChange(rate);
-            setCookie('homeflix_playback_rate', rate.toString());
-          }}
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors ${
-            playbackRate === rate 
-              ? 'bg-white/15' 
-              : 'hover:bg-white/10'
-          }`}
-        >
-          <span className="text-white">{rate}x {rate === 1 ? '(Normal)' : ''}</span>
-          {playbackRate === rate && <Check className="w-4 h-4 text-white" />}
-        </button>
-      ))}
-    </div>
-  );
-
-  const renderQualityPanel = () => (
-    <div className="space-y-2">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Quality</h3>
-      </div>
-
-      <div className="text-center py-8">
-        <Monitor className="w-12 h-12 text-white/55 mx-auto mb-4" />
-        <p className="text-white/55">Quality selection coming soon</p>
-        <p className="text-white/40 text-sm mt-2">Currently using automatic quality</p>
-      </div>
-    </div>
-  );
-
-  const renderVolumeBoostPanel = () => (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Volume Boost</h3>
-      </div>
-
-      {/* Enable/Disable Toggle */}
-      <div className="flex items-center justify-between p-3 bg-white/[0.06] rounded-lg">
-        <div>
-          <div className="text-white font-medium">Enable Volume Boost</div>
-          <div className="text-white/55 text-sm">Amplify audio with bass enhancement</div>
-        </div>
-        <button
-          onClick={() => {
-            const newEnabled = !volumeBoostEnabled;
-            onVolumeBoostChange?.(newEnabled, volumeBoostLevel);
-            // Save to cookie
-            setCookie('homeflix_volume_boost', newEnabled.toString());
-          }}
-          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-            volumeBoostEnabled ? 'bg-white' : 'bg-white/20'
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-              volumeBoostEnabled ? 'translate-x-6 bg-black' : 'translate-x-1 bg-white'
-            }`}
-          />
-        </button>
-      </div>
-
-      {/* Boost Level Slider */}
-      {volumeBoostEnabled && (
-        <div className="p-3 bg-white/[0.06] rounded-lg">
-          <label className="block text-white font-medium mb-3">Boost Level</label>
-          <input
-            type="range"
-            min="1.0"
-            max="3.0"
-            step="0.1"
-            value={volumeBoostLevel}
-            onChange={(e) => {
-              const newLevel = parseFloat(e.target.value);
-              onVolumeBoostChange?.(true, newLevel);
-              // Save to cookie
-              setCookie('homeflix_volume_boost_level', newLevel.toString());
-            }}
-            className="w-full h-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-white"
-          />
-          <div className="flex justify-between text-sm text-white/55 mt-2">
-            <span>100%</span>
-            <span className="text-white font-semibold text-lg">{Math.round(volumeBoostLevel * 100)}%</span>
-            <span>300%</span>
-          </div>
-          
-          {/* Warning for high boost */}
-          {volumeBoostLevel > 2.0 && (
-            <div className="mt-3 p-2 bg-yellow-900/20 border border-yellow-600/30 rounded text-yellow-400 text-sm flex items-center gap-2">
-              <span>⚠️</span>
-              <span>High boost levels may cause audio distortion</span>
-            </div>
-          )}
-
-          {/* Info */}
-          <div className="mt-3 p-2 bg-white/[0.04] rounded-lg text-white/55 text-xs">
-            <p>Volume boost combines gain amplification with bass enhancement for richer, louder audio.</p>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40"
-            onClick={onClose}
-          />
-          
-          {/* Settings Panel */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            transition={{ duration: 0.15 }}
-            style={{
-              position: 'fixed',
-              bottom: `${position.bottom}px`,
-              right: `${position.right}px`,
-              zIndex: 50
-            }}
-            className="bg-[#262626]/95 backdrop-blur-xl rounded-2xl ring-1 ring-white/10 w-[380px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-              <div className="flex items-center gap-3">
-                <Settings className="w-5 h-5 text-white/70" />
-                <h2 className="text-lg font-semibold text-white">Settings</h2>
-              </div>
-              <button
-                onClick={onClose}
-                className="p-1.5 hover:bg-white/10 rounded-full transition-colors"
-              >
-                <X className="w-5 h-5 text-white" />
-              </button>
-            </div>
-
-            {/* Content */}
-            <div className="p-4 overflow-y-auto max-h-[calc(70vh-80px)] custom-scrollbar">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activePanel}
-                  initial={{ x: 20, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  exit={{ x: -20, opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  {activePanel === 'main' && renderMainPanel()}
-                  {activePanel === 'audio' && renderAudioPanel()}
-                  {activePanel === 'playback' && renderPlaybackPanel()}
-                  {activePanel === 'quality' && renderQualityPanel()}
-                  {activePanel === 'volumeBoost' && renderVolumeBoostPanel()}
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+    <PlayerPanel open={isOpen} onClose={onClose} title={titles[page]}
+      onBack={page === "main" ? undefined : () => setPage("main")}>
+      {page === "main" && <>
+        <PanelRow icon={Captions} label="Subtitles" value={subtitleLabel} onClick={onOpenSubtitles} />
+        <PanelRow icon={Volume2} label="Audio Track" value={current ? audioLabel(current) : "Default"} onClick={() => setPage("audio")} />
+        <PanelRow icon={Waves} label="Stable Volume" toggle checked={stableVolumeEnabled}
+          onClick={() => onStableVolumeChange?.(!stableVolumeEnabled)} />
+        <PanelRow icon={TrendingUp} label="Volume Boost" value={volumeBoostEnabled ? Math.round(volumeBoostLevel * 100) + "%" : "Off"}
+          onClick={() => setPage("boost")} />
+        <PanelRow icon={Gauge} label="Playback Speed" value={playbackRate + "×"} onClick={() => setPage("playback")} />
+        <PanelRow icon={Monitor} label="Quality" value="Automatic" checked />
+      </>}
+      {page === "audio" && <AudioRows audio={audio} current={currentAudioTrack} select={onAudioTrackChange} />}
+      {page === "playback" && [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(rate => (
+        <PanelRow key={rate} icon={Gauge} label={rate === 1 ? "1× (Normal)" : rate + "×"}
+          checked={rate === playbackRate} onClick={() => onPlaybackRateChange(rate)} />
+      ))}
+      {page === "boost" && <>
+        <PanelRow icon={TrendingUp} label="Volume Boost" toggle checked={volumeBoostEnabled}
+          onClick={() => onVolumeBoostChange?.(!volumeBoostEnabled, volumeBoostLevel)} />
+        {volumeBoostEnabled && <div className="space-y-3 p-3">
+          <label className="block">
+            Boost level · {Math.round(volumeBoostLevel * 100)}%
+            <input type="range" min="1" max="3" step="0.1" value={volumeBoostLevel}
+              className="mt-3 block w-full accent-white"
+              onChange={e => onVolumeBoostChange?.(true, Number(e.target.value))} />
+          </label>
+          {volumeBoostLevel > 2 && <p className="text-sm text-amber-200">High boost levels may cause audio distortion.</p>}
+        </div>}
+      </>}
+    </PlayerPanel>
   );
 };
 
 export default VideoPlayerSettings;
-

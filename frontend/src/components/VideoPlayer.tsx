@@ -24,7 +24,7 @@ import { logoSrc } from "@/lib/mediaArt";
 import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { Play, Pause, Volume2, VolumeX, Volume1, Maximize, X, Minimize, Tv, Settings, ArrowLeft, MessageSquareText, Gauge, SkipForward } from 'lucide-react';
 import { mediaTracks, SubtitleOverlay, useSubtitles } from './player/SubtitleOverlay';
-import AudioSubtitlesPanel from './player/AudioSubtitlesPanel';
+import AudioSubtitlesPanel, { type AudioTrack } from './player/AudioSubtitlesPanel';
 import { PlayerIconButton, SkipIcon, SpeedControl } from './player/PlayerControls';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getApiUrl } from '@/lib/api';
@@ -40,7 +40,7 @@ import { getPreferences, usePreference } from '@/lib/preferences';
 import SkipOverlay from './player/SkipOverlay';
 import { cueAt, NO_SEGMENTS, parseSegments, Segments } from '@/lib/playerSegments';
 import { updatePlaybackProgress, getPlaybackProgress, trackView, initializePlaybackProgress } from '@/lib/playback';
-import NewMoviesPauseSection from './NewMoviesPauseSection';
+import PauseScreen from './player/PauseScreen';
 import { Media } from '@/types/media';
 
 interface VideoPlayerProps {
@@ -196,7 +196,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   // Cast device menu open: keep the controls (and the menu inside them) up
   const castMenuOpenRef = useRef(false);
   const [showTracksPanel, setShowTracksPanel] = useState(false);
-  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const panelOpen = showSettings || showTracksPanel;
+  const controlsVisible = panelOpen || (showControls && !showPauseScreen);
+  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
   const [currentAudioTrack, setCurrentAudioTrack] = useState<number | null>(null);
   const [playbackRate, setPlaybackRate] = useState(() => getPreferences().playbackRate || 1);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
@@ -888,6 +890,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         setIsLoading(true);
         setIsBuffering(true);
         setShowPauseScreen(false);
+        setShowNextEpisode(false);
         setShowResumeNotification(false);
         setResumeTime(forceStartFromBeginning ? 0 : 0);
         setHasInitiallyLoaded(false);
@@ -958,6 +961,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
   useEffect(() => {
     setShowTracksPanel(false);
+    setShowSettings(false);
+    setAudioTracks([]);
     setCurrentAudioTrack(null);
     if (!isOpen) return;
     const controller = new AbortController();
@@ -965,6 +970,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       .then(response => response.ok ? response.json() : [])
       .then(tracks => {
         if (!controller.signal.aborted && Array.isArray(tracks)) {
+          setAudioTracks(tracks);
           const track = tracks.find(t => t.is_default) ?? tracks[0];
           setCurrentAudioTrack(current => current ?? track?.id ?? null);
         }
@@ -2078,6 +2084,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     };
   }, [isOpen, saveCurrentProgress]);
 
+  const path = media.type === "episode" ? seriesData?.logo_path : media.logo_path;
+  const pauseLogo = (media.type === "episode" && seriesData?.tmdb_logo_url)
+    || (path ? logoSrc(path) : undefined);
+
   // ...
   return (
     <AnimatePresence>
@@ -2153,7 +2163,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               setIsPlaying(true);
               // Notify parent that video is playing
               onVideoPlay?.();
-              // Don't immediately hide pause screen, let it fade out naturally
+              setShowPauseScreen(false);
+              setShowNextEpisode(false);
               setIsBuffering(false); // Clear any buffering state
 
               // CHROME AUDIO FIX: Ensure audio is activated when video starts playing
@@ -2202,6 +2213,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             }}
             //onend
             onEnded={async () => {
+              setShowNextEpisode(true);
               setIsPlaying(false);
 
               // Save progress for current episode
@@ -2214,20 +2226,17 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               // Auto-play next episode if available (Settings > Playback),
               // unless the viewer cancelled the countdown or it already started it.
               if (nextEpisode && getPreferences().autoplayNext && !nextDismissedRef.current && !advancedRef.current) {
-                advancedRef.current = true;
 
 
-                // Use setTimeout to ensure state is updated before playing next
+                // Replay can start during the transition. Never put the end screen
+                // back over resumed playback or advance a different video.
+                const endedVideo = videoRef.current;
                 setTimeout(() => {
-                  if (onPlayNext) {
+                  if (endedVideo?.ended && videoRef.current === endedVideo && !advancedRef.current && onPlayNext) {
+                    advancedRef.current = true;
                     onPlayNext(nextEpisode);
-                  } else {
-                    // Fallback: show next episode preview or reload
-                    setShowNextEpisode(true);
                   }
                 }, 500);
-              } else {
-
               }
             }}
             onError={(e) => {
@@ -2997,11 +3006,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             )}
           </AnimatePresence>
 
-          <SubtitleOverlay video={videoRef} state={subtitles} controls={showControls && !showPauseScreen} offset={subOffset} />
+          <SubtitleOverlay hidden={!isPlaying || showPauseScreen || showNextEpisode || skipCue.kind === "next"}
+            video={videoRef} state={subtitles} controls={controlsVisible} offset={subOffset} />
 
           {/* Controls Overlay */}
           <AnimatePresence>
-            {(showControls && !showPauseScreen) && (
+            {controlsVisible && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -3204,7 +3214,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                       ? [media.season_number ? `S${media.season_number}` : '', media.episode_number ? `E${media.episode_number}` : ''].join(':').replace(/^:|:$/g, '')
                       : '';
                     return (
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 max-sm:flex-wrap max-sm:justify-center max-sm:[&_button]:size-10 max-sm:[&_svg]:size-6">
                         <div className="flex min-w-0 items-center gap-1 md:gap-3">
                           <PlayerIconButton label={playingNow ? 'Pause (Space)' : 'Play (Space)'} onClick={togglePlay}>
                             {playingNow ? <Pause className="h-9 w-9 fill-current" strokeWidth={0} /> : <Play className="h-9 w-9 fill-current" strokeWidth={0} />}
@@ -3221,7 +3231,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                             <PlayerIconButton label={mutedNow ? 'Unmute (m)' : 'Mute (m)'} onClick={toggleMute}>
                               {mutedNow || volNow === 0 ? <VolumeX className="h-8 w-8" /> : volNow < 0.5 ? <Volume1 className="h-8 w-8" /> : <Volume2 className="h-8 w-8" />}
                             </PlayerIconButton>
-                            <div className="w-0 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:w-28 group-hover/vol:opacity-100 group-focus-within/vol:w-28 group-focus-within/vol:opacity-100">
+                            <div className="hidden sm:block w-0 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:w-28 group-hover/vol:opacity-100 group-focus-within/vol:w-28 group-focus-within/vol:opacity-100">
                               <input
                                 type="range"
                                 min="0"
@@ -3278,7 +3288,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                           <SpeedControl rate={playbackRate} onChange={handlePlaybackRateChange} icon={<Gauge className="h-8 w-8" />} />
 
                           {/* Advanced settings: subtitles, stable volume, boost */}
-                          <PlayerIconButton label="Settings" onClick={() => setShowSettings(true)} buttonRef={settingsButtonRef}>
+                          <PlayerIconButton label="Settings" onClick={() => setShowSettings(true)}>
                             <Settings className="h-7 w-7" />
                           </PlayerIconButton>
 
@@ -3343,7 +3353,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               nextEpisode={nextEpisode}
               playing={isPlaying}
               autoplay={autoplayNextPref}
-              controlsVisible={showControls}
+              hidden={panelOpen || showPauseScreen || showNextEpisode}
+              controlsVisible={controlsVisible}
               onSkip={skipTo}
               onPlayNext={handlePlayNext}
               onDismissNext={dismissNext}
@@ -3354,7 +3365,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           <AudioSubtitlesPanel
             open={showTracksPanel}
             onClose={() => setShowTracksPanel(false)}
-            mediaId={media.id}
+            audio={audioTracks}
             currentAudio={currentAudioTrack}
             subtitles={subtitles}
             onSelectAudio={handleAudioTrackChange}
@@ -3375,14 +3386,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           <VideoPlayerSettings
             isOpen={showSettings}
             onClose={() => setShowSettings(false)}
-            mediaId={media.id}
-            subtitleLabel={subtitles.selected?.label}
+            audio={audioTracks}
+            subtitleLabel={subtitles.enabled ? subtitles.selected?.label ?? "On" : "Off"}
             currentAudioTrack={currentAudioTrack}
             playbackRate={playbackRate}
             onOpenSubtitles={() => { setShowSettings(false); setShowTracksPanel(true); }}
             onAudioTrackChange={handleAudioTrackChange}
             onPlaybackRateChange={handlePlaybackRateChange}
-            settingsButtonRef={settingsButtonRef}
             stableVolumeEnabled={stableVolumeEnabled}
             volumeBoostEnabled={volumeBoostEnabled}
             volumeBoostLevel={volumeBoostLevel}
@@ -3390,366 +3400,15 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             onVolumeBoostChange={handleVolumeBoostChange}
           />
 
-          {/* Pause Screen Overlay - Inside main container for fullscreen support */}
-          <AnimatePresence>
-            {showPauseScreen && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.3 }}
-                className="absolute inset-0 z-10 bg-black/60 backdrop-blur-sm flex flex-col items-center justify-center"
-                style={{
-                  pointerEvents: showControls ? 'none' : 'auto',
-                  cursor: showControls ? 'default' : 'pointer'
-                }}
-                onClick={(e) => {
-                  // Only handle clicks when controls are hidden
-                  if (showControls) return;
-                  
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const video = videoRef.current;
-                  if (video && video.paused) {
-                    // Just resume playback from current position - no seeking or progress loading
-                    video.play().catch(() => {
-                      // Failed to resume video
-                    });
-                  }
-                }}
-              >
-                {/* Content Container */}
-                <motion.div
-                  initial={{ scale: 0.95, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.95, opacity: 0 }}
-                  transition={{ duration: 0.3, delay: 0.1 }}
-                  className="w-full max-w-7xl px-4 flex justify-between items-center gap-16 -mt-25 pointer-events-auto"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                >
-                  {/* Left Content */}
-                  <motion.div
-                    initial={{ x: -20, opacity: 0 }}
-                    animate={{ x: 0, opacity: 1 }}
-                    exit={{ x: -20, opacity: 0 }}
-                    transition={{ duration: 0.4, delay: 0.1 }}
-                    className="flex-1 text-left max-w-2xl"
-                  >
-                    {/* Title */}
-                    <motion.div
-                      initial={{ y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: 20, opacity: 0 }}
-                      transition={{ delay: 0.15, duration: 0.3 }}
-                      className="mb-6"
-                    >
-                      {media.type === 'episode' && seriesData ? (
-                        <div className="flex flex-col items-start gap-4">
-                          {seriesData.logo_path || seriesData.tmdb_logo_url ? (
-                            <img
-                              src={seriesData.tmdb_logo_url || logoSrc(seriesData.logo_path || "")}
-                              alt={seriesData.title || media.title}
-                              className="max-h-32 w-auto object-contain drop-shadow-2xl"
-                              onError={(e) => {
-                                const target = e.target as HTMLImageElement;
-                                // Mark URL as failed to prevent infinite retries
-                                failedImageUrls.current.add(target.src);
-                                target.style.display = 'none';
-                                const titleEl = target.nextElementSibling;
-                                if (titleEl) (titleEl as HTMLElement).style.display = 'block';
-                              }}
-                            />
-                          ) : null}
-                          <h2
-                            className="text-3xl md:text-4xl font-semibold text-white/90 drop-shadow-lg"
-                            style={{
-                              display: seriesData.logo_path || seriesData.tmdb_logo_url ? 'none' : 'block'
-                            }}
-                          >
-                            {seriesData.title || media.title}
-                          </h2>
-                        </div>
-                      ) : media.logo_path ? (
-                        <img
-                          src={logoSrc(media.logo_path)}
-                          alt={media.title}
-                          className="max-h-40 w-auto object-contain drop-shadow-2xl mb-4"
-                        />
-                      ) : (
-                        <h1 className="text-5xl md:text-6xl font-bold text-[#C0392B] leading-tight drop-shadow-lg">
-                          {media.title}
-                        </h1>
-                      )}
-                    </motion.div>
-
-                    {/* Progress Bar & Time */}
-                    {duration > 0 && (
-                      <motion.div
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 20, opacity: 0 }}
-                        transition={{ delay: 0.18, duration: 0.3 }}
-                        className="mb-8 w-full max-w-2xl"
-                      >
-                        <div className="flex items-center gap-4 text-white/80 text-sm font-medium">
-                          <span className="w-12 text-right tabular-nums">{formatTime(currentTime)}</span>
-                          <div className="flex-1 h-1.5 bg-white/20 rounded-full overflow-hidden shadow-inner">
-                            <motion.div
-                              className="h-full bg-[#C0392B] rounded-full drop-shadow-md"
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.min((currentTime / duration) * 100, 100)}%` }}
-                              transition={{ duration: 0.5 }}
-                            />
-                          </div>
-                          <span className="w-12 text-left tabular-nums">{duration > 0 ? formatTime(duration) : 'Live'}</span>
-                        </div>
-                      </motion.div>
-                    )}
-
-                    {/* Year, Rating and Type Info */}
-                    <motion.div
-                      initial={{ y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: 20, opacity: 0 }}
-                      transition={{ delay: 0.2, duration: 0.3 }}
-                      className="flex items-center justify-start gap-3 mb-8 text-white/80 flex-wrap"
-                    >
-                      {/* Series Year for episodes, Media year for movies */}
-                      {(media.type === 'episode' ? (seriesData?.year || media.year) : media.year) && (
-                        <>
-                          <span className="text-xl font-semibold">
-                            {(media.type === 'episode' ? (seriesData?.year || media.year) : media.year)}
-                          </span>
-                          <span className="w-1.5 h-1.5 bg-white/60 rounded-full"></span>
-                        </>
-                      )}
-
-                      {/* Episode info for TV episodes */}
-                      {media.type === 'episode' && (
-                        <>
-                          <span className="text-xl font-semibold">
-                            S{String(media.season_number).padStart(2, '0')}E{String(media.episode_number).padStart(2, '0')}
-                          </span>
-                          <span className="w-1.5 h-1.5 bg-white/60 rounded-full"></span>
-                        </>
-                      )}
-
-                      {/* Rating - prefer series rating for episodes */}
-                      {(media.type === 'episode' ? (seriesData?.rating || media.rating) : media.rating) && (
-                        <span className="text-xl font-semibold text-yellow-500">
-                          ★ {(media.type === 'episode' ? (seriesData?.rating || media.rating) : media.rating)?.toFixed(1)}
-                        </span>
-                      )}
-
-                      {/* Genre - prefer series genre for episodes */}
-                      {(media.type === 'episode' ? (seriesData?.genre_names?.[0] || media.genre_names?.[0]) : media.genre_names?.[0]) && (
-                        <span className="text-xl font-semibold text-white/80">
-                          {(media.type === 'episode' ? (seriesData?.genre_names?.[0] || media.genre_names?.[0]) : media.genre_names?.[0])}
-                        </span>
-                      )}
-
-                      {/* Series rating count for episodes */}
-                      {media.type === 'episode' && seriesData?.vote_count && seriesData.vote_count > 0 && (
-                        <span className="text-sm text-white/60">
-                          ({seriesData.vote_count.toLocaleString()} votes)
-                        </span>
-                      )}
-                    </motion.div>
-
-                    {/* Episode Title for TV episodes */}
-                    {media.type === 'episode' && (media.episode_title || media.title) && (
-                      <motion.div
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 20, opacity: 0 }}
-                        transition={{ delay: 0.22, duration: 0.3 }}
-                        className="mb-4"
-                      >
-                        <h4 className="text-xl font-bold text-white/90 mb-2">
-                          {media.episode_title || media.title}
-                        </h4>
-                      </motion.div>
-                    )}
-
-                    {/* Episode Description - prioritize episode description over series */}
-                    {media.type === 'episode' && (media.description || media.long_desc || media.short_desc) ? (
-                      <motion.p
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 20, opacity: 0 }}
-                        transition={{ delay: 0.25, duration: 0.3 }}
-                        className="text-lg text-white/75 mb-8 line-clamp-4 leading-relaxed"
-                      >
-                        {media.description || media.long_desc || media.short_desc}
-                      </motion.p>
-                    ) : (media.type === 'episode' && seriesData?.description) || media.description ? (
-                      <motion.p
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 20, opacity: 0 }}
-                        transition={{ delay: 0.25, duration: 0.3 }}
-                        className="text-lg text-white/75 mb-8 line-clamp-4 leading-relaxed"
-                      >
-                        {media.type === 'episode' && seriesData?.description
-                          ? seriesData.description
-                          : media.description
-                        }
-                      </motion.p>
-                    ) : null}
-
-                    {/* Additional TV Series Info */}
-                    {media.type === 'episode' && seriesData && (
-                      <motion.div
-                        initial={{ y: 20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 20, opacity: 0 }}
-                        transition={{ delay: 0.24, duration: 0.3 }}
-                        className="flex flex-wrap gap-4 mb-6 text-sm text-white/70"
-                      >
-                        {seriesData.duration && (
-                          <span className="flex items-center gap-1">
-                            <span>⏱️</span>
-                            {Math.floor(seriesData.duration / 60)} min
-                          </span>
-                        )}
-                        {seriesData.status && (
-                          <span className="flex items-center gap-1">
-                            <span>📺</span>
-                            {seriesData.status}
-                          </span>
-                        )}
-                        {seriesData.network && (
-                          <span className="flex items-center gap-1">
-                            <span>🏢</span>
-                            {seriesData.network}
-                          </span>
-                        )}
-                      </motion.div>
-                    )}
-                  </motion.div>
-
-                  {/* Right Play Icon and Poster */}
-                  <motion.div
-                    initial={{ scale: 0.8, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.8, opacity: 0 }}
-                    transition={{ delay: 0.1, duration: 0.3 }}
-                    className="flex-shrink-0 flex items-center justify-center gap-6"
-                  >
-                    {/* Poster Image (Desktop) */}
-                    <div className="relative group cursor-pointer hidden md:block"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const video = videoRef.current;
-                        if (video && video.paused) {
-                          video.play().catch(() => { });
-                        }
-                      }}
-                    >
-                      <img
-                        src={
-                          media.type === 'episode' && seriesData
-                            ? (seriesData.tmdb_poster_url || seriesData.poster_path
-                              ? (seriesData.tmdb_poster_url || `${getApiUrl()}/api/${seriesData.poster_path}`)
-                              : media.poster_url || media.tmdb_poster_url || `${getApiUrl()}/api/posters/${media.id}`)
-                            : (media.poster_url || media.tmdb_poster_url || `${getApiUrl()}/api/posters/${media.id}`)
-                        }
-                        alt={media.type === 'episode' && seriesData?.title ? seriesData.title : media.title}
-                        className="w-70 h-100 object-cover rounded-xl shadow-2xl transition-transform duration-300 group-hover:scale-105"
-                        onError={(e) => {
-                          const target = e.target as HTMLImageElement;
-                          const failedUrl = target.src;
-
-                          // Mark URL as failed to prevent infinite retries
-                          failedImageUrls.current.add(failedUrl);
-
-                          // Placeholder SVG for when all fallbacks fail
-                          const placeholderSvg = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgdmlld0JveD0iMCAwIDMwMCA0NTAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIzMDAiIGhlaWdodD0iNDUwIiBmaWxsPSIjMzc0MTUxIi8+CjxwYXRoIGQ9Ik0xNTAgMjAwQzE4Ny4yNzkgMjAwIDIxOCAxNjkuMjc5IDIxOCAxMzJDMjE4IDk0LjcyMDggMTg3LjI3OSA2NCAxNTAgNjRDMTEyLjcyMSA2NCA4MiA5NC43MjA4IDgyIDEzMkM4MiAxNjkuMjc5IDExMi43MjEgMjAwIDE1MCAyMDBaIiBmaWxsPSIjNkI3Mjg4Ii8+CjxwYXRoIGQ9Ik04MiAyNzZDODIgMjM4LjY4IDExMi42OCAyMDggMTUwIDIwOEgxNTBDMTg3LjMyIDIwOCAyMTggMjM4LjY4IDIxOCAyNzZWMzUwSDgyVjI3NloiIGZpbGw9IiM2QjcyODgiLz4KPHN2Zz4K';
-
-                          // Try fallback to episode poster if series poster fails
-                          if (media.type === 'episode' && seriesData) {
-                            const fallbackUrl = media.poster_url || media.tmdb_poster_url || `${getApiUrl()}/api/posters/${media.id}`;
-                            // Only try fallback if it hasn't failed before
-                            if (!failedImageUrls.current.has(fallbackUrl)) {
-                              target.src = fallbackUrl;
-                            } else {
-                              target.src = placeholderSvg;
-                            }
-                          } else {
-                            target.src = placeholderSvg;
-                          }
-                        }}
-                      />
-                      {/* Play overlay on poster hover */}
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 rounded-xl flex items-center justify-center">
-                        <Play className="w-12 h-12 fill-white text-white" />
-                      </div>
-                    </div>
-
-                    {/* Mobile Play Button */}
-                    <motion.div
-                      className="bg-[#C0392B]/20 rounded-full p-6 backdrop-blur-sm hover:bg-[#C0392B]/30 transition-colors duration-200 cursor-pointer md:hidden"
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const video = videoRef.current;
-                        if (video && video.paused) {
-                          // Just resume playback, don't change any state that might cause remount
-                          video.play().catch(() => {
-                            // Failed to resume video from play button
-                          });
-                        }
-                      }}
-                    >
-                      <Play className="w-16 h-16 fill-current text-[#C0392B]" />
-                    </motion.div>
-                  </motion.div>
-
-
-                  {/* Close Button */}
-                  <motion.button
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ delay: 0.2, duration: 0.3 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-
-                      handleClose();
-                    }}
-                    className="absolute top-6 right-6 bg-black/50 hover:bg-black/70 text-white rounded-full p-3 transition-all duration-200 hover:scale-110 border border-white/20 hover:border-red-500/50"
-                    title="Close Player (Esc)"
-                  >
-                    <X className="w-5 h-5" />
-                  </motion.button>
-
-                  {/* New Movies Section - Hidden on mobile */}
-                  {!isMobile && (
-                    <NewMoviesPauseSection
-                      currentMediaId={media.id}
-                      currentTime={currentTime}
-                      duration={duration}
-                      onClose={handleClose}
-                    />
-                  )}
-
-                  {/* Resume Hint */}
-                  <motion.div
-                    initial={{ y: 30, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 30, opacity: 0 }}
-                    transition={{ delay: 0.35, duration: 0.3 }}
-                    className="absolute bottom-4 left-0 right-0 text-red-100 text-sm font-bold text-center pointer-events-none"
-                  >
-                    <p><span className="font-bold text-[#C0392B]">HOMEFLIX</span> Studios</p>
-                  </motion.div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {(showPauseScreen || showNextEpisode) && !panelOpen && (
+            <PauseScreen key={media.id} media={media} series={media.type === "episode" ? seriesData : null}
+              logo={pauseLogo}
+              time={currentTime} duration={duration} formatTime={formatTime} ended={showNextEpisode}
+              close={handleClose} settings={() => setShowSettings(true)} subtitles={() => setShowTracksPanel(true)}
+              next={nextEpisode ? handlePlayNext : undefined}
+              resume={() => { void videoRef.current?.play().catch(() => {}); }}
+            />
+          )}
 
           {/* HomeFlix TV remote: stays mounted while controls auto-hide */}
           <HomeflixCastRemote cast={homeflixCast} media={castMediaRef} onCastEnd={handleHomeflixCastEnd} />

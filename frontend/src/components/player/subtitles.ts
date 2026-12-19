@@ -1,6 +1,29 @@
 export const sizes = { Small: 0.04, Medium: 0.048, Large: 0.058 };
 export type Size = keyof typeof sizes;
 
+export type Preferences = { enabled: boolean; size: Size; label: string };
+
+export function readPreferences(raw: string | null): Preferences {
+  let saved;
+  try { saved = JSON.parse(raw || "{}"); } catch { /* Ignore invalid storage. */ }
+  return {
+    enabled: saved?.enabled !== false,
+    size: typeof saved?.size === "string" && Object.hasOwn(sizes, saved.size) ? saved.size : "Medium",
+    label: typeof saved?.label === "string" ? saved.label : "",
+  };
+}
+
+export function chooseTrack<T extends { label: string; language: string }>(
+  tracks: T[], prefs: Preferences,
+): T | undefined {
+  if (!prefs.enabled) return undefined;
+  const language = prefs.label.replace(/ \d+$/, "");
+  return tracks.find(t => t.label === prefs.label)
+    ?? tracks.find(t => t.language === language)
+    ?? tracks.find(t => t.language === "English")
+    ?? tracks[0];
+}
+
 const names = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
 const aliases: Record<string, string> = {
   fre: "fr", ger: "de", dut: "nl", chi: "zh", per: "fa", cze: "cs",

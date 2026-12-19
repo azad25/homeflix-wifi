@@ -19,14 +19,12 @@ export const SUBTITLE_MESSAGES = [
 
 export default function ExternalPlayer({
   selection,
-  exactStart = Infinity,
   playback,
   onClose,
   startAt = 0,
   onProgress,
 }: {
   selection: Selection;
-  exactStart?: number;
   playback: Playback;
   onClose: () => void;
   startAt?: number;
@@ -43,7 +41,6 @@ export default function ExternalPlayer({
     const list: string[] = JSON.parse(languages);
     return list.map((language, id) => ({
       id, language,
-      manualKey: id >= exactStart ? "external:" + item.id + ":" + id : undefined,
       load: async () => {
         try {
           return await (await playback.caption(id)).text();
@@ -54,9 +51,10 @@ export default function ExternalPlayer({
         }
       },
     }));
-  }, [languages, item.id, playback, exactStart]);
+  }, [languages, playback]);
   const subtitles = useSubtitles(preview ? null : source);
   const [failed, setFailed] = useState(false);
+  const [paused, setPaused] = useState(true);
   const [finished, setFinished] = useState(false);
   const start = useRef(0);
   const lastSave = useRef(0);
@@ -146,14 +144,16 @@ export default function ExternalPlayer({
               setFinished(true);
             }
           }}
+          onPlay={() => { setPaused(false); setFinished(false); }}
+          onPause={() => setPaused(true)}
           onEnded={() => setFinished(true)}
         />
         {!preview && <>
-          <SubtitleOverlay video={video} state={subtitles} controls={controls} />
-          <div className={`absolute top-2 right-2 z-40 flex gap-2 text-sm text-white ${controls ? "" : "opacity-0 focus-within:opacity-100 hover:opacity-100"}`}>
-            <button className="rounded-full bg-black/75 px-3 py-2" onClick={() => setPanel(true)}>Subtitles</button>
+          <SubtitleOverlay hidden={paused || finished} video={video} state={subtitles} controls={controls || panel} />
+          <div className={`absolute top-2 right-2 z-40 flex gap-2 text-sm text-white ${controls || panel ? "" : "opacity-0 focus-within:opacity-100 hover:opacity-100"}`}>
+            <button className="rounded-full bg-white/10 ring-1 ring-white/20 backdrop-blur-xl hover:bg-white/20 px-3 py-2" onClick={() => setPanel(true)}>Subtitles</button>
             {typeof document !== "undefined" && document.fullscreenEnabled && (
-              <button className="rounded-full bg-black/75 px-3 py-2" onClick={() => {
+              <button className="rounded-full bg-white/10 ring-1 ring-white/20 backdrop-blur-xl hover:bg-white/20 px-3 py-2" onClick={() => {
                 if (document.fullscreenElement) void document.exitFullscreen();
                 else void frame.current?.requestFullscreen();
               }}>Fullscreen</button>

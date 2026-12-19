@@ -14,6 +14,7 @@ interface Props {
   cue: Cue;
   nextEpisode: Media | null;
   playing: boolean;
+  hidden: boolean;
   autoplay: boolean;
   /** Lift above the control bar while it shows. */
   controlsVisible: boolean;
@@ -22,7 +23,7 @@ interface Props {
   onDismissNext: () => void;
 }
 
-export default function SkipOverlay({ cue, nextEpisode, playing, autoplay, controlsVisible, onSkip, onPlayNext, onDismissNext }: Props) {
+export default function SkipOverlay({ cue, nextEpisode, playing, hidden, autoplay, controlsVisible, onSkip, onPlayNext, onDismissNext }: Props) {
   const showNext = cue.kind === "next" && !!nextEpisode;
   const [left, setLeft] = useState(NEXT_COUNTDOWN);
   const fired = useRef(false);
@@ -49,7 +50,7 @@ export default function SkipOverlay({ cue, nextEpisode, playing, autoplay, contr
   }, [left, showNext, autoplay]);
 
   useEffect(() => {
-    if (!showNext) return;
+    if (!showNext || hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -59,8 +60,9 @@ export default function SkipOverlay({ cue, nextEpisode, playing, autoplay, contr
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [showNext, onDismissNext]);
+  }, [showNext, hidden, onDismissNext]);
 
+  if (hidden) return null;
   const bottom = controlsVisible ? "bottom-[132px]" : "bottom-12";
   const ep = nextEpisode;
   const code = ep?.season_number != null && ep?.episode_number != null ? `S${ep.season_number}:E${ep.episode_number}` : "";
