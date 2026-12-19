@@ -92,10 +92,16 @@ func TestFreshSaverLists(t *testing.T) {
 				rows = []string{row(1, "In Theaters", ago(10)), row(2, "Old Rerelease", ago(400))}
 			}
 		case "/trending/movie/week":
-			rows = []string{row(3, "Trending New", ago(100)), row(4, "Trending Classic", ago(9000))}
+			rows = []string{row(3, "Trending New", ago(100)), row(4, "Trending Classic", ago(9000)),
+				strings.Replace(row(8, "Cartoon", ago(60)), "[18]", "[16,10751]", 1)}
 		case "/tv/on_the_air":
-			rows = []string{row(5, "Long Runner", ago(3000))}
+			// An anime series: Japanese, filed under Action & Adventure only.
+			anime := strings.Replace(strings.Replace(row(9, "Anime Show", ago(400)), "[18]", "[10759]", 1), "}", `,"original_language":"ja"}`, 1)
+			rows = []string{row(5, "Long Runner", ago(3000)), anime}
 		case "/discover/movie":
+			if !strings.Contains(r.URL.Query().Get("without_genres"), "16") {
+				t.Errorf("discover asks for animation: %s", r.URL.RawQuery)
+			}
 			if r.URL.Query().Get("with_genres") != "" {
 				forYou = r.URL.Query().Get("with_genres")
 				rows = []string{row(6, "For You", ago(200))}

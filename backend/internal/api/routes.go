@@ -421,6 +421,8 @@ func SetupRoutes(r *gin.Engine, mediaService *services.MediaService, streamServi
 		homeFeed := handlers.NewHomeFeed(tasteService, tmdbService, library.Get, nil)
 		go homeFeed.Run(context.Background())
 		api.GET("/home/feed", homeFeed.Get())
+		// The web player's pause screen: newest titles with badges.
+		api.GET("/pause/feed", handlers.GetPauseFeed(mediaService, tmdbService))
 		api.GET("/recommendations/more-like/:kind/:id", handlers.GetMoreLikeThis(tasteService))
 		// Top 10 charts from real plays (kind = movie | series | all).
 		api.GET("/charts/top10", handlers.GetTop10Chart(tasteService))

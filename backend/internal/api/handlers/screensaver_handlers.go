@@ -42,28 +42,18 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 		if cs != nil {
 			snap := cs.Snapshot(false)
 			for _, e := range append(append([]comingsoon.Entry{}, snap.Movies...), snap.Series...) {
-				comingSoon = append(comingSoon, screensaverUpcoming(comingSoonView(e, nil)))
+				v := comingSoonView(e, nil)
+				if saverAnimated(v.Genres) {
+					continue // TMDB titles: no animation or anime
+				}
+				comingSoon = append(comingSoon, screensaverUpcoming(v))
 			}
 		}
 
 		var arrivals []screensaver.Item
 		owned := map[string]bool{}
 		if mediaService != nil {
-			if recent, err := mediaService.GetRecentlyAdded(limit * 3); err == nil {
-				since := time.Now().Year() - saverLibraryYears
-				var newer, older []screensaver.Item
-				for _, m := range recent {
-					if m.Adult || m.Type != "movie" {
-						continue
-					}
-					if m.Year >= since {
-						newer = append(newer, screensaverArrival(m))
-					} else {
-						older = append(older, screensaverArrival(m))
-					}
-				}
-				arrivals = append(newer, older...)
-			}
+			arrivals = saverArrivals(mediaService, time.Now().AddDate(0, 0, -saverAddedDays), limit*3)
 			owned = libraryTMDBIDs(mediaService)
 		}
 		if share := (limit + 2) / 3; len(arrivals) > share {
@@ -91,8 +81,61 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 	}
 }
 
-// Library lists for the screen saver: films of the last 10 years come first.
-const saverLibraryYears = 10
+// The TV app shows every library slide as "NEW ON HOMEFLIX" with when it was
+// added ("Added 3 days ago", else "Recently added"), so only films that
+// really arrived in the last saverAddedDays are library slides. When a file
+// really arrived is services.AddedAt: a rescan or a rebuilt database doesn't
+// make an old film new.
+const saverAddedDays = 30
+
+// saverArrivals are the films that really arrived since then, newest first,
+// with their real arrival time as added_at (at most limit).
+func saverArrivals(media *services.MediaService, since time.Time, limit int) []screensaver.Item {
+	if media == nil || media.DBManager == nil {
+		return nil
+	}
+	var rows []models.Media
+	_ = media.DBManager.WithReadOnly(func(db *gorm.DB) error {
+		// created_at is never earlier than the real arrival, so the window
+		// can be read from it and checked against the file.
+		return db.Preload("Genres").Where("type = ? AND adult = ? AND created_at >= ?", "movie", false, since).
+			Order("created_at DESC, id DESC").Limit(limit * 2).Find(&rows).Error
+	})
+	type film struct {
+		m     models.Media
+		added time.Time
+	}
+	var films []film
+	for _, m := range rows {
+		if strings.TrimSpace(m.Title) == "" {
+			continue
+		}
+		if added := services.AddedAt(m.FilePath, m.CreatedAt); !added.Before(since) {
+			films = append(films, film{m, added})
+		}
+	}
+	sort.SliceStable(films, func(i, j int) bool { return films[i].added.After(films[j].added) })
+	var out []screensaver.Item
+	for _, f := range films {
+		if len(out) == limit {
+			break
+		}
+		it := screensaverArrival(f.m)
+		it.AddedAt = f.added.UTC().Format(time.RFC3339)
+		out = append(out, it)
+	}
+	return out
+}
+
+// saverAnimated: a Coming Soon title in TMDB's Animation genre.
+func saverAnimated(genres []string) bool {
+	for _, g := range genres {
+		if strings.EqualFold(strings.TrimSpace(g), "animation") {
+			return true
+		}
+	}
+	return false
+}
 
 // takeTurns takes one slide from each list in turn.
 func takeTurns(lists ...[]screensaver.Item) []screensaver.Item {

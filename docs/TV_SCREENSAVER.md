@@ -34,11 +34,17 @@ title logo and the HomeFlix logo.
 }
 ```
 
-- **New arrivals** (about a third of the slides): the newest movies by date added
-  (`created_at`), films of the last 10 years first. `video_url` is the preview clip
-  when the movie has one, as for the app's tiles.
+- **New arrivals** (up to a third of the slides): films that really arrived in the last
+  30 days, newest first. `video_url` is the preview clip when the movie has one, as for
+  the app's tiles. The TV shows every library slide as NEW ON HOMEFLIX with when it was
+  added ("Added 3 days ago", else "Recently added"), so since December 19, 2026 older
+  films are not slides at all. `added_at` is when the file really arrived
+  (`services.AddedAt`): the earlier of the row's `created_at` and the file's inode change
+  time (when it was copied, moved or renamed into place), so a rescan, a rebuilt
+  database or a metadata refresh doesn't make an old film new.
 - **Coming soon** (about a third, more when TMDB has too few titles): the Coming Soon
-  lineup (docs/COMING_SOON.md), trailers first. `video_url` is the downloaded trailer
+  lineup (docs/COMING_SOON.md), trailers first, without titles in TMDB's Animation
+  genre. `video_url` is the downloaded trailer
   once its state is `ready`. Trailers start past the studio cards (`video_start`) and
   play about 30 seconds (`video_duration`).
 - **Fresh TMDB titles** (the rest; handlers/screensaver_fresh.go, lists rebuilt at most
@@ -55,6 +61,9 @@ title logo and the HomeFlix logo.
     counted from what was watched (playback progress, recently watched; a series for
     its episodes) and rated 7 or more (counted twice). No history, no "for you" list.
   - News, reality, soap and talk shows are left out of the discover queries.
+  - No animation or anime (December 19, 2026): TMDB's Animation genre (16) is left out of
+    the discover queries and dropped from every list, and so are Japanese-language
+    series (most anime; some carry only Action & Adventure or Sci-Fi & Fantasy).
 - Order: new and coming soon alternate, new first; slides with a video come before
   slides that only have art. Slides with no art at all are left out.
 - URLs are server-relative (`/api/...`) or absolute TMDB image URLs.
