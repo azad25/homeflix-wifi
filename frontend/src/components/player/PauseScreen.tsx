@@ -7,14 +7,14 @@
 // HomeFlix or in theaters. Each title carries a badge that says what is new
 // about it (Just added, New episodes, In theaters...).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, MessageSquareText, Play, Settings, SkipForward, X } from "lucide-react";
+import { ChevronRight, Play, SkipForward, X } from "lucide-react";
 import type { Media } from "@/types/media";
 import { getApiUrl } from "@/lib/api";
 import { useNavigate } from "@/hooks/useNavigate";
 import { updatePlaybackProgress } from "@/lib/playback";
-import { badgeStyle, loadPauseFeed, pauseArt, type PauseFeed, type PauseItem } from "@/lib/pauseFeed";
+import { badgeStyle, loadPauseFeed, pauseArt, peekPauseFeed, type PauseFeed, type PauseItem } from "@/lib/pauseFeed";
 
-const glass = "inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/20 backdrop-blur-xl transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white";
+const glass = "inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/20 transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white";
 const SLIDE_MS = 7000;
 const SLIDE_MS_REDUCED = 11000;
 
@@ -38,15 +38,43 @@ function Badge({ item, small }: { item: PauseItem; small?: boolean }) {
   );
 }
 
-/** A title's logo, or its name when it has none or the logo doesn't load. */
-function TitleArt({ item, className, textClass }: { item: PauseItem; className: string; textClass: string }) {
-  const [failed, setFailed] = useState("");
-  const logo = pauseArt(item.logo, "logo");
-  if (logo && failed !== logo) {
-    return <img src={logo} alt={item.title} onError={() => setFailed(logo)}
-      className={`${className} object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.7)]`} />;
+/**
+ * A title's logo or its name, never both: the logo once it has loaded, the
+ * name when there is none or it fails (or takes over 2.5 s). Nothing shows
+ * while the logo loads.
+ */
+function useLogo(url: string) {
+  const [state, setState] = useState<{ url: string; status: "loading" | "ready" | "failed" }>({ url, status: url ? "loading" : "failed" });
+  const status = state.url === url ? state.status : url ? "loading" : "failed";
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    const img = new Image();
+    const done = (ok: boolean) => { if (live) setState(s => (s.url === url && s.status !== "loading" ? s : { url, status: ok ? "ready" : "failed" })); };
+    const timer = window.setTimeout(() => done(false), 2500);
+    img.onload = () => { clearTimeout(timer); done(img.naturalWidth > 0); };
+    img.onerror = () => { clearTimeout(timer); done(false); };
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) { clearTimeout(timer); done(true); }
+    return () => { live = false; clearTimeout(timer); };
+  }, [url]);
+  return status;
+}
+
+function TitleArt({ title, logo, className, textClass, as: Tag = "h3" }: {
+  title: string; logo: string; className: string; textClass: string; as?: "h2" | "h3";
+}) {
+  const status = useLogo(logo);
+  if (status === "ready") {
+    return (
+      <Tag className="m-0">
+        <span className="sr-only">{title}</span>
+        <img src={logo} alt="" aria-hidden className={`${className} block object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.7)]`} />
+      </Tag>
+    );
   }
-  return <h3 className={`${textClass} line-clamp-2 break-words font-extrabold leading-[1.05] tracking-tight drop-shadow-[0_2px_12px_rgba(0,0,0,0.8)]`}>{item.title}</h3>;
+  if (status === "loading") return <Tag className={`${className} m-0 h-[clamp(36px,7vh,72px)]`} aria-label={title} />;
+  return <Tag className={`${textClass} m-0 line-clamp-2 break-words font-extrabold leading-[1.05] tracking-tight drop-shadow-[0_2px_12px_rgba(0,0,0,0.8)]`}>{title}</Tag>;
 }
 
 function meta(item: PauseItem) {
@@ -58,16 +86,24 @@ function meta(item: PauseItem) {
 }
 
 export default function PauseScreen({
-  media, series, logo, time, duration, formatTime, resume, close, settings, subtitles, next, ended,
+  open, media, series, logo, time, duration, formatTime, resume, close, next, ended,
 }: {
+  /** Shown (fades in) or hidden (fades out; stays mounted so it reopens at once). */
+  open: boolean;
   media: Media; series: Media | null; logo?: string; time: number; duration: number;
   formatTime: (seconds: number) => string; resume: () => void; close: () => void;
-  settings?: () => void; subtitles: () => void; next?: () => void; ended: boolean;
+  next?: () => void; ended: boolean;
 }) {
   const navigate = useNavigate();
   const reduced = useReducedMotion();
-  const [failedLogo, setFailedLogo] = useState("");
-  const [feed, setFeed] = useState<PauseFeed | null>(null);
+  const [feed, setFeed] = useState<PauseFeed | null>(() => peekPauseFeed());
+  // Fade in a frame after mounting, so the browser animates it.
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!open) { setVisible(false); return; }
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
+    return () => cancelAnimationFrame(id);
+  }, [open]);
   const [index, setIndex] = useState(0);
   const [prev, setPrev] = useState(-1);
   const [seen, setSeen] = useState<Set<number>>(() => new Set([0, 1]));
@@ -85,7 +121,6 @@ export default function PauseScreen({
   const poster = series?.tmdb_poster_url || (series?.poster_path && getApiUrl() + "/api/" + series.poster_path)
     || media.poster_url || media.tmdb_poster_url || getApiUrl() + "/api/posters/" + media.id;
   const ownBackdrop = series?.tmdb_backdrop_url || media.tmdb_backdrop_url || getApiUrl() + "/api/backdrops/" + media.id;
-  const showLogo = logo && failedLogo !== logo;
 
   useEffect(() => {
     let live = true;
@@ -117,17 +152,20 @@ export default function PauseScreen({
   // Decode the next backdrop before its turn, so every fade is smooth.
   useEffect(() => {
     if (slides.length < 2) return;
+    const next = slides[(index + 1) % slides.length];
     const img = new Image();
-    img.src = pauseArt(slides[(index + 1) % slides.length].backdrop, "backdrop");
+    img.src = pauseArt(next.backdrop, "backdrop");
+    if (next.logo) new Image().src = pauseArt(next.logo, "logo");
   }, [index, slides]);
 
-  const open = async (it: PauseItem) => {
+  const openTitle = async (it: PauseItem) => {
     if (media.id && duration > 0) await updatePlaybackProgress(media.id, time, duration).catch(() => {});
     close();
     navigate.push(it.href);
   };
 
   const slideMs = reduced ? SLIDE_MS_REDUCED : SLIDE_MS;
+  const still = hold || !open;
   // The slider waits while a mouse is over the cards or the slide, or the
   // keyboard is in them (a tap on a phone doesn't stop it).
   const holdProps = {
@@ -139,8 +177,9 @@ export default function PauseScreen({
   const keep = "[data-pause-keep], button, a";
 
   return (
-    <section aria-label={ended ? "Playback ended" : "Playback paused"} data-pause-screen=""
-      className="absolute inset-0 z-40 cursor-default overflow-hidden bg-black text-white"
+    <section aria-label={ended ? "Playback ended" : "Playback paused"} data-pause-screen="" aria-hidden={!open} inert={!open}
+      className={`absolute inset-0 z-40 cursor-default overflow-hidden bg-black text-white transition-opacity ease-out will-change-[opacity] ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+      style={{ transitionDuration: reduced ? "150ms" : visible ? "400ms" : "350ms" }}
       onPointerDown={e => { swipe.current = { x: e.clientX, y: e.clientY }; swiped.current = false; }}
       onPointerUp={e => {
         const s = swipe.current;
@@ -160,6 +199,8 @@ export default function PauseScreen({
         @keyframes hfx-pause-fill { from { transform: scaleX(0) } to { transform: scaleX(1) } }
         @keyframes hfx-pause-drift { from { transform: scale(1.09) translate3d(1.2%, 0.6%, 0) } to { transform: scale(1) translate3d(0, 0, 0) } }
         @keyframes hfx-pause-rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+        [data-pause-screen] .hfx-noscroll { scrollbar-width: none; -ms-overflow-style: none; }
+        [data-pause-screen] .hfx-noscroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
         @keyframes hfx-pause-dot { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
       `}</style>
 
@@ -174,7 +215,7 @@ export default function PauseScreen({
             style={{ transitionDuration: reduced ? "500ms" : "1400ms" }}>
             <img src={pauseArt(s.backdrop, "backdrop")} alt="" decoding="async"
               className="size-full object-cover object-[center_25%]"
-              style={!reduced && (i === index || i === prev) ? { animation: `hfx-pause-drift ${slideMs + 1600}ms ease-out both` } : undefined}
+              style={!reduced && (i === index || i === prev) ? { animation: `hfx-pause-drift ${slideMs + 1600}ms ease-out both`, animationPlayState: open ? "running" : "paused" } : undefined}
               onError={e => { e.currentTarget.style.visibility = "hidden"; }} />
           </div>
         ))}
@@ -183,7 +224,7 @@ export default function PauseScreen({
         <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/80 to-transparent" />
       </div>
 
-      <div className="relative z-10 flex h-full flex-col overflow-y-auto overflow-x-hidden [scrollbar-width:none]"
+      <div className="hfx-noscroll relative z-10 flex h-full flex-col overflow-y-auto overflow-x-hidden"
         style={{
           paddingTop: "max(10px, env(safe-area-inset-top))",
           paddingBottom: "max(12px, env(safe-area-inset-bottom))",
@@ -193,7 +234,7 @@ export default function PauseScreen({
         {/* Top bar */}
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.2em] ring-1 ring-white/15 backdrop-blur-xl">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.2em] ring-1 ring-white/15">
               <span className="size-2 rounded-full bg-red-500" style={reduced ? undefined : { animation: "hfx-pause-dot 1.6s ease-in-out infinite" }} />
               {ended ? "Finished" : "Paused"}
             </span>
@@ -217,9 +258,9 @@ export default function PauseScreen({
             </button>
             <div className="flex min-w-0 flex-1 flex-col gap-2 md:gap-3 [@media(max-height:500px)]:gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">{ended ? "You finished" : "You're watching"}</span>
-              {showLogo && <img src={logo} alt={title} onError={() => setFailedLogo(logo)}
-                className="hidden max-h-[9vh] max-w-[80%] self-start object-contain md:block [@media(max-height:500px)]:!hidden" />}
-              <h2 className={`line-clamp-2 break-words text-[clamp(22px,4.2vw,44px)] font-bold leading-[1.08] tracking-tight [@media(max-height:500px)]:text-xl ${showLogo ? "md:hidden [@media(max-height:500px)]:!block" : ""}`}>{title}</h2>
+              <TitleArt as="h2" title={title} logo={logo || ""}
+                className="max-h-[clamp(36px,7vh,96px)] max-w-[min(70vw,420px)] md:max-h-[clamp(48px,10vh,110px)] [@media(max-height:500px)]:max-h-[40px]"
+                textClass="text-[clamp(22px,4.2vw,44px)] font-bold [@media(max-height:500px)]:text-xl" />
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-white/85">
                 {!!year && <span>{year}</span>}
                 {episode && <span>S{media.season_number} E{media.episode_number}</span>}
@@ -242,8 +283,6 @@ export default function PauseScreen({
                   <Play className="size-5 fill-current" />{ended ? "Replay" : "Resume"}
                 </button>
                 {next && <button type="button" className={glass} aria-label="Next episode" title="Next episode" onClick={next}><SkipForward /></button>}
-                <button type="button" className={glass} aria-label="Audio & Subtitles" title="Audio & Subtitles" onClick={subtitles}><MessageSquareText /></button>
-                {settings && <button type="button" className={glass} aria-label="Settings" title="Settings" onClick={settings}><Settings /></button>}
               </div>
             </div>
           </div>
@@ -258,9 +297,9 @@ export default function PauseScreen({
                 {slide.source_label && <span className="rounded border border-white/40 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/90">{slide.source_label}</span>}
                 {slide.note && <span className="text-xs font-medium text-white/75">{slide.note}</span>}
               </div>
-              <button type="button" onClick={() => void open(slide)} aria-label={`Open ${slide.title}`}
+              <button type="button" onClick={() => void openTitle(slide)} aria-label={`Open ${slide.title}`}
                 className="flex max-w-full flex-col items-start rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white lg:items-end lg:text-right">
-                <TitleArt item={slide} className="max-h-[clamp(44px,11vh,120px)] max-w-[min(80vw,420px)] lg:object-right [@media(max-height:500px)]:max-h-[56px] [@media(max-height:500px)]:max-w-full"
+                <TitleArt title={slide.title} logo={pauseArt(slide.logo, "logo")} className="max-h-[clamp(44px,11vh,120px)] max-w-[min(80vw,420px)] lg:object-right [@media(max-height:500px)]:max-h-[56px] [@media(max-height:500px)]:max-w-full"
                   textClass="text-[clamp(22px,3.4vw,40px)] [@media(max-height:500px)]:text-lg" />
               </button>
               <div className="flex flex-wrap items-center gap-x-2.5 text-xs font-medium text-white/75 md:text-sm lg:justify-end [@media(max-height:700px)]:max-lg:hidden [@media(max-height:500px)]:hidden">
@@ -268,8 +307,8 @@ export default function PauseScreen({
                 {!!slide.rating && slide.rating >= 1 && <span className="text-amber-300">★ {slide.rating.toFixed(1)}</span>}
               </div>
               {slide.overview && <p className="hidden max-w-lg text-sm leading-relaxed text-white/70 lg:line-clamp-2 [@media(max-height:760px)]:!hidden">{slide.overview}</p>}
-              <button type="button" onClick={() => void open(slide)}
-                className="mt-1 inline-flex h-9 items-center gap-1 rounded-full bg-white/15 px-4 text-sm font-semibold ring-1 ring-white/25 backdrop-blur-xl transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white [@media(max-height:700px)]:max-lg:hidden [@media(max-height:500px)]:hidden">
+              <button type="button" onClick={() => void openTitle(slide)}
+                className="mt-1 inline-flex h-9 items-center gap-1 rounded-full bg-white/15 px-4 text-sm font-semibold ring-1 ring-white/25 transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white [@media(max-height:700px)]:max-lg:hidden [@media(max-height:500px)]:hidden">
                 {slide.source === "tmdb" ? "More info" : "Watch next"}<ChevronRight className="size-4" />
               </button>
             </div>
@@ -282,7 +321,7 @@ export default function PauseScreen({
             <div className="mb-2 flex items-center justify-between gap-4">
               {rows.length > 1 ? (
                 <div role="tablist" aria-label="New titles" data-pause-scroll=""
-                  className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none] [@media(max-height:500px)]:hidden">
+                  className="hfx-noscroll flex min-w-0 gap-1.5 overflow-x-auto overflow-y-hidden [@media(max-height:500px)]:hidden">
                   {rows.map(r => (
                     <button key={r.id} type="button" role="tab" aria-selected={row?.id === r.id} onClick={() => setTab(r.id)}
                       className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition md:text-sm ${row?.id === r.id ? "bg-white text-black" : "bg-white/10 text-white/85 ring-1 ring-white/15 hover:bg-white/20"}`}>
@@ -299,7 +338,7 @@ export default function PauseScreen({
                       <span className={`relative block h-1 overflow-hidden rounded-full bg-white/30 transition-all ${i === index ? "w-8 md:w-10" : "w-2.5 group-hover:bg-white/60"}`}>
                         {i === index && (
                           <span key={index} className="absolute inset-0 origin-left rounded-full bg-white"
-                            style={{ animation: `hfx-pause-fill ${slideMs}ms linear forwards`, animationPlayState: hold ? "paused" : "running" }}
+                            style={{ animation: `hfx-pause-fill ${slideMs}ms linear forwards`, animationPlayState: still ? "paused" : "running" }}
                             onAnimationEnd={() => go(index + 1)} />
                         )}
                       </span>
@@ -310,9 +349,9 @@ export default function PauseScreen({
             </div>
             {row && (
               <div data-pause-scroll="" role="tabpanel" aria-label={row.title}
-                className="-mx-1 flex snap-x gap-2.5 overflow-x-auto overscroll-x-contain px-1 pb-1 pt-1 [scrollbar-width:none] md:gap-3 [@media(max-height:360px)]:hidden">
+                className="hfx-noscroll -mx-1 flex snap-x gap-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-2 pt-2 md:gap-3 [@media(max-height:360px)]:hidden">
                 {row.items.map(it => (
-                  <button type="button" key={row.id + it.key} aria-label={`${it.title}, ${it.badge.toLowerCase()}`} onClick={() => void open(it)}
+                  <button type="button" key={row.id + it.key} aria-label={`${it.title}, ${it.badge.toLowerCase()}`} onClick={() => void openTitle(it)}
                     className={`group relative aspect-[2/3] w-[clamp(84px,24vw,104px)] shrink-0 snap-start overflow-hidden rounded-lg bg-white/10 text-left ring-1 transition duration-300 hover:-translate-y-1 hover:ring-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:w-[clamp(96px,13vw,150px)] lg:w-[min(9.5vw,17vh)] [@media(max-height:500px)]:w-[min(18vh,76px)] ${slide?.key === it.key ? "ring-white/80" : "ring-white/10"}`}>
                     <img alt="" loading="lazy" decoding="async" src={pauseArt(it.poster, "poster")}
                       className="size-full object-cover transition-transform duration-500 group-hover:scale-105"

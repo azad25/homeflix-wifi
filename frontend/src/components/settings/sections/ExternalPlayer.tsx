@@ -135,7 +135,7 @@ export default function ExternalPlayer({
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(sec).padStart(2, "0");
   };
-  const showPause = !preview && started && roomy && (paused || finished) && !panel && !failed;
+  const showPause = !preview && (paused || finished) && !panel && !failed;
   return (
     <section className="space-y-2 rounded-xl bg-black p-3" aria-label="ISP player">
       <div className="flex flex-wrap items-center gap-2">
@@ -191,10 +191,10 @@ export default function ExternalPlayer({
             )}
           </div>
           <AudioSubtitlesPanel open={panel} onClose={() => setPanel(false)} subtitles={subtitles} />
-          {showPause && (
-            <PauseScreen media={pausedMedia} series={null} logo={extra.logo} ended={finished}
+          {started && roomy && (
+            <PauseScreen open={showPause} media={pausedMedia} series={null} logo={extra.logo} ended={finished}
               time={clock.time} duration={clock.duration} formatTime={clockText}
-              close={onClose} subtitles={() => setPanel(true)}
+              close={onClose}
               resume={() => { void video.current?.play().catch(() => {}); }} />
           )}
         </>}

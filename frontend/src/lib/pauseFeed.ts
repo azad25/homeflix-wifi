@@ -41,6 +41,12 @@ export interface PauseFeed {
 const FEED_QUERY = "?isp=1";
 
 let cached: { at: number; feed: Promise<PauseFeed | null> } | null = null;
+let ready: PauseFeed | null = null;
+
+/** The last answer, if one has arrived (so the pause screen opens with its slides). */
+export function peekPauseFeed(): PauseFeed | null {
+  return ready;
+}
 
 /** One request every few minutes: pausing again reuses the answer. */
 export function loadPauseFeed(): Promise<PauseFeed | null> {
@@ -50,7 +56,7 @@ export function loadPauseFeed(): Promise<PauseFeed | null> {
     .then((d: PauseFeed | null) => (d && Array.isArray(d.slides) && Array.isArray(d.rows) ? d : null))
     .catch(() => null);
   cached = { at: Date.now(), feed };
-  feed.then(d => { if (!d) cached = null; });
+  feed.then(d => { if (d) ready = d; else cached = null; });
   return feed;
 }
 
