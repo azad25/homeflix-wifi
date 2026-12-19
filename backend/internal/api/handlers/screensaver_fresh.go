@@ -240,7 +240,7 @@ func buildFreshSaver(tmdb *services.TMDBService, prefs saverPrefs, now time.Time
 			"vote_count.gte":        {strconv.Itoa(minVotes)},
 			"page":                  {strconv.Itoa(page)},
 			"language":              {"en-US"},
-			"without_genres":        {"10763,10764,10766,10767"}, // news, reality, soap, talk
+			"without_genres":        {"16,10763,10764,10766,10767"}, // animation, news, reality, soap, talk
 		}
 		if len(genres) > 0 {
 			parts := make([]string, len(genres))
@@ -304,7 +304,8 @@ wait:
 	lists := []*[]screensaver.Item{&out.Month, &out.Fresh, &out.ForYou}
 	for i, q := range queries {
 		for _, s := range got[i] {
-			if s.MediaType != q.media {
+			// No animation or anime among the TMDB titles (Ferdous, December 2026).
+			if s.MediaType != q.media || s.IsAnimation() {
 				continue
 			}
 			if q.maxAge > 0 && !releasedWithin(s.Date, q.maxAge, now) {

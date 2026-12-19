@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,6 +26,7 @@ type ShelfItem struct {
 	Date         string  `json:"date,omitempty"` // release / first air date
 	Rating       float64 `json:"rating,omitempty"`
 	GenreIDs     []int   `json:"genre_ids,omitempty"`
+	Language     string  `json:"original_language,omitempty"`
 	// Set by the handler when the title is already in the library.
 	LocalID int `json:"local_id,omitempty"`
 	// Set by the handler when an ISP source has the title: the web page
@@ -101,6 +103,7 @@ type shelfResponse struct {
 		FirstAirDate string  `json:"first_air_date"`
 		VoteAverage  float64 `json:"vote_average"`
 		GenreIDs     []int   `json:"genre_ids"`
+		Language     string  `json:"original_language"`
 		Adult        bool    `json:"adult"`
 	} `json:"results"`
 }
@@ -118,13 +121,75 @@ func (r shelfResponse) items(media string) []ShelfItem {
 			continue // people in trending/all, or no artwork to show
 		}
 		it := ShelfItem{ID: r.ID, MediaType: mt, Title: r.Title, Overview: r.Overview, PosterPath: r.PosterPath,
-			BackdropPath: r.BackdropPath, Date: r.ReleaseDate, Rating: r.VoteAverage, GenreIDs: r.GenreIDs}
+			BackdropPath: r.BackdropPath, Date: r.ReleaseDate, Rating: r.VoteAverage, GenreIDs: r.GenreIDs,
+			Language: r.Language}
 		if mt == "tv" {
 			it.Title, it.Date = r.Name, r.FirstAirDate
 		}
 		items = append(items, it)
 	}
 	return items
+}
+
+// TMDBAnimation is TMDB's Animation genre (the same id for films and series).
+const TMDBAnimation = 16
+
+// IsAnimation reports a TMDB title that is animation or anime: the Animation
+// genre, or a Japanese-language series (TMDB lists most anime as both; some
+// anime series carry only Action & Adventure or Sci-Fi & Fantasy).
+func (s ShelfItem) IsAnimation() bool {
+	for _, g := range s.GenreIDs {
+		if g == TMDBAnimation {
+			return true
+		}
+	}
+	return s.MediaType == "tv" && s.Language == "ja"
+}
+
+// Logo returns the URL of a title's TMDB logo ("" if it has none): English
+// or textless first, PNG first, then the most voted. Cached for a day.
+func (t *TMDBService) Logo(mediaType string, id int) (string, error) {
+	if mediaType != "movie" && mediaType != "tv" || id <= 0 {
+		return "", fmt.Errorf("bad title")
+	}
+	key := fmt.Sprintf("logo:%s:%d", mediaType, id)
+	if v, ok := shelfCache.Load(key); ok {
+		if e := v.(shelfCacheEntry); time.Since(e.at) < 24*time.Hour {
+			return e.key, nil
+		}
+	}
+	var resp struct {
+		Logos []struct {
+			FilePath string  `json:"file_path"`
+			Language string  `json:"iso_639_1"`
+			Votes    float64 `json:"vote_average"`
+		} `json:"logos"`
+	}
+	if err := t.tmdbGet(fmt.Sprintf("/%s/%d/images", mediaType, id), url.Values{"include_image_language": {"en,null"}}, &resp); err != nil {
+		return "", err
+	}
+	best, bestScore := "", -1.0
+	for _, l := range resp.Logos {
+		if l.FilePath == "" || l.Language != "" && l.Language != "en" {
+			continue
+		}
+		score := l.Votes
+		if l.Language == "en" {
+			score += 20
+		}
+		if strings.HasSuffix(strings.ToLower(l.FilePath), ".png") {
+			score += 10
+		}
+		if score > bestScore {
+			best, bestScore = l.FilePath, score
+		}
+	}
+	logo := ""
+	if best != "" {
+		logo = "https://image.tmdb.org/t/p/w500" + best
+	}
+	shelfCache.Store(key, shelfCacheEntry{at: time.Now(), key: logo})
+	return logo, nil
 }
 
 // NewTMDBServiceAt is a TMDB client for another server (tests use a fake one).

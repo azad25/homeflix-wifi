@@ -56,7 +56,11 @@ func GetScreensaver(cs *comingsoon.Service, mediaService *services.MediaService,
 		if cs != nil {
 			snap := cs.Snapshot(false)
 			for _, e := range append(append([]comingsoon.Entry{}, snap.Movies...), snap.Series...) {
-				it := screensaverUpcoming(comingSoonView(e, nil))
+				v := comingSoonView(e, nil)
+				if saverAnimated(v.Genres) {
+					continue // TMDB titles: no animation or anime
+				}
+				it := screensaverUpcoming(v)
 				if external.IsTMDBImage(it.BackdropURL) && external.IsTMDBImage(it.PosterURL) {
 					upcoming = append(upcoming, it)
 				}
@@ -248,6 +252,16 @@ func completeSlides(items []screensaver.Item, played saverPlayed) []screensaver.
 		out = append(out, it)
 	}
 	return out
+}
+
+// saverAnimated: a Coming Soon title in TMDB's Animation genre.
+func saverAnimated(genres []string) bool {
+	for _, g := range genres {
+		if strings.EqualFold(strings.TrimSpace(g), "animation") {
+			return true
+		}
+	}
+	return false
 }
 
 func firstN(l []string, n int) []string {

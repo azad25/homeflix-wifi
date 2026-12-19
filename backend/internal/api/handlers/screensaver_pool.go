@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,36 +19,33 @@ import (
 // The screen saver can run for hours, so it draws from every list the server
 // has. These are the library's lists; the ISP catalog, Coming Soon and fresh
 // TMDB titles add theirs in GetScreensaver. Each list is built once every few
-// minutes. The library lists are kept short and, apart from the newest
-// additions and what is trending, to films of the last saverLibraryYears, so
-// new TMDB titles fill most of the rotation (Spread shares slides by list size).
+// minutes.
+//
+// The TV app shows every library slide as "NEW ON HOMEFLIX" with when it was
+// added ("Added 3 days ago", else "Recently added"), so only titles that
+// really arrived in the last saverAddedDays are library slides: films whose
+// file arrived then, and series that got a new episode then. When a file
+// really arrived is services.AddedAt (a rescan or a rebuilt database doesn't
+// make an old film new). New TMDB titles fill the rest of the rotation.
 const (
-	saverPoolTTL      = 10 * time.Minute
-	saverRecent       = 30 // newest additions
-	saverRated        = 20 // best rated
-	saverPerGenre     = 2  // best rated of each genre
-	saverDiscover     = 20 // a fresh random sample of the rest
-	saverSeries       = 20 // newest series
-	saverSeriesRated  = 10 // best rated series
-	saverLibraryYears = 10 // rated, genre and random picks: released in the last 10 years
-	saverTMDBBudget   = 2 * time.Second
+	saverPoolTTL    = 10 * time.Minute
+	saverAddedDays  = 30 // "recently added"
+	saverRecent     = 30 // newest films
+	saverSeries     = 20 // series with new episodes
+	saverTMDBBudget = 2 * time.Second
 )
-
-// TMDB lists used to find what is trending in the library, and the one used
-// for upcoming films the library doesn't have yet.
-var saverTrendingShelves = []string{"trending-movies", "popular-movies", "trending-tv", "popular-tv"}
 
 const saverUpcomingShelf = "upcoming"
 
 // saverLists are the library's slides, by list, highest priority first.
 type saverLists struct {
-	Trending, Recent, Rated, Genres, Discover, Series, Upcoming []screensaver.Item
+	Recent, Series, Upcoming []screensaver.Item
 	// What the household has played or started (see playedLibrary).
 	Played saverPlayed
 }
 
 func (l saverLists) all() [][]screensaver.Item {
-	return [][]screensaver.Item{l.Trending, l.Recent, l.Rated, l.Genres, l.Discover, l.Series}
+	return [][]screensaver.Item{l.Recent, l.Series}
 }
 
 // saverPlayed identifies played titles the way dedupeSaverLists identifies a
@@ -139,140 +137,131 @@ func librarySaverLists(media *services.MediaService, tmdb *services.TMDBService)
 
 func buildSaverLists(media *services.MediaService, tmdb *services.TMDBService) saverLists {
 	var out saverLists
-	var trendingIDs []tmdbRef
-	trendingIDs, out.Upcoming = tmdbSaverShelves(tmdb)
+	out.Upcoming = tmdbSaverUpcoming(tmdb)
 	if media == nil || media.DBManager == nil {
 		return out
 	}
+	since := time.Now().AddDate(0, 0, -saverAddedDays)
 	_ = media.DBManager.WithReadOnly(func(db *gorm.DB) error {
-		movies := func(q *gorm.DB) []screensaver.Item {
-			var rows []models.Media
-			if q.Preload("Genres").Find(&rows).Error != nil {
-				return nil
-			}
-			var items []screensaver.Item
-			for _, m := range rows {
-				if it, ok := movieSaverSlide(m); ok {
-					items = append(items, it)
-				}
-			}
-			return items
-		}
-		series := func(q *gorm.DB) []screensaver.Item {
-			var rows []models.Series
-			if q.Preload("Genres").Find(&rows).Error != nil {
-				return nil
-			}
-			var items []screensaver.Item
-			for _, s := range rows {
-				if it, ok := seriesSaverSlide(s); ok {
-					items = append(items, it)
-				}
-			}
-			return items
-		}
-		film := func() *gorm.DB { return db.Model(&models.Media{}).Where("type = ? AND adult = ?", "movie", false) }
-		byIDs := func(ids []uint) []screensaver.Item {
-			if len(ids) == 0 {
-				return nil
-			}
-			found := movies(film().Where("id IN ?", ids))
-			return inOrder(found, ids, "new:")
-		}
-
 		// Recently played and continue watching stay off the screen saver:
 		// collect them so every list (ISP and TMDB too) can leave them out.
 		out.Played = playedLibrary(db)
-
-		// TMDB's trending and popular titles the library has.
-		if len(trendingIDs) > 0 {
-			var movieIDs, tvIDs []int
-			for _, t := range trendingIDs {
-				if t.tv {
-					tvIDs = append(tvIDs, t.id)
-				} else {
-					movieIDs = append(movieIDs, t.id)
-				}
-			}
-			if len(movieIDs) > 0 {
-				out.Trending = movies(film().Where("tmdb_id IN ?", movieIDs).Order("popularity DESC, id DESC"))
-			}
-			if len(tvIDs) > 0 {
-				out.Trending = append(out.Trending, series(db.Model(&models.Series{}).Where("tmdb_id IN ?", tvIDs).Order("id DESC"))...)
-			}
-		}
-
-		out.Recent = movies(film().Order("created_at DESC, id DESC").Limit(saverRecent))
-		since := time.Now().Year() - saverLibraryYears
-		out.Rated = movies(film().Where("rating > 0 AND year >= ?", since).Order("rating DESC, view_count DESC, id DESC").Limit(saverRated))
-
-		// The best rated films of every genre, so no genre is left out.
-		var genreIDs []uint
-		db.Raw(`SELECT media_id FROM (
-			SELECT mg.media_id AS media_id, ROW_NUMBER() OVER (PARTITION BY mg.genre_id ORDER BY m.rating DESC, m.id DESC) AS rn
-			FROM media_genres mg JOIN media m ON m.id = mg.media_id
-			WHERE m.type = 'movie' AND NOT m.adult AND m.deleted_at IS NULL AND m.year >= ?
-		) WHERE rn <= ?`, since, saverPerGenre).Scan(&genreIDs)
-		out.Genres = byIDs(uniqueIDs(genreIDs, 0))
-
-		// A new random sample every time the lists are rebuilt.
-		out.Discover = movies(film().Where("year >= ?", since).Order("RANDOM()").Limit(saverDiscover))
-
-		out.Series = series(db.Model(&models.Series{}).Order("created_at DESC, id DESC").Limit(saverSeries))
-		out.Series = append(out.Series, series(db.Model(&models.Series{}).Where("rating > 0 AND year >= ?", since).Order("rating DESC, id DESC").Limit(saverSeriesRated))...)
+		out.Recent = recentSaverFilms(db, since)
+		out.Series = newEpisodeSaverSeries(db, since)
 		return nil
 	})
 	return out
 }
 
-type tmdbRef struct {
-	id int
-	tv bool
-}
-
-// tmdbSaverShelves reads TMDB's trending and popular lists (for the titles the
-// library has) and its upcoming films. TMDB answers are cached for hours; a
-// list that doesn't answer within the budget is skipped this time.
-func tmdbSaverShelves(tmdb *services.TMDBService) ([]tmdbRef, []screensaver.Item) {
-	if tmdb == nil {
-		return nil, nil
+// recentSaverFilms are the films that really arrived since then, newest
+// first, with their real arrival time as added_at.
+func recentSaverFilms(db *gorm.DB, since time.Time) []screensaver.Item {
+	var rows []models.Media
+	// created_at is never earlier than the real arrival, so the window can
+	// be read from it and checked against the file.
+	if db.Model(&models.Media{}).Preload("Genres").Where("type = ? AND adult = ? AND created_at >= ?", "movie", false, since).
+		Order("created_at DESC, id DESC").Limit(saverRecent*3).Find(&rows).Error != nil {
+		return nil
 	}
-	type result struct {
-		name  string
-		items []services.ShelfItem
+	type film struct {
+		m     models.Media
+		added time.Time
 	}
-	names := append(append([]string{}, saverTrendingShelves...), saverUpcomingShelf)
-	done := make(chan result, len(names)+1)
-	for _, name := range names {
-		go func(name string) {
-			items, _, _ := tmdb.Shelf(name, 1)
-			done <- result{name, items}
-		}(name)
-	}
-	var refs []tmdbRef
-	var upcoming []screensaver.Item
-	timeout := time.After(saverTMDBBudget)
-	today := time.Now().Format("2006-01-02")
-	for range names {
-		select {
-		case r := <-done:
-			for _, it := range r.items {
-				if r.name != saverUpcomingShelf {
-					refs = append(refs, tmdbRef{it.ID, it.MediaType == "tv"})
-					continue
-				}
-				if it.MediaType != "movie" || it.Date <= today || len(it.Date) < 10 {
-					continue
-				}
-				if slide, ok := upcomingSaverSlide(it); ok {
-					upcoming = append(upcoming, slide)
-				}
-			}
-		case <-timeout:
-			return refs, upcoming
+	var films []film
+	for _, m := range rows {
+		if added := services.AddedAt(m.FilePath, m.CreatedAt); !added.Before(since) {
+			films = append(films, film{m, added})
 		}
 	}
-	return refs, upcoming
+	sort.SliceStable(films, func(i, j int) bool { return films[i].added.After(films[j].added) })
+	var items []screensaver.Item
+	for _, f := range films {
+		if len(items) == saverRecent {
+			break
+		}
+		if it, ok := movieSaverSlide(f.m); ok {
+			it.AddedAt = f.added.UTC().Format(time.RFC3339)
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// newEpisodeSaverSeries are the series with an episode that really arrived
+// since then, by their newest episode; added_at is that episode's arrival.
+func newEpisodeSaverSeries(db *gorm.DB, since time.Time) []screensaver.Item {
+	var eps []models.Media
+	if db.Model(&models.Media{}).Select("id, series_id, file_path, created_at").
+		Where("series_id IS NOT NULL AND series_id > 0 AND created_at >= ?", since).
+		Order("created_at DESC").Limit(2000).Find(&eps).Error != nil {
+		return nil
+	}
+	newest := map[uint]time.Time{}
+	checked := map[uint]int{}
+	for _, e := range eps {
+		id := *e.SeriesID
+		if checked[id] >= 3 { // the newest few episodes of a series are enough
+			continue
+		}
+		checked[id]++
+		if added := services.AddedAt(e.FilePath, e.CreatedAt); !added.Before(since) && added.After(newest[id]) {
+			newest[id] = added
+		}
+	}
+	if len(newest) == 0 {
+		return nil
+	}
+	ids := make([]uint, 0, len(newest))
+	for id := range newest {
+		ids = append(ids, id)
+	}
+	var rows []models.Series
+	if db.Preload("Genres").Where("id IN ?", ids).Find(&rows).Error != nil {
+		return nil
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return newest[rows[i].ID].After(newest[rows[j].ID]) })
+	var items []screensaver.Item
+	for _, s := range rows {
+		if len(items) == saverSeries {
+			break
+		}
+		if it, ok := seriesSaverSlide(s); ok {
+			it.AddedAt = newest[s.ID].UTC().Format(time.RFC3339)
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// tmdbSaverUpcoming reads TMDB's upcoming films (release date still ahead,
+// no animation). TMDB answers are cached for hours; a list that doesn't
+// answer within the budget is skipped this time.
+func tmdbSaverUpcoming(tmdb *services.TMDBService) []screensaver.Item {
+	if tmdb == nil {
+		return nil
+	}
+	done := make(chan []services.ShelfItem, 1)
+	go func() {
+		items, _, _ := tmdb.Shelf(saverUpcomingShelf, 1)
+		done <- items
+	}()
+	var shelf []services.ShelfItem
+	select {
+	case shelf = <-done:
+	case <-time.After(saverTMDBBudget):
+		return nil
+	}
+	today := time.Now().Format("2006-01-02")
+	var upcoming []screensaver.Item
+	for _, it := range shelf {
+		if it.MediaType != "movie" || it.Date <= today || len(it.Date) < 10 || it.IsAnimation() {
+			continue
+		}
+		if slide, ok := upcomingSaverSlide(it); ok {
+			upcoming = append(upcoming, slide)
+		}
+	}
+	return upcoming
 }
 
 // movieSaverSlide is a library film as a slide, when its art passes the
@@ -391,21 +380,6 @@ func uniqueIDs(ids []uint, limit int) []uint {
 		out = append(out, id)
 		if limit > 0 && len(out) == limit {
 			break
-		}
-	}
-	return out
-}
-
-// inOrder puts slides found by ID back in the order of ids.
-func inOrder(items []screensaver.Item, ids []uint, prefix string) []screensaver.Item {
-	byKey := map[string]screensaver.Item{}
-	for _, it := range items {
-		byKey[it.Key] = it
-	}
-	out := make([]screensaver.Item, 0, len(items))
-	for _, id := range ids {
-		if it, ok := byKey[prefix+strconv.FormatUint(uint64(id), 10)]; ok {
-			out = append(out, it)
 		}
 	}
 	return out

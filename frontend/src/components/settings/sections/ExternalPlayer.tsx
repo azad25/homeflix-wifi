@@ -1,6 +1,8 @@
 "use client";
 
 import AudioSubtitlesPanel from "../../player/AudioSubtitlesPanel";
+import PauseScreen from "../../player/PauseScreen";
+import type { Media } from "@/types/media";
 import { SubtitleOverlay, Unavailable, useSubtitles } from "../../player/SubtitleOverlay";
 import { useMemo, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
@@ -56,6 +58,11 @@ export default function ExternalPlayer({
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(true);
   const [finished, setFinished] = useState(false);
+  // The pause screen shows once playback has started, in a player big
+  // enough for it (fullscreen, or an inline box at least pauseMinHeight tall).
+  const [started, setStarted] = useState(false);
+  const [roomy, setRoomy] = useState(false);
+  const [clock, setClock] = useState({ time: 0, duration: 0 });
   const start = useRef(0);
   const lastSave = useRef(0);
   const progress = useRef(onProgress);
@@ -106,6 +113,29 @@ export default function ExternalPlayer({
       events.forEach(name => el.removeEventListener(name, show));
     };
   }, [preview]);
+  useEffect(() => {
+    const box = frame.current;
+    if (!box || preview) return;
+    const check = () => setRoomy(!!document.fullscreenElement || box.clientHeight >= 420);
+    const observer = new ResizeObserver(check);
+    observer.observe(box);
+    document.addEventListener("fullscreenchange", check);
+    check();
+    return () => { observer.disconnect(); document.removeEventListener("fullscreenchange", check); };
+  }, [preview]);
+  const extra = item as Entry & { id: number; logo?: string; poster?: string; banner?: string };
+  const pausedMedia = useMemo(() => ({
+    id: item.id, title: item.title, year: item.year, rating: item.rating, description: item.description,
+    type: item.episode != null ? "episode" : "movie", season_number: item.season, episode_number: item.episode,
+    tmdb_id: item.tmdb_id, genre_names: item.genres ? item.genres.split(/[,·|]/).map(g => g.trim()).filter(Boolean) : [],
+    poster_url: extra.poster || item.poster_path, tmdb_backdrop_url: extra.banner || item.banner_path,
+  }) as unknown as Media, [item, extra.poster, extra.banner]);
+  const clockText = (seconds: number) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(sec).padStart(2, "0");
+  };
+  const showPause = !preview && started && roomy && (paused || finished) && !panel && !failed;
   return (
     <section className="space-y-2 rounded-xl bg-black p-3" aria-label="ISP player">
       <div className="flex flex-wrap items-center gap-2">
@@ -145,8 +175,9 @@ export default function ExternalPlayer({
             }
           }}
           onPlay={() => { setPaused(false); setFinished(false); }}
-          onPause={() => setPaused(true)}
-          onEnded={() => setFinished(true)}
+          onPlaying={() => setStarted(true)}
+          onPause={(e) => { setPaused(true); setClock({ time: e.currentTarget.currentTime, duration: e.currentTarget.duration || 0 }); }}
+          onEnded={(e) => { setFinished(true); setClock({ time: e.currentTarget.currentTime, duration: e.currentTarget.duration || 0 }); }}
         />
         {!preview && <>
           <SubtitleOverlay hidden={paused || finished} video={video} state={subtitles} controls={controls || panel} />
@@ -160,6 +191,12 @@ export default function ExternalPlayer({
             )}
           </div>
           <AudioSubtitlesPanel open={panel} onClose={() => setPanel(false)} subtitles={subtitles} />
+          {showPause && (
+            <PauseScreen media={pausedMedia} series={null} logo={extra.logo} ended={finished}
+              time={clock.time} duration={clock.duration} formatTime={clockText}
+              close={onClose} subtitles={() => setPanel(true)}
+              resume={() => { void video.current?.play().catch(() => {}); }} />
+          )}
         </>}
       </div>
       {failed ? (

@@ -69,6 +69,8 @@ func TestScreensaverLibraryPool(t *testing.T) {
 	movie("No Poster", 2016, 105, "", backdrop, "", nil)
 	movie("Adult", 2015, 106, poster, backdrop, "", func(m *models.Media) { m.Adult = true })
 	watched := movie("Watched", 2014, 107, poster, backdrop, "", nil)
+	oldFilm := movie("Old Favourite", 2024, 108, poster, backdrop, "", nil)
+	db.Model(&oldFilm).UpdateColumn("created_at", time.Now().AddDate(-2, 0, 0))
 
 	show := models.Series{Title: "Show", Year: 2024, TMDBID: 23, UUID: "show", Rating: 8,
 		TMDBPosterURL: "https://image.tmdb.org/t/p/w500/p.jpg", TMDBBackdropURL: tmdbBackdrop}
@@ -117,16 +119,10 @@ func TestScreensaverLibraryPool(t *testing.T) {
 		!lists.Played["tv:tmdb:23"] || lists.Played["key:"+fmt.Sprintf("new:%d", good.ID)] {
 		t.Fatalf("played = %v", lists.Played)
 	}
-	// Genre and random picks are films of the last saverLibraryYears, at
-	// most saverPerGenre per genre (here the two newest Drama rows, which
-	// have no usable art), so "Watched" (2014) is left out as too old.
-	if len(lists.Genres) != 0 || len(lists.Discover) != 2 {
-		t.Fatalf("genres = %d, discover = %d", len(lists.Genres), len(lists.Discover))
-	}
-	for _, it := range lists.Discover {
-		if it.Year < time.Now().Year()-saverLibraryYears {
-			t.Fatalf("old film in discover: %+v", it)
-		}
+	// A film that arrived long ago is not "recently added", whatever its
+	// rating or genre.
+	if _, ok := recent[fmt.Sprintf("new:%d", oldFilm.ID)]; ok {
+		t.Fatalf("old film listed as recently added: %+v", lists.Recent)
 	}
 	if s := keys(lists.Series)[fmt.Sprintf("series:%d", show.ID)]; s.MediaType != "tv" || s.PosterURL == "" || len(keys(lists.Series)) != 1 {
 		t.Fatalf("series = %+v", lists.Series)

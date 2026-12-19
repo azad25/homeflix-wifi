@@ -39,18 +39,21 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
 }
 ```
 
-- **Library** (each list rebuilt at most every 10 minutes):
-  - *Trending*: library films and series that are on TMDB's trending or popular lists
-    this week.
-  - *New arrivals*: the 30 newest films by date added. `video_url` is the preview clip
-    when the film has one, as for the app's tiles.
-  - *Best rated*: the 20 best rated films of the last 10 years.
-  - *Every genre*: the 2 best rated films of each genre, of the last 10 years.
-  - *Discover*: 20 random films of the last 10 years, a new sample each rebuild.
-  - *Series*: the 20 newest series and the 10 best rated of the last 10 years (key
-    `series:<id>`).
-  The library lists are kept short on purpose (December 2026): new TMDB titles fill most
-  of the rotation, older library titles less of it.
+- **Library** (each list rebuilt at most every 10 minutes). The TV app shows every
+  library slide as NEW ON HOMEFLIX with when it was added ("Added 3 days ago", else
+  "Recently added"), so since December 19, 2026 only titles that really arrived in the
+  last 30 days are library slides:
+  - *New arrivals*: up to 30 films whose file arrived in the last 30 days, newest first.
+    `video_url` is the preview clip when the film has one, as for the app's tiles.
+  - *New episodes*: up to 20 series that got an episode in the last 30 days (key
+    `series:<id>`), by their newest episode.
+  `added_at` is when the file really arrived (`services.AddedAt`): the earlier of the
+  row's `created_at` and the file's inode change time (when it was copied, moved or
+  renamed into place). A rescan, a rebuilt database or a metadata refresh can give an
+  old file a new row; the file keeps its own time, so it isn't shown as new. Older
+  library titles (best rated, every genre, random picks, trending) are no longer
+  screen saver slides: the TV would call them "Recently added". New TMDB titles fill
+  the rotation instead.
   Library slides are `kind: "new"`. Each needs a proper poster and backdrop: a local image
   file that passes the artwork rule below, or a TMDB image URL. When a film or series has
   both a TMDB poster and a TMDB backdrop, those are used (one TMDB entry, so they always
@@ -59,7 +62,8 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
 - **Coming soon**: the Coming Soon lineup (docs/COMING_SOON.md). `video_url` is the
   downloaded trailer once its state is `ready`. Trailers start past the studio cards
   (`video_start`) and play about 30 seconds (`video_duration`). Plus films on TMDB's
-  upcoming list with a release date still ahead (art only, no trailer).
+  upcoming list with a release date still ahead (art only, no trailer). Titles in TMDB's
+  Animation genre are left out.
 - **Fresh TMDB titles** (handlers/screensaver_fresh.go; lists rebuilt at most every 10
   minutes, TMDB answers cached 3 hours, 3 seconds per rebuild, a list that is late is
   tried again after a minute). Titles the library doesn't have, as Coming Soon slides
@@ -77,6 +81,9 @@ clients; it is sent gzipped when the client accepts gzip and it is over 4 KB.
     7 or more (counted twice) and, on the TV, what was played on the ISP. No history,
     no "for you" list.
   - News, reality, soap and talk shows are left out of the discover queries.
+  - No animation or anime (December 19, 2026): TMDB's Animation genre (16) is left out of
+    the discover queries and dropped from every list, and so are Japanese-language
+    series (most anime; some carry only Action & Adventure or Sci-Fi & Fantasy).
 - **ISP new and trending** (Android TV app only, when the ISP catalog is set up): titles
   from published sources with "Include in TV feed" on, and with artwork, as the TV lists
   show them (best encode of a movie, one slide per series). The feed is kept 10 minutes
