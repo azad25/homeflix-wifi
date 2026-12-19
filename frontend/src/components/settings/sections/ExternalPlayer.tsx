@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import AudioSubtitlesPanel from "../../player/AudioSubtitlesPanel";
+import { SubtitleOverlay, Unavailable, useSubtitles } from "../../player/SubtitleOverlay";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import type { Entry } from "./ExternalCatalog";
 
@@ -18,7 +20,6 @@ export const SUBTITLE_MESSAGES = [
 export default function ExternalPlayer({
   selection,
   exactStart = Infinity,
-  autoSubs = false,
   playback,
   onClose,
   startAt = 0,
@@ -26,8 +27,6 @@ export default function ExternalPlayer({
 }: {
   selection: Selection;
   exactStart?: number;
-  /** OpenSubtitles tracks also match by title, not only the exact file. */
-  autoSubs?: boolean;
   playback: Playback;
   onClose: () => void;
   startAt?: number;
@@ -35,9 +34,28 @@ export default function ExternalPlayer({
 }) {
   const { item, preview } = selection;
   const video = useRef<HTMLVideoElement>(null);
-  const [caption, setCaption] = useState(-1);
-  const [track, setTrack] = useState("");
-  const [warning, setWarning] = useState("");
+  const [panel, setPanel] = useState(false);
+  const [controls, setControls] = useState(true);
+  const frame = useRef<HTMLDivElement>(null);
+  // Preserve server indexes when the language list is filtered or numbered.
+  const languages = JSON.stringify(item.captions?.map(c => c.language) ?? []);
+  const source = useMemo(() => async () => {
+    const list: string[] = JSON.parse(languages);
+    return list.map((language, id) => ({
+      id, language,
+      manualKey: id >= exactStart ? "external:" + item.id + ":" + id : undefined,
+      load: async () => {
+        try {
+          return await (await playback.caption(id)).text();
+        } catch (error) {
+          if (error instanceof Error && SUBTITLE_MESSAGES.includes(error.message))
+            throw new Unavailable(error.message);
+          throw error;
+        }
+      },
+    }));
+  }, [languages, item.id, playback, exactStart]);
+  const subtitles = useSubtitles(preview ? null : source);
   const [failed, setFailed] = useState(false);
   const [finished, setFinished] = useState(false);
   const start = useRef(0);
@@ -75,26 +93,21 @@ export default function ExternalPlayer({
     };
   }, [playback]);
   useEffect(() => {
-    setTrack("");
-    setWarning("");
-    if (caption < 0) return;
-    let disposed = false;
-    let url = "";
-    playback
-      .caption(caption)
-      .then((blob) => {
-        if (disposed) return;
-        url = URL.createObjectURL(blob);
-        setTrack(url);
-      })
-      .catch((error) => {
-        if (!disposed) setWarning(SUBTITLE_MESSAGES.includes(error?.message) ? error.message : "Could not load this subtitle track.");
-      });
-    return () => {
-      disposed = true;
-      if (url) URL.revokeObjectURL(url);
+    const el = video.current;
+    if (!el || preview) return;
+    let timer: number;
+    const show = () => {
+      setControls(true);
+      clearTimeout(timer);
+      if (!el.paused) timer = window.setTimeout(() => setControls(false), 3000);
     };
-  }, [caption, playback]);
+    const events = ["pointermove", "pointerdown", "keydown", "play", "pause"];
+    events.forEach(name => el.addEventListener(name, show));
+    return () => {
+      clearTimeout(timer);
+      events.forEach(name => el.removeEventListener(name, show));
+    };
+  }, [preview]);
   return (
     <section className="space-y-2 rounded-xl bg-black p-3" aria-label="ISP player">
       <div className="flex flex-wrap items-center gap-2">
@@ -106,47 +119,49 @@ export default function ExternalPlayer({
           Close player
         </Button>
       </div>
-      <video
-        ref={video}
-        controls={!preview}
-        muted={preview}
-        playsInline
-        autoPlay
-        crossOrigin="use-credentials"
-        preload="metadata"
-        className="w-full max-h-[65vh] rounded-lg bg-black aspect-video"
-        src={preview && finished ? undefined : playback.url}
-        onError={() => setFailed(true)}
-        onLoadedMetadata={(e) => {
-          const el = e.currentTarget;
-          if (!preview && startAt > 0 && startAt < el.duration) el.currentTime = startAt;
-          if (preview && Number.isFinite(el.duration)) {
-            start.current = Math.max(0, Math.min(el.duration * 0.12, el.duration - 12));
-            el.currentTime = start.current;
-          }
-        }}
-        onTimeUpdate={(e) => {
-          if (preview && e.currentTarget.currentTime >= start.current + 12) {
-            e.currentTarget.pause();
-            setFinished(true);
-          }
-        }}
-        onEnded={() => setFinished(true)}
-      >
-        {track && (
-          <track
-            key={track}
-            src={track}
-            kind="subtitles"
-            label={item.captions?.[caption]?.language}
-            srcLang={item.captions?.[caption]?.language}
-            default
-            onLoad={(e) => {
-              e.currentTarget.track.mode = "showing";
-            }}
-          />
-        )}
-      </video>
+      <div ref={frame} className="relative overflow-hidden rounded-lg bg-black [&:fullscreen>video]:h-full [&:fullscreen>video]:max-h-none">
+        <video
+          ref={video}
+          controls={!preview}
+          controlsList="nofullscreen"
+          muted={preview}
+          playsInline
+          autoPlay
+          crossOrigin="use-credentials"
+          preload="metadata"
+          className="w-full max-h-[65vh] rounded-lg bg-black aspect-video"
+          src={preview && finished ? undefined : playback.url}
+          onError={() => setFailed(true)}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            if (!preview && startAt > 0 && startAt < el.duration) el.currentTime = startAt;
+            if (preview && Number.isFinite(el.duration)) {
+              start.current = Math.max(0, Math.min(el.duration * 0.12, el.duration - 12));
+              el.currentTime = start.current;
+            }
+          }}
+          onTimeUpdate={(e) => {
+            if (preview && e.currentTarget.currentTime >= start.current + 12) {
+              e.currentTarget.pause();
+              setFinished(true);
+            }
+          }}
+          onEnded={() => setFinished(true)}
+        />
+        {!preview && <>
+          <SubtitleOverlay video={video} state={subtitles} controls={controls} />
+          <div className={`absolute top-2 right-2 z-40 flex gap-2 text-sm text-white ${controls ? "" : "opacity-0 focus-within:opacity-100 hover:opacity-100"}`}>
+            <button className="rounded-full bg-black/75 px-3 py-2" onClick={() => setPanel(true)}>Subtitles</button>
+            {typeof document !== "undefined" && document.fullscreenEnabled && (
+              <button className="rounded-full bg-black/75 px-3 py-2" onClick={() => {
+                if (document.fullscreenElement) void document.exitFullscreen();
+                else void frame.current?.requestFullscreen();
+              }}>Fullscreen</button>
+            )}
+          </div>
+          <AudioSubtitlesPanel open={panel} onClose={() => setPanel(false)} subtitles={subtitles} />
+        </>}
+      </div>
       {failed ? (
         <p role="alert" className="text-amber-200">
           Stream unavailable or codec unsupported. Test this version or choose another.
@@ -170,24 +185,6 @@ export default function ExternalPlayer({
           </Button>
         )
       )}
-      {!preview && !!item.captions?.length && (
-        <label className="flex items-center gap-3">
-          Subtitles
-          <select
-            className="rounded-lg bg-neutral-800 p-2"
-            value={caption}
-            onChange={(e) => setCaption(Number(e.target.value))}
-          >
-            <option value={-1}>Off</option>
-            {item.captions.map((v, i) => (
-              <option key={i} value={i}>
-                {v.language}{i >= exactStart ? (autoSubs ? " · OpenSubtitles" : " · OpenSubtitles (exact match only)") : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {warning && <p role="alert">{warning}</p>}
     </section>
   );
 }

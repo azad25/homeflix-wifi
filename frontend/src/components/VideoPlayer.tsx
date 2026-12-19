@@ -23,6 +23,7 @@
 import { logoSrc } from "@/lib/mediaArt";
 import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { Play, Pause, Volume2, VolumeX, Volume1, Maximize, X, Minimize, Tv, Settings, ArrowLeft, MessageSquareText, Gauge, SkipForward } from 'lucide-react';
+import { mediaTracks, SubtitleOverlay, useSubtitles } from './player/SubtitleOverlay';
 import AudioSubtitlesPanel from './player/AudioSubtitlesPanel';
 import { PlayerIconButton, SkipIcon, SpeedControl } from './player/PlayerControls';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -153,18 +154,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   const segmentsFor = useRef<string | null>(null);
   const autoplayNextPref = usePreference('autoplayNext');
   const skipButtonsPref = usePreference('skipButtons');
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
-  const [availableSubtitles, setAvailableSubtitles] = useState<Array<{
-    id: number;
-    language: string;
-    url: string;
-    title?: string;
-    trackType?: string;
-    streamIndex?: number;
-    isDefault?: boolean;
-    isForced?: boolean;
-  }>>([]);
-  const [currentSubtitle, setCurrentSubtitle] = useState<string | null>(null);
   const [dragStartTime, setDragStartTime] = useState<number | null>(null);
   const [isBuffering, setIsBuffering] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -202,29 +191,14 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
   const [seriesData, setSeriesData] = useState<Media | null>(null); // Store fetched series data
   const [seekIndicator, setSeekIndicator] = useState<{ show: boolean; amount: number; direction: 'forward' | 'backward' }>({ show: false, amount: 0, direction: 'forward' });
   const seekIndicatorTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const [currentSubtitleText, setCurrentSubtitleText] = useState<string>('');
   const [audioIssueDetected, setAudioIssueDetected] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   // Cast device menu open: keep the controls (and the menu inside them) up
   const castMenuOpenRef = useRef(false);
   const [showTracksPanel, setShowTracksPanel] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
-  const [currentSubtitleTrack, setCurrentSubtitleTrack] = useState<number | null>(null);
   const [currentAudioTrack, setCurrentAudioTrack] = useState<number | null>(null);
   const [playbackRate, setPlaybackRate] = useState(() => getPreferences().playbackRate || 1);
-  const [subtitleStyle, setSubtitleStyle] = useState({
-    fontSize: 18,
-    fontFamily: 'Arial, sans-serif',
-    color: '#FFFFFF',
-    backgroundColor: 'transparent',
-    backgroundOpacity: 0.8,
-    textShadow: true,
-    textStroke: false,
-    bold: false,
-    italic: false,
-    position: 'bottom' as 'bottom' | 'top' | 'center',
-    verticalOffset: 0
-  });
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPosition, setHoverPosition] = useState<number>(0);
 
@@ -658,182 +632,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     };
   }, [cleanupAudioEnhancement]);
 
-  // Centralized subtitle state reset function
-  const resetSubtitleState = useCallback(() => {
-    const video = videoRef.current;
-
-    // Clear current subtitle display state immediately
-    setCurrentSubtitleText('');
-    // Don't clear availableSubtitles - keep the list of available tracks
-    // Don't clear currentSubtitle and currentSubtitleTrack - keep the selected track
-    // Don't disable subtitlesEnabled - keep user preference
-
-    // Clean up video subtitle handlers
-    if (video && (video as any).subtitleCleanup) {
-      (video as any).subtitleCleanup();
-      (video as any).subtitleCleanup = null;
-    }
-
-    // Clear global subtitle state
-    (window as any).currentSubtitleCues = [];
-    (window as any).lastSubtitleText = '';
-    (window as any).pendingSubtitleTrack = null;
-
-    // Force disable all native text tracks
-    if (video) {
-      for (let i = 0; i < video.textTracks.length; i++) {
-        const track = video.textTracks[i];
-        track.mode = 'disabled';
-        if ('oncuechange' in track) {
-          track.oncuechange = null;
-        }
-      }
-
-      // Remove track elements
-      const trackElements = video.querySelectorAll('track');
-      trackElements.forEach(track => track.remove());
-    }
-  }, []);
-
-  // Clear only subtitle display text (for force start from beginning)
-  const clearSubtitleDisplay = useCallback(() => {
-    // Only clear the displayed text, keep all subtitle system intact
-    setCurrentSubtitleText('');
-    (window as any).lastSubtitleText = '';
-    // Don't mess with cues - let the subtitle system handle timing naturally
-  }, []);
-
-  // Load saved subtitle styles from cookies on component mount
-  useEffect(() => {
-    const getCookie = (name: string): string | null => {
-      const nameEQ = name + "=";
-      const ca = document.cookie.split(';');
-      for (let i = 0; i < ca.length; i++) {
-        let c = ca[i];
-        while (c.charAt(0) === ' ') c = c.substring(1, c.length);
-        if (c.indexOf(nameEQ) === 0) return c.substring(nameEQ.length, c.length);
-      }
-      return null;
-    };
-
-    const savedSubtitleStyle = getCookie('homeflix_subtitle_style');
-    if (savedSubtitleStyle) {
-      try {
-        const parsed = JSON.parse(savedSubtitleStyle);
-        setSubtitleStyle(prev => ({
-          fontSize: parsed.fontSize !== undefined ? parsed.fontSize : prev.fontSize,
-          fontFamily: parsed.fontFamily || prev.fontFamily,
-          color: parsed.color || prev.color,
-          backgroundColor: parsed.backgroundColor || prev.backgroundColor,
-          backgroundOpacity: parsed.backgroundOpacity !== undefined ? parsed.backgroundOpacity : prev.backgroundOpacity,
-          textShadow: parsed.textShadow !== undefined ? parsed.textShadow : prev.textShadow,
-          textStroke: parsed.textStroke !== undefined ? parsed.textStroke : prev.textStroke,
-          bold: parsed.bold !== undefined ? parsed.bold : prev.bold,
-          italic: parsed.italic !== undefined ? parsed.italic : prev.italic,
-          position: parsed.position || prev.position,
-          verticalOffset: parsed.verticalOffset !== undefined ? parsed.verticalOffset : prev.verticalOffset,
-        }));
-      } catch (e) {
-        // Invalid cookie data, ignore
-      }
-    }
-  }, [isOpen]);
-
-  // Centralized subtitle update function - call this whenever video position changes
-  const updateSubtitlesForCurrentTime = useCallback((currentTime?: number) => {
-    const video = videoRef.current;
-    if (!video || !subtitlesEnabled) {
-      if ((window as any).lastSubtitleText !== '') {
-        setCurrentSubtitleText('');
-        (window as any).lastSubtitleText = '';
-      }
-      return;
-    }
-
-    // Check if the loaded subtitles belong to the current media
-    if ((window as any).currentSubtitleMediaId !== media.id) {
-      // Subtitles are for a different media, clear them
-      if ((window as any).lastSubtitleText !== '') {
-        setCurrentSubtitleText('');
-        (window as any).lastSubtitleText = '';
-      }
-      return;
-    }
-
-    const videoTime = currentTime !== undefined ? currentTime : video.currentTime;
-    const cues = (window as any).currentSubtitleCues;
-
-    if (!cues || !Array.isArray(cues) || cues.length === 0) {
-      if ((window as any).lastSubtitleText !== '') {
-        setCurrentSubtitleText('');
-        (window as any).lastSubtitleText = '';
-      }
-      return;
-    }
-
-    // Find active cue with precise timing
-    const activeCue = cues.find((cue: any) =>
-      videoTime - subOffsetRef.current >= cue.start && videoTime - subOffsetRef.current <= cue.end
-    );
-
-    if (activeCue && activeCue.text) {
-      if (activeCue.text !== (window as any).lastSubtitleText) {
-        setCurrentSubtitleText(activeCue.text);
-        (window as any).lastSubtitleText = activeCue.text;
-      }
-    } else {
-      if ((window as any).lastSubtitleText !== '') {
-        setCurrentSubtitleText('');
-        (window as any).lastSubtitleText = '';
-      }
-    }
-  }, [subtitlesEnabled, currentSubtitle, media.id]);
-
-  // Complete subtitle cleanup for media changes
-  const completeSubtitleReset = useCallback(() => {
-    const video = videoRef.current;
-
-    // Clear all subtitle-related states completely
-    setCurrentSubtitleText('');
-    setAvailableSubtitles([]);
-    setCurrentSubtitle(null);
-    setCurrentSubtitleTrack(null);
-    setSubtitlesEnabled(false);
-
-    // Clean up video subtitle handlers
-    if (video && (video as any).subtitleCleanup) {
-      (video as any).subtitleCleanup();
-      (video as any).subtitleCleanup = null;
-    }
-
-    // Clear ALL global subtitle state
-    (window as any).currentSubtitleCues = [];
-    (window as any).lastSubtitleText = '';
-    (window as any).currentlyLoadingSubtitle = null;
-    (window as any).pendingSubtitleTrack = null;
-    (window as any).currentSubtitleMediaId = null; // Track which media the subtitles belong to
-
-    // Force disable all native text tracks
-    if (video) {
-      for (let i = 0; i < video.textTracks.length; i++) {
-        const track = video.textTracks[i];
-        track.mode = 'disabled';
-        if ('oncuechange' in track) {
-          track.oncuechange = null;
-        }
-      }
-
-      // Remove all track elements from DOM
-      const trackElements = video.querySelectorAll('track');
-      trackElements.forEach(track => track.remove());
-    }
-  }, []);
-
-  // Debounced subtitle loader to prevent multiple simultaneous loads
-  // Several player effects reload tracks after seeks. Only an explicit
-  // selection may spend a subtitle credit, and stale replies must be ignored.
-  const exactRequest = useRef<{url: string; text?: string} | null>(null);
-  useEffect(() => () => { exactRequest.current = null; }, [media.id, isOpen]);
   // Subtitle timing (seconds, positive = later), saved per title in this browser.
   const subOffsetRef = useRef(0);
   const [subOffset, setSubOffset] = useState(0);
@@ -853,233 +651,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     setSubOffset(v);
     try { localStorage.setItem(`hf-sub-offset-${media.id}`, String(v)); } catch {}
   };
-  const loadExternalSubtitle = useCallback(async (url: string, mediaId?: number) => {
-    const exact = url.includes("exact=1");
-    const request = exactRequest.current;
-    if (exact && request?.url !== url) return;
-    // Create a unique key for this media and subtitle URL
-    const loadingKey = `${mediaId || media.id}-${url}`;
+  const subtitleSource = useCallback((signal: AbortSignal) =>
+    mediaTracks(media.id, signal, subNext), [media.id, subNext]);
+  const subtitles = useSubtitles(isOpen ? subtitleSource : null);
+  const { enabled: subtitlesEnabled, tracks: availableSubtitles, toggle: toggleSubtitles } = subtitles;
 
-    // Prevent loading if we're already loading this specific combination
-    if ((window as any).currentlyLoadingSubtitle === loadingKey) {
-      return;
-    }
-
-    // Clear any previous loading state
-    (window as any).currentlyLoadingSubtitle = loadingKey;
-
-    try {
-      let subtitleText = exact ? request?.text : undefined;
-      if (!subtitleText) {
-        if (exact) setCurrentSubtitleText("Finding subtitles…");
-        const response = await fetch(url);
-        if (!response.ok) {
-          if (exact) throw new Error(response.status === 404 ? "No subtitles found for this title." : "OpenSubtitles is unavailable. Try again later.");
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-        subtitleText = await response.text();
-        if (exact && request) {
-          if (request !== exactRequest.current) return;
-          request.text = subtitleText;
-          setCurrentSubtitleText("");
-        }
-      }
-
-      // Detect subtitle format and parse accordingly
-      let cues: Array<{ start: number, end: number, text: string }> = [];
-
-      if (url.toLowerCase().includes('.vtt') || subtitleText.includes('WEBVTT')) {
-        cues = parseVTT(subtitleText);
-      } else {
-        cues = parseSRT(subtitleText);
-      }
-
-      // Create custom subtitle overlay instead of using video text tracks
-      const video = videoRef.current;
-      if (video && cues.length > 0) {
-        // Clean up any existing subtitle handlers first
-        if ((video as any).subtitleCleanup) {
-          (video as any).subtitleCleanup();
-        }
-
-        // Chrome-specific: Force disable all native text tracks
-        for (let i = 0; i < video.textTracks.length; i++) {
-          const track = video.textTracks[i];
-          track.mode = 'disabled';
-          // Chrome-specific properties
-          if ('oncuechange' in track) {
-            track.oncuechange = null;
-          }
-        }
-
-        // Remove all track elements from DOM for Chrome compatibility
-        const trackElements = video.querySelectorAll('track');
-        trackElements.forEach(track => {
-          track.remove();
-        });
-
-        // Store cues globally for subtitle display with media ID tracking
-        (window as any).currentSubtitleCues = cues;
-        (window as any).lastSubtitleText = '';
-        (window as any).currentSubtitleMediaId = mediaId || media.id;
-
-        // Immediately update subtitles for current video position
-        setTimeout(() => {
-          updateSubtitleText();
-        }, 50);
-
-        // Enhanced subtitle display function with Chrome-specific fixes
-        const updateSubtitleText = () => {
-          // Always check for subtitles if we have cues loaded
-          if (!cues.length) {
-            setCurrentSubtitleText('');
-            (window as any).lastSubtitleText = '';
-            return;
-          }
-
-          const currentTime = video.currentTime;
-
-          // Remove forceStartFromBeginning check - it was interfering with normal subtitle display
-
-          // Find active cue with precise timing (no buffer for better accuracy)
-          const activeCue = cues.find(cue =>
-            currentTime - subOffsetRef.current >= cue.start && currentTime - subOffsetRef.current <= cue.end
-          );
-
-          if (activeCue) {
-            if (activeCue.text !== (window as any).lastSubtitleText) {
-              // Chrome-specific: Force update with requestAnimationFrame
-              requestAnimationFrame(() => {
-                setCurrentSubtitleText(activeCue.text);
-                (window as any).lastSubtitleText = activeCue.text;
-              });
-            }
-          } else {
-            if ((window as any).lastSubtitleText !== '') {
-              requestAnimationFrame(() => {
-                setCurrentSubtitleText('');
-                (window as any).lastSubtitleText = '';
-              });
-            }
-          }
-        };
-
-        // Use high-frequency timeupdate for better subtitle timing
-        let subtitleUpdateInterval: NodeJS.Timeout;
-        let animationFrameId: number;
-
-        const startSubtitleUpdates = () => {
-          // Clear any existing interval
-          if (subtitleUpdateInterval) {
-            clearInterval(subtitleUpdateInterval);
-          }
-          if (animationFrameId) {
-            cancelAnimationFrame(animationFrameId);
-          }
-
-          // Chrome-specific: Use both interval and requestAnimationFrame for reliability
-          subtitleUpdateInterval = setInterval(() => {
-            updateSubtitleText();
-          }, 100);
-
-          // Additional Chrome fix: Use requestAnimationFrame for smoother updates
-          const animationUpdate = () => {
-            updateSubtitleText();
-            if (!video.paused) {
-              animationFrameId = requestAnimationFrame(animationUpdate);
-            }
-          };
-          animationFrameId = requestAnimationFrame(animationUpdate);
-        };
-
-        const stopSubtitleUpdates = () => {
-          if (subtitleUpdateInterval) {
-            clearInterval(subtitleUpdateInterval);
-          }
-          if (animationFrameId) {
-            cancelAnimationFrame(animationFrameId);
-          }
-        };
-
-        // Start updates when video plays, stop when paused
-        const handlePlay = () => {
-          startSubtitleUpdates();
-          updateSubtitleText(); // Immediate update
-        };
-
-        const handlePause = () => {
-          stopSubtitleUpdates();
-          updateSubtitleText(); // Final update
-        };
-
-        const handleSeeked = () => {
-          updateSubtitleText(); // Immediate update after seek
-          if (!video.paused) {
-            startSubtitleUpdates();
-          }
-        };
-
-        // Add event listeners for subtitle-specific events
-        video.addEventListener('play', handlePlay);
-        video.addEventListener('pause', handlePause);
-        video.addEventListener('seeked', handleSeeked);
-
-        // Chrome-specific additional events
-        video.addEventListener('loadeddata', updateSubtitleText);
-        video.addEventListener('canplay', updateSubtitleText);
-
-        // Initial subtitle check with delay for Chrome
-        setTimeout(() => {
-          updateSubtitleText();
-        }, 100);
-
-        // Start updates if video is already playing
-        if (!video.paused) {
-          startSubtitleUpdates();
-        }
-
-        // Force immediate subtitle check for the first few seconds
-        const forceSubtitleCheck = setInterval(() => {
-          updateSubtitleText();
-        }, 500);
-
-        setTimeout(() => {
-          clearInterval(forceSubtitleCheck);
-        }, 5000); // Check every 500ms for the first 5 seconds
-
-        // Enhanced cleanup function
-        const cleanup = () => {
-          stopSubtitleUpdates();
-          video.removeEventListener('play', handlePlay);
-          video.removeEventListener('pause', handlePause);
-          video.removeEventListener('seeked', handleSeeked);
-          video.removeEventListener('loadeddata', updateSubtitleText);
-          video.removeEventListener('canplay', updateSubtitleText);
-          (window as any).currentSubtitleCues = [];
-          (window as any).lastSubtitleText = '';
-        };
-
-        // Store cleanup function for later use
-        (video as any).subtitleCleanup = cleanup;
-      }
-    } catch (error) {
-      if (exact) {
-        if (request !== exactRequest.current) return;
-        exactRequest.current = null;
-        setSubtitlesEnabled(false);
-        setCurrentSubtitle(null);
-        setCurrentSubtitleTrack(null);
-      }
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setCurrentSubtitleText(`Error loading subtitles: ${errorMessage}`);
-      setTimeout(() => setCurrentSubtitleText(''), 3000);
-    } finally {
-      // Clear loading flag only if it matches our current loading key
-      if ((window as any).currentlyLoadingSubtitle === loadingKey) {
-        (window as any).currentlyLoadingSubtitle = null;
-      }
-    }
-  }, [forceStartFromBeginning, media.id]);
 
   const getStreamUrl = useCallback((mediaId: number, quality?: string, format?: string, seekTime?: number) => {
     const baseUrl = `${getApiUrl()}/api/stream/${mediaId}`;
@@ -1289,41 +865,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         setResumeTime(0);
         setShowResumeNotification(false);
 
-        // CRITICAL: Only clear subtitle display, keep subtitle system intact
-        clearSubtitleDisplay();
-
         // If video is already loaded, seek to beginning immediately
         if (video.readyState >= 2) {
           video.currentTime = 0;
-
-          // Force immediate subtitle update for time 0
-          setTimeout(() => {
-            // Clear subtitle text immediately
-            setCurrentSubtitleText('');
-            (window as any).lastSubtitleText = '';
-
-            // Force subtitle update for current time (should be 0)
-            if ((window as any).currentSubtitleCues && (window as any).currentSubtitleCues.length > 0) {
-              const cues = (window as any).currentSubtitleCues;
-              const activeCue = cues.find((cue: any) =>
-                video.currentTime - subOffsetRef.current >= cue.start && video.currentTime - subOffsetRef.current <= cue.end
-              );
-
-              if (activeCue) {
-                setCurrentSubtitleText(activeCue.text);
-                (window as any).lastSubtitleText = activeCue.text;
-              } else {
-                setCurrentSubtitleText('');
-                (window as any).lastSubtitleText = '';
-              }
-            }
-
-            // Subtitle reloading will be handled by existing subtitle loading effects
-          }, 50); // Reduced delay for faster response
         }
       }
     }
-  }, [forceStartFromBeginning, isOpen, clearSubtitleDisplay]);
+  }, [forceStartFromBeginning, isOpen]);
 
   // Handle media changes (when switching episodes/movies)
   useEffect(() => {
@@ -1332,13 +880,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       if (video) {
         // Clear failed image URLs for new media
         failedImageUrls.current.clear();
-
-        // IMMEDIATE SUBTITLE CLEANUP using complete reset for media changes
-        completeSubtitleReset();
-
-        // Clear any pending subtitle loading
-        (window as any).currentlyLoadingSubtitle = null;
-        (window as any).pendingSubtitleTrack = null;
 
         // Reset all playback states for new media
         setCurrentTime(0);
@@ -1350,11 +891,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         setShowResumeNotification(false);
         setResumeTime(forceStartFromBeginning ? 0 : 0);
         setHasInitiallyLoaded(false);
-
-        // If forcing start from beginning, only clear subtitle display
-        if (forceStartFromBeginning) {
-          clearSubtitleDisplay();
-        }
 
         // Load new video source via the capability-aware resolver
         // (direct play when the browser can decode it, HLS otherwise)
@@ -1377,7 +913,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         }, 100);
       }
     }
-  }, [media.id, media.title, isOpen, getStreamUrl, forceStartFromBeginning, completeSubtitleReset, clearSubtitleDisplay]);
+  }, [media.id, media.title, isOpen, getStreamUrl, forceStartFromBeginning]);
 
   // Initialize video source when player opens or media changes
   useEffect(() => {
@@ -1420,423 +956,21 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
 
 
-  // Enhanced SRT parser with better error handling and precise timing
-  const parseSRT = (srtText: string) => {
-    const cues = [];
-
-    // Normalize line endings and clean up the text
-    const normalizedText = srtText
-      .replace(/\r\n/g, '\n')
-      .replace(/\r/g, '\n')
-      .trim();
-
-    // Split by double newlines to get subtitle blocks
-    const blocks = normalizedText.split(/\n\s*\n/);
-
-    for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
-      const block = blocks[blockIndex].trim();
-      if (!block) continue;
-
-      const lines = block.split('\n').map(line => line.trim()).filter(line => line);
-
-      if (lines.length < 2) continue;
-
-      // Find the timestamp line (could be line 1 or 2 depending on numbering)
-      let timeLineIndex = -1;
-      let timeMatch = null;
-
-      for (let i = 0; i < Math.min(lines.length, 3); i++) {
-        timeMatch = lines[i].match(/(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})/);
-        if (timeMatch) {
-          timeLineIndex = i;
-          break;
-        }
-      }
-
-      if (timeMatch && timeLineIndex !== -1) {
-        // Parse with higher precision for milliseconds
-        const startTime = parseInt(timeMatch[1]) * 3600 +
-          parseInt(timeMatch[2]) * 60 +
-          parseInt(timeMatch[3]) +
-          parseInt(timeMatch[4]) / 1000;
-        const endTime = parseInt(timeMatch[5]) * 3600 +
-          parseInt(timeMatch[6]) * 60 +
-          parseInt(timeMatch[7]) +
-          parseInt(timeMatch[8]) / 1000;
-
-        // Get text lines after the timestamp
-        const textLines = lines.slice(timeLineIndex + 1);
-        const text = textLines.join('\n')
-          .replace(/<[^>]*>/g, '') // Remove HTML tags
-          .replace(/\{[^}]*\}/g, '') // Remove ASS/SSA tags
-          .trim();
-
-        if (text && startTime < endTime && endTime - startTime < 30) { // Sanity check: max 30 seconds per subtitle
-          cues.push({
-            start: Math.round(startTime * 1000) / 1000, // Round to 3 decimal places
-            end: Math.round(endTime * 1000) / 1000,
-            text
-          });
-        }
-      }
-    }
-
-    // Sort cues by start time to ensure proper order
-    cues.sort((a, b) => a.start - b.start);
-
-    return cues;
-  };
-
-  // Enhanced WebVTT parser with better precision
-  const parseVTT = (vttText: string) => {
-    const cues = [];
-    const lines = vttText.split('\n');
-    let i = 0;
-
-    // Skip header and metadata
-    while (i < lines.length && !lines[i].includes('-->')) {
-      i++;
-    }
-
-    while (i < lines.length) {
-      const line = lines[i].trim();
-
-      if (line.includes('-->')) {
-        // Enhanced regex to handle various WebVTT timestamp formats
-        const timeMatch = line.match(/(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})/);
-        if (timeMatch) {
-          // Parse with higher precision
-          const startTime = parseInt(timeMatch[1]) * 3600 +
-            parseInt(timeMatch[2]) * 60 +
-            parseInt(timeMatch[3]) +
-            parseInt(timeMatch[4]) / 1000;
-          const endTime = parseInt(timeMatch[5]) * 3600 +
-            parseInt(timeMatch[6]) * 60 +
-            parseInt(timeMatch[7]) +
-            parseInt(timeMatch[8]) / 1000;
-
-          // Collect text lines until empty line or next timestamp
-          i++;
-          const textLines = [];
-          while (i < lines.length && lines[i].trim() && !lines[i].includes('-->')) {
-            const textLine = lines[i].trim();
-            // Skip WebVTT cue settings and notes
-            if (!textLine.startsWith('NOTE') && !textLine.includes('align:') && !textLine.includes('position:')) {
-              textLines.push(textLine);
-            }
-            i++;
-          }
-
-          const text = textLines.join('\n')
-            .replace(/<[^>]*>/g, '') // Remove HTML tags
-            .replace(/\{[^}]*\}/g, '') // Remove WebVTT styling
-            .trim();
-
-          if (text && startTime < endTime && endTime - startTime < 30) { // Sanity check
-            cues.push({
-              start: Math.round(startTime * 1000) / 1000, // Round to 3 decimal places
-              end: Math.round(endTime * 1000) / 1000,
-              text
-            });
-          }
-        }
-      } else {
-        i++;
-      }
-    }
-
-    // Sort cues by start time to ensure proper order
-    cues.sort((a, b) => a.start - b.start);
-
-    return cues;
-  };
-
-  // Load subtitles and audio tracks
   useEffect(() => {
-    const loadTracks = async () => {
-      // Clear any existing subtitle state before loading new tracks
-      setCurrentSubtitleText('');
-      (window as any).currentlyLoadingSubtitle = null;
-      (window as any).pendingSubtitleTrack = null;
-
-      try {
-        // Load subtitle tracks (both internal and external)
-        const subtitleResponse = await fetch(`${getApiUrl()}/api/media/${media.id}/subtitles`);
-        if (subtitleResponse.ok) {
-          const subtitleTracks = await subtitleResponse.json();
-
-          if (subtitleTracks && subtitleTracks.length > 0) {
-            // Filter out invalid subtitle tracks
-            const validTracks = subtitleTracks.filter((track: any) => {
-              // Skip tracks with invalid or empty languages
-              if (!track.language || track.language.trim() === '') return false;
-
-              // Skip tracks with generic/invalid codec names that aren't actual subtitles
-              const invalidCodecs = ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle'];
-              if (track.codec_name && invalidCodecs.includes(track.codec_name.toLowerCase())) {
-                // Only keep PGS subtitles if they have a proper language (not 'unknown')
-                if (track.codec_name === 'hdmv_pgs_subtitle' &&
-                  (!track.language || track.language.toLowerCase() === 'unknown')) {
-                  return false;
-                }
-              }
-
-              // Allow external tracks with 'unknown' language (uploaded subtitles)
-              if (track.language.toLowerCase() === 'unknown') {
-                if (track.track_type === 'external') {
-                  return true; // Always keep external unknown tracks
-                } else {
-                  return false; // Skip internal unknown tracks
-                }
-              }
-
-              if (track.on_demand) return true;
-              // Skip duplicate tracks (same language and type)
-              const duplicates = subtitleTracks.filter((t: any) =>
-                t.language === track.language &&
-                t.track_type === track.track_type &&
-                t.id !== track.id
-              );
-
-              // If there are duplicates, only keep the first one or the one with a file path
-              if (duplicates.length > 0) {
-                const hasFilePath = track.file_path && track.file_path.trim() !== '';
-                const isFirstOfType = !subtitleTracks.find((t: any) =>
-                  t.language === track.language &&
-                  t.track_type === track.track_type &&
-                  t.id < track.id
-                );
-
-                // Keep if it has a file path or is the first of its type
-                return hasFilePath || isFirstOfType;
-              }
-
-              return true;
-            });
-
-            const subs = validTracks.map((track: any) => ({
-              id: track.id,
-              language: track.language,
-              title: track.title || track.language,
-              trackType: track.track_type || 'external',
-              streamIndex: track.stream_index,
-              isDefault: track.is_default || false,
-              isForced: track.is_forced || false,
-              url: `${getApiUrl()}/api/media/${media.id}/subtitles/${track.id}/file${track.on_demand ? "?exact=1" : ""}`
-            }));
-
-            setAvailableSubtitles(subs);
-
-            // Set default subtitle track (prefer default, then forced, then first available)
-            const defaultTrack = subs.find((sub: any) => sub.isDefault) ||
-              subs.find((sub: any) => sub.isForced) ||
-              subs.find((sub: any) => !sub.url.includes("exact=1"));
-            if (defaultTrack) {
-              setCurrentSubtitleTrack(defaultTrack.id);
-              setCurrentSubtitle(defaultTrack.url);
-              // Keep subtitles disabled by default - user can enable manually
-              setSubtitlesEnabled(false);
-              // Store the default track for later loading when user enables subtitles
-              (window as any).pendingSubtitleTrack = defaultTrack;
-            } else {
-              setCurrentSubtitle(null);
-              setCurrentSubtitleTrack(null);
-              setSubtitlesEnabled(false);
-            }
-          } else {
-            setAvailableSubtitles([]);
-            setCurrentSubtitle(null);
-            setCurrentSubtitleTrack(null);
-            setSubtitlesEnabled(false);
-          }
+    setShowTracksPanel(false);
+    setCurrentAudioTrack(null);
+    if (!isOpen) return;
+    const controller = new AbortController();
+    fetch(`${getApiUrl()}/api/media/${media.id}/audio`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : [])
+      .then(tracks => {
+        if (!controller.signal.aborted && Array.isArray(tracks)) {
+          const track = tracks.find(t => t.is_default) ?? tracks[0];
+          setCurrentAudioTrack(current => current ?? track?.id ?? null);
         }
-
-        // Load audio tracks
-        const audioResponse = await fetch(`${getApiUrl()}/api/media/${media.id}/audio`);
-        if (audioResponse.ok) {
-          const audioTracks = await audioResponse.json();
-          if (audioTracks && audioTracks.length > 0) {
-            // Set default audio track (prefer default or first available)
-            const defaultTrack = audioTracks.find((track: any) => track.is_default) || audioTracks[0];
-            if (defaultTrack) {
-              setCurrentAudioTrack(defaultTrack.id);
-            }
-          }
-        }
-      } catch (error) {
-        setAvailableSubtitles([]);
-        setCurrentSubtitle(null);
-        setCurrentSubtitleTrack(null);
-        setSubtitlesEnabled(false);
-      }
-    };
-
-    if (isOpen && media.id) {
-      loadTracks();
-    }
+      }).catch(() => { /* Keep the default audio stream. */ });
+    return () => controller.abort();
   }, [media.id, isOpen]);
-
-  // Force subtitle loading when subtitles are enabled - with media ID check
-  useEffect(() => {
-    if (subtitlesEnabled && currentSubtitle && media.id) {
-      // Only load subtitles when explicitly enabled by user
-      const timeoutId = setTimeout(() => {
-        // Double-check that we still have the same media and subtitle
-        if (subtitlesEnabled && currentSubtitle && media.id) {
-          loadExternalSubtitle(currentSubtitle, media.id);
-        }
-      }, 300);
-
-      return () => clearTimeout(timeoutId);
-    }
-  }, [subtitlesEnabled, currentSubtitle, loadExternalSubtitle, media.id]);
-
-  // Additional effect to ensure subtitles load when video is ready - only when enabled by user
-  useEffect(() => {
-    if (isOpen && subtitlesEnabled && currentSubtitle && videoRef.current && !isLoading && media.id) {
-      const video = videoRef.current;
-      if (video.readyState >= 2) {
-        // Only load subtitles when explicitly enabled by user
-        const timeoutId = setTimeout(() => {
-          // Double-check states before loading
-          if (subtitlesEnabled && currentSubtitle && media.id) {
-            loadExternalSubtitle(currentSubtitle, media.id);
-          }
-        }, 200);
-
-        return () => clearTimeout(timeoutId);
-      }
-    }
-  }, [isOpen, subtitlesEnabled, currentSubtitle, isLoading, loadExternalSubtitle, media.id]);
-
-  // Force subtitle reload when media changes and subtitles are enabled
-  useEffect(() => {
-    if (isOpen && media.id && subtitlesEnabled && currentSubtitle && !isLoading) {
-      const video = videoRef.current;
-      if (video && video.readyState >= 2) {
-        // Only reload subtitles if user has explicitly enabled them
-        const timeoutId = setTimeout(() => {
-          if (subtitlesEnabled && currentSubtitle && media.id) {
-            // Clear existing cues first
-            (window as any).currentSubtitleCues = [];
-            (window as any).lastSubtitleText = '';
-            (window as any).currentSubtitleMediaId = null;
-            setCurrentSubtitleText('');
-
-            // Load new subtitles with media ID
-            loadExternalSubtitle(currentSubtitle, media.id);
-          }
-        }, 500); // Longer delay to ensure video is fully ready
-
-        return () => clearTimeout(timeoutId);
-      }
-    }
-  }, [media.id, subtitlesEnabled, currentSubtitle, isLoading, loadExternalSubtitle, isOpen]);
-
-  // Final safety net: Only load subtitles when user has enabled them
-  useEffect(() => {
-    if (isOpen && media.id && subtitlesEnabled && currentSubtitle && hasInitiallyLoaded && !isLoading) {
-      // Check if we have subtitles for the current media
-      const hasCorrectSubtitles = (window as any).currentSubtitleMediaId === media.id &&
-        (window as any).currentSubtitleCues?.length > 0;
-
-      if (!hasCorrectSubtitles) {
-        const timeoutId = setTimeout(() => {
-          if (subtitlesEnabled && currentSubtitle && media.id) {
-            // Only load subtitles if user has explicitly enabled them
-            loadExternalSubtitle(currentSubtitle, media.id);
-          }
-        }, 1000); // Give everything time to settle
-
-        return () => clearTimeout(timeoutId);
-      }
-    }
-  }, [isOpen, media.id, subtitlesEnabled, currentSubtitle, hasInitiallyLoaded, isLoading, loadExternalSubtitle]);
-
-  // Handle subtitle track changes with improved cleanup
-  const handleSubtitleTrackChange = useCallback((trackId: number | null) => {
-    exactRequest.current = null;
-    setCurrentSubtitleTrack(trackId);
-
-    // IMMEDIATE cleanup - clear all subtitle states synchronously
-    setCurrentSubtitleText('');
-
-    const video = videoRef.current;
-    if (video) {
-      // Clean up previous subtitle event listeners and intervals IMMEDIATELY
-      if ((video as any).subtitleCleanup) {
-        (video as any).subtitleCleanup();
-        (video as any).subtitleCleanup = null;
-      }
-
-      // Force clear global state immediately
-      (window as any).currentSubtitleCues = [];
-      (window as any).lastSubtitleText = '';
-    }
-
-    // Chrome-specific: Force disable ALL text tracks
-    if (video) {
-      for (let i = 0; i < video.textTracks.length; i++) {
-        const track = video.textTracks[i];
-        track.mode = 'disabled'; // Use 'disabled' instead of 'hidden' for Chrome
-        // Chrome-specific cleanup
-        if ('oncuechange' in track) {
-          track.oncuechange = null;
-        }
-        // Force remove cues if possible
-        try {
-          while (track.cues && track.cues.length > 0) {
-            track.removeCue(track.cues[0]);
-          }
-        } catch (e) {
-          // Ignore errors when removing cues
-        }
-      }
-
-      // Remove all track elements from DOM
-      const existingTrackElements = video.querySelectorAll('track');
-      existingTrackElements.forEach(track => {
-        track.remove();
-      });
-
-      // Chrome-specific: Force clear any cached text tracks
-      try {
-        // Clear textTracks array if possible
-        if (video.textTracks && 'clear' in video.textTracks) {
-          (video.textTracks as any).clear();
-        }
-      } catch (e) {
-        // Ignore if not supported
-      }
-    }
-
-    // Clear global subtitle state completely
-    (window as any).currentSubtitleCues = [];
-    (window as any).lastSubtitleText = '';
-
-    if (trackId === null) {
-      // Turn off subtitles
-      setSubtitlesEnabled(false);
-      setCurrentSubtitle(null);
-    } else {
-      // Find the selected track
-      const selectedTrack = availableSubtitles.find((sub: any) => sub.id === trackId);
-
-      if (selectedTrack) {
-        setSubtitlesEnabled(true);
-
-        // Use unified subtitle loading for both internal and external
-        if (selectedTrack.url) {
-          if (selectedTrack.url.includes("exact=1")) exactRequest.current = {url: selectedTrack.url};
-          setCurrentSubtitle(selectedTrack.url);
-          // Load subtitle immediately without race condition check
-          setTimeout(() => {
-            loadExternalSubtitle(selectedTrack.url);
-          }, 100);
-        }
-      }
-    }
-  }, [availableSubtitles, loadExternalSubtitle]);
 
   // Handle audio track changes
   const handleAudioTrackChange = useCallback((trackId: number) => {
@@ -1954,54 +1088,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
 
 
-
-  // Get subtitle availability info
-  const getSubtitleInfo = useCallback(() => {
-    const internal = availableSubtitles.filter(s => s.trackType === 'internal');
-    const external = availableSubtitles.filter(s => s.trackType === 'external');
-
-    return {
-      total: availableSubtitles.length,
-      internal: internal.length,
-      external: external.length,
-      languages: [...new Set(availableSubtitles.map(s => s.language))],
-      hasDefault: availableSubtitles.some(s => s.isDefault),
-      hasForced: availableSubtitles.some(s => s.isForced),
-      internalLanguages: [...new Set(internal.map(s => s.language))],
-      externalLanguages: [...new Set(external.map(s => s.language))]
-    };
-  }, [availableSubtitles]);
-
-  // Initialize subtitle tracks when video loads
-  useEffect(() => {
-    const video = videoRef.current;
-    if (video) {
-      // Listen for text track cue changes for internal subtitles
-      const handleLoadedMetadata = () => {
-        const tracks = video.textTracks;
-        for (let i = 0; i < tracks.length; i++) {
-          const track = tracks[i];
-
-          // Listen for cue changes to update subtitle text
-          track.addEventListener('cuechange', () => {
-            if (track.mode === 'showing' && track.activeCues && track.activeCues.length > 0) {
-              const cue = track.activeCues[0] as any;
-              setCurrentSubtitleText(cue.text || '');
-            } else if (track.mode === 'showing') {
-              setCurrentSubtitleText('');
-            }
-          });
-        }
-      };
-
-      if (video.readyState >= 1) {
-        handleLoadedMetadata();
-      } else {
-        video.addEventListener('loadedmetadata', handleLoadedMetadata);
-        return () => video.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      }
-    }
-  }, [videoSrc]);
 
   // Fetch next episode for TV series
   useEffect(() => {
@@ -2315,15 +1401,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       video.currentTime = resumeTime;
       setCurrentTime(resumeTime);
       setShowResumeNotification(false);
-
-      // Update subtitles for the resumed position with multiple attempts
-      updateSubtitlesForCurrentTime(resumeTime);
-      setTimeout(() => {
-        updateSubtitlesForCurrentTime(resumeTime);
-      }, 100);
-      setTimeout(() => {
-        updateSubtitlesForCurrentTime(resumeTime);
-      }, 300);
     }
   };
 
@@ -2333,15 +1410,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       video.currentTime = 0;
       setCurrentTime(0);
       setShowResumeNotification(false);
-
-      // Update subtitles for the beginning position with multiple attempts
-      updateSubtitlesForCurrentTime(0);
-      setTimeout(() => {
-        updateSubtitlesForCurrentTime(0);
-      }, 100);
-      setTimeout(() => {
-        updateSubtitlesForCurrentTime(0);
-      }, 300);
     }
   };
 
@@ -2381,11 +1449,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         video.play().catch(() => {
           // Failed to resume video
         });
-
-        // Update subtitles when resuming playback
-        setTimeout(() => {
-          updateSubtitlesForCurrentTime();
-        }, 100);
 
         // Show controls briefly when starting playback, then hide after delay
         setShowControls(true);
@@ -2484,14 +1547,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         video.currentTime = newTime;
         setCurrentTime(newTime);
 
-        // Update subtitles for the new position
-        updateSubtitlesForCurrentTime(newTime);
-
-        // Additional subtitle update after a short delay for reliability
-        setTimeout(() => {
-          updateSubtitlesForCurrentTime(newTime);
-        }, 100);
-
         // Ultra-fast timeout for sub-millisecond backend response
         setTimeout(() => {
           setIsBuffering(false);
@@ -2519,8 +1574,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     const t = Math.max(0, Math.min(to, end));
     video.currentTime = t;
     setCurrentTime(t);
-    updateSubtitlesForCurrentTime(t);
-  }, [updateSubtitlesForCurrentTime]);
+  }, []);
 
   const dismissNext = useCallback(() => {
     nextDismissedRef.current = true;
@@ -2554,14 +1608,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         video.currentTime = newTime;
         setCurrentTime(newTime);
 
-        // Update subtitles for the new position
-        updateSubtitlesForCurrentTime(newTime);
-
-        // Additional subtitle update after a short delay for reliability
-        setTimeout(() => {
-          updateSubtitlesForCurrentTime(newTime);
-        }, 100);
-
         // Ultra-fast timeout for sub-millisecond backend response
         setTimeout(() => {
           setIsBuffering(false);
@@ -2587,13 +1633,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
     if (!container || !video) return;
 
-    // For iOS Safari, use video element fullscreen
-    if (isMobile && (video as any).webkitEnterFullscreen) {
-      if (!isFullscreen) {
-        (video as any).webkitEnterFullscreen();
-      } else {
-        (video as any).webkitExitFullscreen();
-      }
+    // Video-only fullscreen drops sibling overlays. Stay in the full-viewport
+    // player when the browser cannot fullscreen a container with captions.
+    if (!container.requestFullscreen) {
+      if (!subtitlesEnabled) (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
       return;
     }
 
@@ -2691,14 +1734,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           try {
             video.currentTime = newTime;
             setCurrentTime(newTime);
-
-            // Update subtitles for the new position
-            updateSubtitlesForCurrentTime(newTime);
-
-            // Additional subtitle update after seek completes
-            setTimeout(() => {
-              updateSubtitlesForCurrentTime(newTime);
-            }, 100);
           } catch (seekError) {
             // Seek failed
           }
@@ -2893,7 +1928,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       }
 
       controlsTimeoutRef.current = setTimeout(() => {
-        if (isPlaying && !isDragging && !showSettings && !castMenuOpenRef.current) {
+        if (isPlaying && !isDragging && !showSettings && !showTracksPanel && !castMenuOpenRef.current) {
           setShowControls(false);
           // Hide cursor when controls hide
           if (container) {
@@ -2905,7 +1940,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
 
     const handleMouseLeave = () => {
       // Immediately hide controls and cursor when mouse leaves the video area
-      if (isPlaying && !isDragging && !showSettings && !castMenuOpenRef.current) {
+      if (isPlaying && !isDragging && !showSettings && !showTracksPanel && !castMenuOpenRef.current) {
         setShowControls(false);
         const container = containerRef.current;
         if (container) {
@@ -2927,8 +1962,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     }
 
     // Show controls and cursor initially
-    setShowControls(true);
-    container.style.cursor = 'default';
+    handleMouseMove();
 
     return () => {
       container.removeEventListener('mousemove', handleMouseMove);
@@ -2939,7 +1973,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
       // Reset cursor when component unmounts
       container.style.cursor = 'default';
     };
-  }, [isPlaying, isMobile, isDragging, showSettings]);
+  }, [isPlaying, isMobile, isDragging, showSettings, showTracksPanel]);
 
   const handleClose = useCallback(async () => {
     const video = videoRef.current;
@@ -2953,100 +1987,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     }
     onClose();
   }, [onClose]);
-
-
-
-  // Load specific subtitle track
-  const loadSubtitleTrack = async (trackId: number) => {
-    try {
-      const video = videoRef.current;
-      if (!video) return;
-
-      // Find the track info
-      const selectedTrack = availableSubtitles.find((sub: any) => sub.id === trackId);
-      if (!selectedTrack) return;
-
-      // Remove existing subtitle tracks
-      const existingTracks = video.querySelectorAll('track');
-      existingTracks.forEach(track => track.remove());
-
-      // Add new subtitle track
-      const track = document.createElement('track');
-      track.kind = 'subtitles';
-      track.src = selectedTrack.url;
-      track.srclang = selectedTrack.language.toLowerCase().substring(0, 2); // Use first 2 chars of language
-      track.label = selectedTrack.title || selectedTrack.language;
-      track.default = true;
-
-      video.appendChild(track);
-
-      // Wait for track to load and enable it
-      track.addEventListener('load', () => {
-        const textTrack = track.track;
-        if (textTrack) {
-          textTrack.mode = 'showing';
-
-          // Listen for cue changes
-          textTrack.addEventListener('cuechange', () => {
-            if (textTrack.activeCues && textTrack.activeCues.length > 0) {
-              const cue = textTrack.activeCues[0] as any;
-              setCurrentSubtitleText(cue.text || '');
-            } else {
-              setCurrentSubtitleText('');
-            }
-          });
-        }
-      });
-
-      // Handle load errors
-      track.addEventListener('error', (e) => {
-        setCurrentSubtitleText('');
-      });
-
-    } catch (error) {
-      // Failed to load subtitle track
-    }
-  };
-
-  const toggleSubtitles = () => {
-    const newSubtitlesEnabled = !subtitlesEnabled;
-    setSubtitlesEnabled(newSubtitlesEnabled);
-
-    if (newSubtitlesEnabled) {
-      // Enable subtitles - use current track or first available
-      const trackToUse = currentSubtitleTrack || (availableSubtitles.length > 0 ? availableSubtitles[0].id : null);
-      if (trackToUse) {
-        handleSubtitleTrackChange(trackToUse);
-      }
-    } else {
-      exactRequest.current = null;
-      // Disable all subtitles - Chrome-specific cleanup
-      const video = videoRef.current;
-      if (video) {
-        // Chrome-specific: Force disable instead of hide
-        const tracks = video.textTracks;
-        for (let i = 0; i < tracks.length; i++) {
-          tracks[i].mode = 'disabled';
-          if ('oncuechange' in tracks[i]) {
-            tracks[i].oncuechange = null;
-          }
-        }
-
-        // Clean up subtitle handlers
-        if ((video as any).subtitleCleanup) {
-          (video as any).subtitleCleanup();
-          (video as any).subtitleCleanup = null;
-        }
-      }
-
-      // Force clear subtitle text with Chrome-specific update
-      requestAnimationFrame(() => {
-        setCurrentSubtitleText('');
-        (window as any).lastSubtitleText = '';
-        (window as any).currentSubtitleCues = [];
-      });
-    }
-  };
 
 
 
@@ -3130,16 +2070,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
         clearInterval(progressInterval);
       }
 
-      // Clean up subtitle handlers and intervals
       const video = videoRef.current;
-      if (video && (video as any).subtitleCleanup) {
-        (video as any).subtitleCleanup();
-      }
-
-      // Clear global subtitle state
-      (window as any).currentSubtitleCues = [];
-      (window as any).lastSubtitleText = '';
-
       // Save progress when component unmounts (video player closes)
       if (video && video.currentTime > 30) {
         saveCurrentProgress().catch(() => { });
@@ -3159,7 +2090,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
           data-hfx-player=""
           ref={containerRef}
           style={{
-            cursor: (showControls || !isPlaying || isDragging || showSettings) ? 'default' : 'none'
+            cursor: (showControls || !isPlaying || isDragging || showSettings || showTracksPanel) ? 'default' : 'none'
           }}
         >
           {/* Click overlay for play/pause functionality - only covers video area, not controls */}
@@ -3171,7 +2102,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                 // Dynamically exclude control areas when they're visible
                 bottom: showControls ? '120px' : '0px',
                 top: showControls ? '80px' : '0px',
-                cursor: (showControls || !isPlaying || isDragging || showSettings) ? 'pointer' : 'none'
+                cursor: (showControls || !isPlaying || isDragging || showSettings || showTracksPanel) ? 'pointer' : 'none'
               }}
               onClick={async (e) => {
                 e.preventDefault();
@@ -3232,37 +2163,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                 video.muted = false;
                 video.volume = volume > 0 ? volume : 1.0;
                 setIsMuted(false);
-              }
-
-              // Load subtitles when video starts playing only if user has enabled them
-              if (subtitlesEnabled && currentSubtitle && media.id) {
-                if (!(window as any).currentSubtitleCues?.length) {
-                  // Load subtitles only if user has enabled them
-                  setTimeout(() => {
-                    if (subtitlesEnabled && currentSubtitle && media.id) {
-                      loadExternalSubtitle(currentSubtitle);
-                    }
-                  }, 100);
-                } else {
-                  // Subtitles already loaded, update display for current position
-                  setTimeout(() => {
-                    const videoElement = videoRef.current;
-                    if (videoElement && (window as any).currentSubtitleCues?.length > 0) {
-                      const cues = (window as any).currentSubtitleCues;
-                      const currentTime = videoElement.currentTime;
-                      const activeCue = cues.find((cue: any) =>
-                        currentTime - subOffsetRef.current >= cue.start && currentTime - subOffsetRef.current <= cue.end
-                      );
-                      if (activeCue && activeCue.text) {
-                        setCurrentSubtitleText(activeCue.text);
-                        (window as any).lastSubtitleText = activeCue.text;
-                      } else {
-                        setCurrentSubtitleText('');
-                        (window as any).lastSubtitleText = '';
-                      }
-                    }
-                  }, 50);
-                }
               }
 
               // Start the auto-hide timer for controls when video starts playing
@@ -3432,17 +2332,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                   // Browser doesn't support these properties - continue anyway
                 }
 
-                // Load pending subtitles when video is ready - with improved loading
-                if ((window as any).pendingSubtitleTrack) {
-                  const pendingTrack = (window as any).pendingSubtitleTrack;
-                  setTimeout(() => {
-                    if (subtitlesEnabled && pendingTrack.url && media.id) {
-                      loadExternalSubtitle(pendingTrack.url, media.id);
-                    }
-                    (window as any).pendingSubtitleTrack = null;
-                  }, 300); // Slightly longer delay for better reliability
-                }
-
                 // INSTANT auto-play for new media with zero delay and audio enabled
                 if (!hasInitiallyLoaded && video.currentTime === 0) {
                   // Activate audio context before playing
@@ -3465,19 +2354,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             onLoadedMetadata={async () => {
               const video = videoRef.current;
               if (!video) return;
-
-              // Chrome-specific: Force disable all native text tracks immediately
-              for (let i = 0; i < video.textTracks.length; i++) {
-                const track = video.textTracks[i];
-                track.mode = 'disabled';
-                if ('oncuechange' in track) {
-                  track.oncuechange = null;
-                }
-              }
-
-              // Remove any track elements that might interfere
-              const trackElements = video.querySelectorAll('track');
-              trackElements.forEach(track => track.remove());
 
               // Enhanced duration detection for MKV and other formats
               let videoDuration = video.duration;
@@ -3578,23 +2454,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                         video.currentTime = resumeTimeValue;
                         setCurrentTime(resumeTimeValue);
                         setResumeTime(resumeTimeValue);
-
-                        // Update subtitles for the resumed position
-                        if (subtitlesEnabled && (window as any).currentSubtitleCues?.length > 0) {
-                          setTimeout(() => {
-                            const cues = (window as any).currentSubtitleCues;
-                            const activeCue = cues.find((cue: any) =>
-                              resumeTimeValue - subOffsetRef.current >= cue.start && resumeTimeValue - subOffsetRef.current <= cue.end
-                            );
-                            if (activeCue && activeCue.text) {
-                              setCurrentSubtitleText(activeCue.text);
-                              (window as any).lastSubtitleText = activeCue.text;
-                            } else {
-                              setCurrentSubtitleText('');
-                              (window as any).lastSubtitleText = '';
-                            }
-                          }, 200);
-                        }
                       }
                     }
                   }
@@ -3612,16 +2471,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                   }
                 }
                 setHasInitiallyLoaded(true); // Mark as initially loaded
-              }
-
-              // Ensure subtitles are loaded after metadata is ready
-              if (subtitlesEnabled && currentSubtitle && !(window as any).currentSubtitleCues?.length && media.id) {
-                setTimeout(() => {
-                  // Safety check before loading
-                  if (subtitlesEnabled && currentSubtitle && media.id) {
-                    loadExternalSubtitle(currentSubtitle);
-                  }
-                }, 200); // Reduced from 300ms
               }
             }}
             onLoadedData={() => {
@@ -3641,17 +2490,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                     // Force start from beginning - set to 0
                     video.currentTime = 0;
                     setCurrentTime(0);
-
-                    // Clear subtitle text immediately when seeking to beginning
-                    setCurrentSubtitleText('');
-                    (window as any).lastSubtitleText = '';
-
-                    // Ensure subtitles are reloaded if they were enabled
-                    if (subtitlesEnabled && currentSubtitle) {
-                      setTimeout(() => {
-                        loadExternalSubtitle(currentSubtitle);
-                      }, 200);
-                    }
                   } else if (resumeTime > 0 && Math.abs(video.currentTime - resumeTime) > 5) {
                     // Only seek to resume time if we're not forcing start from beginning
                     video.currentTime = resumeTime;
@@ -3674,11 +2512,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                     // Auto-play failed
                   });
                 }
-
-                // Update subtitles for current position after data loads
-                setTimeout(() => {
-                  updateSubtitlesForCurrentTime();
-                }, 100);
               }
             }}
             onTimeUpdate={() => {
@@ -3686,20 +2519,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               if (!video || isCasting) return;
 
               setCurrentTime(video.currentTime);
-
-              // Update subtitles on every timeupdate for proper sync
-              updateSubtitlesForCurrentTime();
-
-              // Check if we need to load subtitles first
-              if (subtitlesEnabled && !((window as any).currentSubtitleCues && (window as any).currentSubtitleCues.length > 0) && currentSubtitle && media.id) {
-                // Trigger subtitle loading if not already loaded
-                if (!(window as any).currentlyLoadingSubtitle) {
-                  (window as any).currentlyLoadingSubtitle = currentSubtitle;
-                  loadExternalSubtitle(currentSubtitle);
-                }
-              }
-
-              // Removed forceStartFromBeginning subtitle clearing - it was preventing subtitles from showing
 
               // CHROME AUDIO ISSUE DETECTION
               // Check if video is playing but muted or has no audio tracks
@@ -3774,25 +2593,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
               const video = videoRef.current;
               if (video) {
                 setCurrentTime(video.currentTime);
-
-                // Enhanced subtitle sync after seeking
-
-                // Force subtitle update with multiple attempts for reliability
-                updateSubtitlesForCurrentTime(video.currentTime);
-
-                // Additional subtitle update after a short delay to handle timing issues
-                setTimeout(() => {
-                  updateSubtitlesForCurrentTime(video.currentTime);
-                }, 50);
-
-                // If subtitles are enabled but no cues loaded, try to reload them
-                if (subtitlesEnabled && currentSubtitle && !(window as any).currentSubtitleCues?.length) {
-                  setTimeout(() => {
-                    if (subtitlesEnabled && currentSubtitle) {
-                      loadExternalSubtitle(currentSubtitle);
-                    }
-                  }, 100);
-                }
               }
             }}
             onWaiting={() => {
@@ -3801,8 +2601,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             onCanPlayThrough={() => {
               setIsBuffering(false);
               setIsLoading(false);
-              // Update subtitles when video is ready to play
-              updateSubtitlesForCurrentTime();
             }}
             preload="auto"
             muted={false}
@@ -4199,76 +2997,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             )}
           </AnimatePresence>
 
-          {/* Debug subtitle status - ENABLED FOR DEBUGGING */}
-          {/* {availableSubtitles.length > 0 && (
-            <div className="absolute top-4 left-4 z-50 bg-black/80 text-white p-2 rounded text-xs font-mono">
-              <div>Subtitles: {subtitlesEnabled ? 'ON' : 'OFF'}</div>
-              <div>Track: {currentSubtitleTrack}</div>
-              <div>Text: {currentSubtitleText ? 'YES' : 'NO'}</div>
-              <div>Available: {availableSubtitles.length}</div>
-              <div>Cues: {(window as any).currentSubtitleCues?.length || 0}</div>
-              <div>Time: {currentTime.toFixed(2)}s</div>
-              <div>Current: {currentSubtitleText ? `"${currentSubtitleText.substring(0, 30)}..."` : 'none'}</div>
-            </div>
-          )} */}
-
-          {/* Single Subtitle Overlay - Chrome-compatible with forced rendering */}
-          <AnimatePresence>
-            {currentSubtitleText && (
-              <motion.div
-                key={`subtitle-${currentSubtitleText.substring(0, 20)}`} // Force re-render for Chrome
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.1 }} // Faster transition for Chrome
-                className={`absolute z-10 pointer-events-none ${subtitleStyle.position === 'top'
-                  ? 'top-20 left-1/2'
-                  : subtitleStyle.position === 'center'
-                    ? 'top-1/2 left-1/2'
-                    : 'bottom-10 left-1/2'
-                  }`}
-                style={{
-                  // Apply transform for positioning and vertical offset
-                  transform: subtitleStyle.position === 'center'
-                    ? `translateX(-50%) translateY(calc(-50% + ${subtitleStyle.verticalOffset}px))`
-                    : `translateX(-50%) translateY(${subtitleStyle.verticalOffset}px)`,
-                  // Chrome-specific rendering hints
-                  willChange: 'opacity, transform',
-                  backfaceVisibility: 'hidden',
-                }}
-              >
-                <div
-                  className="text-center px-4 py-2 rounded-lg max-w-4xl mx-auto"
-                  style={{
-                    fontSize: `${subtitleStyle.fontSize}px`,
-                    fontFamily: subtitleStyle.fontFamily,
-                    color: subtitleStyle.color,
-                    backgroundColor: subtitleStyle.backgroundColor === 'transparent'
-                      ? 'transparent'
-                      : `${subtitleStyle.backgroundColor}${Math.round(subtitleStyle.backgroundOpacity * 255).toString(16).padStart(2, '0')}`,
-                    textShadow: subtitleStyle.textShadow ? '2px 2px 4px rgba(0, 0, 0, 0.9)' : 'none',
-                    WebkitTextStroke: subtitleStyle.textStroke ? '1px black' : 'none',
-                    fontWeight: subtitleStyle.bold ? 'bold' : 'normal',
-                    fontStyle: subtitleStyle.italic ? 'italic' : 'normal',
-                    lineHeight: '1.4',
-                    whiteSpace: 'pre-line',
-                    // Chrome-specific rendering optimizations
-                    WebkitFontSmoothing: 'antialiased',
-                    MozOsxFontSmoothing: 'grayscale',
-                    textRendering: 'optimizeLegibility',
-                    // Force layer creation for better performance
-                    willChange: 'contents',
-                    contain: 'layout style paint',
-                    // Ensure proper centering
-                    display: 'block',
-                    width: 'max-content',
-                    maxWidth: '90vw',
-                  }}
-                  dangerouslySetInnerHTML={{ __html: currentSubtitleText.replace(/\n/g, '<br>') }}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <SubtitleOverlay video={videoRef} state={subtitles} controls={showControls && !showPauseScreen} offset={subOffset} />
 
           {/* Controls Overlay */}
           <AnimatePresence>
@@ -4536,33 +3265,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                             </PlayerIconButton>
                           )}
 
-                          {/* Subtitle timing and "try another" (OpenSubtitles tracks) */}
-          {showTracksPanel && subtitlesEnabled && currentSubtitleTrack != null && (
-            <div className="absolute bottom-24 left-4 z-[60] flex items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm text-white">
-              <span className="text-white/70">Subtitle timing</span>
-              <button className="rounded bg-white/10 px-2 py-1 hover:bg-white/20" onClick={() => changeSubOffset(-0.5)}>−0.5s</button>
-              <button className="min-w-[4rem] rounded px-2 py-1 hover:bg-white/10" title="Reset" onClick={() => changeSubOffset(0)}>{subOffset > 0 ? "+" : ""}{subOffset.toFixed(1)}s</button>
-              <button className="rounded bg-white/10 px-2 py-1 hover:bg-white/20" onClick={() => changeSubOffset(0.5)}>+0.5s</button>
-              {Number(currentSubtitleTrack) >= 1000001 && Number(currentSubtitleTrack) <= 1000002 && (
-                <button
-                  className="ml-2 rounded bg-white/10 px-2 py-1 hover:bg-white/20"
-                  onClick={() => {
-                    const track: any = (availableSubtitles as any[]).find((t: any) => t.id === currentSubtitleTrack);
-                    if (!track?.url) return;
-                    const next = (subNext + 1) % 5;
-                    setSubNext(next);
-                    const base = String(track.url).split("?")[0];
-                    const url = next === 0 ? `${base}?exact=1` : `${base}?next=${next}&exact=1`;
-                    exactRequest.current = {url};
-                    setCurrentSubtitle(url);
-                    loadExternalSubtitle(url);
-                  }}
-                >Try another</button>
-              )}
-            </div>
-          )}
-
-          {/* Audio & Subtitles panel */}
+                          {/* Audio & Subtitles panel */}
                           <PlayerIconButton
                             label={`Audio & Subtitles${availableSubtitles.length ? ` (${availableSubtitles.length} subtitle track${availableSubtitles.length > 1 ? 's' : ''})` : ''} - c toggles subtitles`}
                             onClick={() => setShowTracksPanel((v) => !v)}
@@ -4574,7 +3277,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
                           {/* Playback speed */}
                           <SpeedControl rate={playbackRate} onChange={handlePlaybackRateChange} icon={<Gauge className="h-8 w-8" />} />
 
-                          {/* Advanced settings: subtitle style, stable volume, boost */}
+                          {/* Advanced settings: subtitles, stable volume, boost */}
                           <PlayerIconButton label="Settings" onClick={() => setShowSettings(true)} buttonRef={settingsButtonRef}>
                             <Settings className="h-7 w-7" />
                           </PlayerIconButton>
@@ -4653,13 +3356,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             onClose={() => setShowTracksPanel(false)}
             mediaId={media.id}
             currentAudio={currentAudioTrack}
-            currentSubtitle={currentSubtitleTrack}
-            subtitlesOn={subtitlesEnabled}
+            subtitles={subtitles}
             onSelectAudio={handleAudioTrackChange}
-            onSelectSubtitle={(trackId) => {
-              handleSubtitleTrackChange(trackId);
-              setSubtitlesEnabled(trackId !== null);
-            }}
+            extras={subtitles.selected && (
+              <div className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <span>Subtitle timing</span>
+                <button onClick={() => changeSubOffset(-0.5)}>−0.5s</button>
+                <button title="Reset" onClick={() => changeSubOffset(0)}>{subOffset.toFixed(1)}s</button>
+                <button onClick={() => changeSubOffset(0.5)}>+0.5s</button>
+                {subtitles.selected.id === 1000001 && (
+                  <button className="underline" onClick={() => setSubNext(n => (n + 1) % 5)}>Try another</button>
+                )}
+              </div>
+            )}
           />
 
           {/* Settings Panel */}
@@ -4667,14 +3376,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             isOpen={showSettings}
             onClose={() => setShowSettings(false)}
             mediaId={media.id}
-            currentSubtitleTrack={currentSubtitleTrack}
+            subtitleLabel={subtitles.selected?.label}
             currentAudioTrack={currentAudioTrack}
             playbackRate={playbackRate}
-            onSubtitleTrackChange={handleSubtitleTrackChange}
+            onOpenSubtitles={() => { setShowSettings(false); setShowTracksPanel(true); }}
             onAudioTrackChange={handleAudioTrackChange}
             onPlaybackRateChange={handlePlaybackRateChange}
-            onSubtitleStyleChange={setSubtitleStyle}
-            subtitleStyle={subtitleStyle}
             settingsButtonRef={settingsButtonRef}
             stableVolumeEnabled={stableVolumeEnabled}
             volumeBoostEnabled={volumeBoostEnabled}

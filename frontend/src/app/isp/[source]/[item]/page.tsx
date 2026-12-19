@@ -36,7 +36,7 @@ function Stream({ item, preview, close, progress }: {
     },
   }));
   const captions = [...(item.captions || []), ...(item.exact_subtitles || [])].map(language => ({language, path:""}));
-  return <ExternalPlayer selection={{item:{...item,path:"",captions},preview}} playback={playback} exactStart={item.captions?.length ?? 0} autoSubs={!!item.auto_subtitles}
+  return <ExternalPlayer selection={{item:{...item,path:"",captions},preview}} playback={playback} exactStart={item.captions?.length ?? 0}
     onClose={close} startAt={item.position} onProgress={progress} />;
 }
 

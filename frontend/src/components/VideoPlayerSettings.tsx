@@ -6,7 +6,6 @@
  * Features:
  * - Subtitle track selection (internal and external)
  * - Audio track selection (multi-language support)
- * - Subtitle styling (size, color, background, font)
  * - Playback speed control
  * - Quality selection
  * - Accessibility options
@@ -18,7 +17,6 @@ import {
   Settings, 
   Subtitles, 
   Volume2, 
-  Palette, 
   Play, 
   Monitor,
   ChevronRight,
@@ -48,19 +46,6 @@ const getCookie = (name: string): string | null => {
   return null;
 };
 
-interface SubtitleTrack {
-  id: number;
-  stream_index: number;
-  language: string;
-  title: string;
-  codec_name: string;
-  track_type: 'internal' | 'external';
-  is_default: boolean;
-  is_forced: boolean;
-  is_hearing_impaired: boolean;
-  file_path?: string;
-}
-
 interface AudioTrack {
   id: number;
   stream_index: number;
@@ -73,32 +58,16 @@ interface AudioTrack {
   is_default: boolean;
 }
 
-interface SubtitleStyle {
-  fontSize: number;
-  fontFamily: string;
-  color: string;
-  backgroundColor: string;
-  backgroundOpacity: number;
-  textShadow: boolean;
-  textStroke: boolean;
-  bold: boolean;
-  italic: boolean;
-  position: 'bottom' | 'top' | 'center';
-  verticalOffset: number;
-}
-
 interface VideoPlayerSettingsProps {
   isOpen: boolean;
   onClose: () => void;
   mediaId: number;
-  currentSubtitleTrack?: number | null;
+  subtitleLabel?: string;
   currentAudioTrack?: number | null;
   playbackRate: number;
-  onSubtitleTrackChange: (trackId: number | null) => void;
+  onOpenSubtitles: () => void;
   onAudioTrackChange: (trackId: number) => void;
   onPlaybackRateChange: (rate: number) => void;
-  onSubtitleStyleChange: (style: SubtitleStyle) => void;
-  subtitleStyle: SubtitleStyle;
   settingsButtonRef?: React.RefObject<HTMLButtonElement | null>;
   stableVolumeEnabled?: boolean;
   volumeBoostEnabled?: boolean;
@@ -111,14 +80,12 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
   isOpen,
   onClose,
   mediaId,
-  currentSubtitleTrack,
+  subtitleLabel,
   currentAudioTrack,
   playbackRate,
-  onSubtitleTrackChange,
+  onOpenSubtitles,
   onAudioTrackChange,
   onPlaybackRateChange,
-  onSubtitleStyleChange,
-  subtitleStyle,
   settingsButtonRef,
   stableVolumeEnabled = false,
   volumeBoostEnabled = false,
@@ -127,23 +94,12 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
   onVolumeBoostChange
 }) => {
   const [activePanel, setActivePanel] = useState<string>('main');
-  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
   const [loading, setLoading] = useState(false);
   const [position, setPosition] = useState({ bottom: 60, right: 20 });
 
   // Load saved settings from cookies when settings opens
   useEffect(() => {
-    const savedSubtitleStyle = getCookie('homeflix_subtitle_style');
-    if (savedSubtitleStyle) {
-      try {
-        const parsed = JSON.parse(savedSubtitleStyle);
-        onSubtitleStyleChange(parsed);
-      } catch (e) {
-        // Invalid cookie data, ignore
-      }
-    }
-
     const savedPlaybackRate = getCookie('homeflix_playback_rate');
     if (savedPlaybackRate) {
       const rate = parseFloat(savedPlaybackRate);
@@ -151,14 +107,7 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
         onPlaybackRateChange(rate);
       }
     }
-  }, [isOpen, onSubtitleStyleChange, onPlaybackRateChange]);
-
-  // Save subtitle style to cookie whenever it changes
-  useEffect(() => {
-    if (subtitleStyle) {
-      setCookie('homeflix_subtitle_style', JSON.stringify(subtitleStyle));
-    }
-  }, [subtitleStyle]);
+  }, [isOpen, onPlaybackRateChange]);
 
   // Save playback rate to cookie whenever it changes
   useEffect(() => {
@@ -189,13 +138,6 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
   const loadTracks = async () => {
     setLoading(true);
     try {
-      // Load subtitle tracks
-      const subtitleResponse = await fetch(`${getApiUrl()}/api/media/${mediaId}/subtitles`);
-      if (subtitleResponse.ok) {
-        const subtitles = await subtitleResponse.json();
-        setSubtitleTracks(subtitles || []);
-      }
-
       // Load audio tracks
       const audioResponse = await fetch(`${getApiUrl()}/api/media/${mediaId}/audio`);
       if (audioResponse.ok) {
@@ -211,43 +153,12 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
 
   const playbackRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   
-  const fontFamilies = [
-    { name: 'Default', value: 'Arial, sans-serif' },
-    { name: 'Arial', value: 'Arial, sans-serif' },
-    { name: 'Helvetica', value: 'Helvetica, sans-serif' },
-    { name: 'Times New Roman', value: 'Times New Roman, serif' },
-    { name: 'Courier New', value: 'Courier New, monospace' },
-    { name: 'Verdana', value: 'Verdana, sans-serif' },
-    { name: 'Georgia', value: 'Georgia, serif' },
-  ];
-
-  const colors = [
-    { name: 'White', value: '#FFFFFF' },
-    { name: 'Yellow', value: '#FFFF00' },
-    { name: 'Green', value: '#00FF00' },
-    { name: 'Cyan', value: '#00FFFF' },
-    { name: 'Red', value: '#FF0000' },
-    { name: 'Magenta', value: '#FF00FF' },
-    { name: 'Blue', value: '#0000FF' },
-    { name: 'Black', value: '#000000' },
-  ];
-
-  const backgroundColors = [
-    { name: 'None', value: 'transparent' },
-    { name: 'Black', value: '#000000' },
-    { name: 'White', value: '#FFFFFF' },
-    { name: 'Red', value: '#FF0000' },
-    { name: 'Green', value: '#00FF00' },
-    { name: 'Blue', value: '#0000FF' },
-    { name: 'Yellow', value: '#FFFF00' },
-  ];
-
   const renderMainPanel = () => (
     <div className="space-y-0.5">
       
       {/* Subtitle Settings */}
       <button
-        onClick={() => setActivePanel('subtitles')}
+        onClick={onOpenSubtitles}
         className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
       >
         <div className="flex items-center gap-3">
@@ -256,10 +167,7 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
         </div>
         <div className="flex items-center gap-2">
           <span className="text-white/55 text-sm">
-            {currentSubtitleTrack ? 
-              subtitleTracks.find(t => t.id === currentSubtitleTrack)?.language || 'On' : 
-              'Off'
-            }
+            {subtitleLabel || 'Off'}
           </span>
           <ChevronRight className="w-4 h-4 text-white/55" />
         </div>
@@ -325,18 +233,6 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
         </div>
       </button>
 
-      {/* Subtitle Appearance */}
-      <button
-        onClick={() => setActivePanel('appearance')}
-        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <Palette className="w-5 h-5 text-white" />
-          <span className="text-white">Subtitle Appearance</span>
-        </div>
-        <ChevronRight className="w-4 h-4 text-white/55" />
-      </button>
-
       {/* Playback Speed */}
       <button
         onClick={() => setActivePanel('playback')}
@@ -366,70 +262,6 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
           <ChevronRight className="w-4 h-4 text-white/55" />
         </div>
       </button>
-    </div>
-  );
-
-  const renderSubtitlePanel = () => (
-    <div className="space-y-2">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Subtitles</h3>
-      </div>
-
-      {/* Off Option */}
-      <button
-        onClick={() => onSubtitleTrackChange(null)}
-        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors ${
-          currentSubtitleTrack === null 
-            ? 'bg-white/15' 
-            : 'hover:bg-white/10'
-        }`}
-      >
-        <span className="text-white">Off</span>
-        {currentSubtitleTrack === null && <Check className="w-4 h-4 text-white" />}
-      </button>
-
-      {/* Subtitle Tracks */}
-      {loading ? (
-        <div className="text-center py-4">
-          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto"></div>
-          <p className="text-white/55 mt-2">Loading tracks...</p>
-        </div>
-      ) : (
-        subtitleTracks.map((track) => (
-          <button
-            key={track.id}
-            onClick={() => onSubtitleTrackChange(track.id)}
-            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors ${
-              currentSubtitleTrack === track.id 
-                ? 'bg-white/15' 
-                : 'hover:bg-white/10'
-            }`}
-          >
-            <div className="text-left">
-              <div className="text-white font-medium">{track.language}</div>
-              <div className="text-white/55 text-sm">
-                {track.title} • {track.track_type}
-                {track.is_default && ' • Default'}
-                {track.is_forced && ' • Forced'}
-                {track.is_hearing_impaired && ' • CC'}
-              </div>
-            </div>
-            {currentSubtitleTrack === track.id && <Check className="w-4 h-4 text-white" />}
-          </button>
-        ))
-      )}
-
-      {!loading && subtitleTracks.length === 0 && (
-        <div className="text-center py-4">
-          <p className="text-white/55">No subtitle tracks available</p>
-        </div>
-      )}
     </div>
   );
 
@@ -480,355 +312,6 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
           <p className="text-white/55">No audio tracks available</p>
         </div>
       )}
-    </div>
-  );
-
-  const renderAppearancePanel = () => (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3 mb-4">
-        <button
-          onClick={() => setActivePanel('main')}
-          className="p-1 hover:bg-white/10 rounded-full"
-        >
-          <ChevronLeft className="w-5 h-5 text-white" />
-        </button>
-        <h3 className="text-lg font-semibold text-white">Subtitle Appearance</h3>
-      </div>
-
-      {/* Preview */}
-      <div className="bg-black rounded-xl p-4 mb-4 ring-1 ring-white/10 h-48 flex flex-col justify-between">
-        <div className="text-center opacity-30 text-white/40 text-xs">Video Content</div>
-        <div className="flex flex-col">
-          {subtitleStyle.position === 'top' && (
-            <div 
-              className="inline-block px-3 py-1 rounded text-center mx-auto"
-              style={{
-                fontSize: `${subtitleStyle.fontSize}px`,
-                fontFamily: subtitleStyle.fontFamily,
-                color: subtitleStyle.color,
-                backgroundColor: subtitleStyle.backgroundColor === 'transparent' ? 'transparent' : 
-                  `${subtitleStyle.backgroundColor}${Math.round(subtitleStyle.backgroundOpacity * 255).toString(16).padStart(2, '0')}`,
-                textShadow: subtitleStyle.textShadow ? '2px 2px 4px rgba(0,0,0,0.8)' : 'none',
-                WebkitTextStroke: subtitleStyle.textStroke ? '1px black' : 'none',
-                fontWeight: subtitleStyle.bold ? 'bold' : 'normal',
-                fontStyle: subtitleStyle.italic ? 'italic' : 'normal',
-                marginTop: `${subtitleStyle.verticalOffset}px`,
-              }}
-            >
-              Sample subtitle
-            </div>
-          )}
-          {subtitleStyle.position === 'center' && (
-            <div className="flex items-center justify-center flex-1">
-              <div 
-                className="inline-block px-3 py-1 rounded"
-                style={{
-                  fontSize: `${subtitleStyle.fontSize}px`,
-                  fontFamily: subtitleStyle.fontFamily,
-                  color: subtitleStyle.color,
-                  backgroundColor: subtitleStyle.backgroundColor === 'transparent' ? 'transparent' : 
-                    `${subtitleStyle.backgroundColor}${Math.round(subtitleStyle.backgroundOpacity * 255).toString(16).padStart(2, '0')}`,
-                  textShadow: subtitleStyle.textShadow ? '2px 2px 4px rgba(0,0,0,0.8)' : 'none',
-                  WebkitTextStroke: subtitleStyle.textStroke ? '1px black' : 'none',
-                  fontWeight: subtitleStyle.bold ? 'bold' : 'normal',
-                  fontStyle: subtitleStyle.italic ? 'italic' : 'normal',
-                  marginTop: `${subtitleStyle.verticalOffset}px`,
-                }}
-              >
-                Sample subtitle
-              </div>
-            </div>
-          )}
-          {subtitleStyle.position === 'bottom' && (
-            <div 
-              className="inline-block px-3 py-1 rounded text-center mx-auto"
-              style={{
-                fontSize: `${subtitleStyle.fontSize}px`,
-                fontFamily: subtitleStyle.fontFamily,
-                color: subtitleStyle.color,
-                backgroundColor: subtitleStyle.backgroundColor === 'transparent' ? 'transparent' : 
-                  `${subtitleStyle.backgroundColor}${Math.round(subtitleStyle.backgroundOpacity * 255).toString(16).padStart(2, '0')}`,
-                textShadow: subtitleStyle.textShadow ? '2px 2px 4px rgba(0,0,0,0.8)' : 'none',
-                WebkitTextStroke: subtitleStyle.textStroke ? '1px black' : 'none',
-                fontWeight: subtitleStyle.bold ? 'bold' : 'normal',
-                fontStyle: subtitleStyle.italic ? 'italic' : 'normal',
-                marginTop: `${subtitleStyle.verticalOffset}px`,
-              }}
-            >
-              Sample subtitle
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Font Size */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Font Size</label>
-        <input
-          type="range"
-          min="12"
-          max="48"
-          value={subtitleStyle.fontSize}
-          onChange={(e) => {
-            const newStyle = {
-              ...subtitleStyle,
-              fontSize: parseInt(e.target.value)
-            };
-            onSubtitleStyleChange(newStyle);
-            setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-          }}
-          className="w-full h-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-white"
-        />
-        <div className="flex justify-between text-xs text-white/55 mt-1">
-          <span>Small</span>
-          <span>{subtitleStyle.fontSize}px</span>
-          <span>Large</span>
-        </div>
-      </div>
-
-      {/* Position */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Position</label>
-        <div className="grid grid-cols-3 gap-2 mb-3">
-          {['top', 'center', 'bottom'].map((pos) => (
-            <button
-              key={pos}
-              onClick={() => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  position: pos as 'bottom' | 'top' | 'center'
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className={`p-2 rounded text-sm transition-colors capitalize ${
-                subtitleStyle.position === pos
-                  ? 'bg-white text-black'
-                  : 'bg-white/[0.06] text-white/70 hover:bg-white/10'
-              }`}
-            >
-              {pos}
-            </button>
-          ))}
-        </div>
-        <label className="block text-white text-xs font-medium mb-2">Vertical Offset</label>
-        <input
-          type="range"
-          min="-100"
-          max="100"
-          value={subtitleStyle.verticalOffset}
-          onChange={(e) => {
-            const newStyle = {
-              ...subtitleStyle,
-              verticalOffset: parseInt(e.target.value)
-            };
-            onSubtitleStyleChange(newStyle);
-            setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-          }}
-          className="w-full h-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-white"
-        />
-        <div className="flex justify-between text-xs text-white/55 mt-1">
-          <span>Move Up</span>
-          <span>{subtitleStyle.verticalOffset > 0 ? '+' : ''}{subtitleStyle.verticalOffset}px</span>
-          <span>Move Down</span>
-        </div>
-      </div>
-
-      {/* Font Family */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Font Family</label>
-        <div className="grid grid-cols-2 gap-2">
-          {fontFamilies.map((font) => (
-            <button
-              key={font.value}
-              onClick={() => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  fontFamily: font.value
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className={`p-2 rounded text-sm transition-colors ${
-                subtitleStyle.fontFamily === font.value
-                  ? 'bg-white text-black'
-                  : 'bg-white/[0.06] text-white/70 hover:bg-white/10'
-              }`}
-              style={{ fontFamily: font.value }}
-            >
-              {font.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Text Color */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Text Color</label>
-        <div className="grid grid-cols-4 gap-2">
-          {colors.map((color) => (
-            <button
-              key={color.value}
-              onClick={() => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  color: color.value
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className={`p-2 rounded text-xs transition-colors border-2 ${
-                subtitleStyle.color === color.value
-                  ? 'border-white'
-                  : 'border-white/15 hover:border-white/40'
-              }`}
-              style={{ backgroundColor: color.value, color: color.value === '#FFFFFF' ? '#000' : '#FFF' }}
-            >
-              {color.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Background Color */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Background</label>
-        <div className="grid grid-cols-4 gap-2">
-          {backgroundColors.map((bg) => (
-            <button
-              key={bg.value}
-              onClick={() => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  backgroundColor: bg.value
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className={`p-2 rounded text-xs transition-colors border-2 ${
-                subtitleStyle.backgroundColor === bg.value
-                  ? 'border-white'
-                  : 'border-white/15 hover:border-white/40'
-              }`}
-              style={{ 
-                backgroundColor: bg.value === 'transparent' ? 'transparent' : bg.value,
-                color: bg.value === '#FFFFFF' ? '#000' : '#FFF',
-                backgroundImage: bg.value === 'transparent' ? 'linear-gradient(45deg, #ccc 25%, transparent 25%), linear-gradient(-45deg, #ccc 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ccc 75%), linear-gradient(-45deg, transparent 75%, #ccc 75%)' : 'none',
-                backgroundSize: bg.value === 'transparent' ? '8px 8px' : 'auto',
-                backgroundPosition: bg.value === 'transparent' ? '0 0, 0 4px, 4px -4px, -4px 0px' : 'auto'
-              }}
-            >
-              {bg.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Background Opacity */}
-      {subtitleStyle.backgroundColor !== 'transparent' && (
-        <div>
-          <label className="block text-white text-sm font-medium mb-2">Background Opacity</label>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.1"
-            value={subtitleStyle.backgroundOpacity}
-            onChange={(e) => {
-              const newStyle = {
-                ...subtitleStyle,
-                backgroundOpacity: parseFloat(e.target.value)
-              };
-              onSubtitleStyleChange(newStyle);
-              setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-            }}
-            className="w-full h-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-white"
-          />
-          <div className="flex justify-between text-xs text-white/55 mt-1">
-            <span>Transparent</span>
-            <span>{Math.round(subtitleStyle.backgroundOpacity * 100)}%</span>
-            <span>Opaque</span>
-          </div>
-        </div>
-      )}
-
-      {/* Text Style */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Text Style</label>
-        <div className="space-y-2">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={subtitleStyle.bold}
-              onChange={(e) => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  bold: e.target.checked
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className="rounded"
-            />
-            <span className="text-white text-sm font-semibold">Bold</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={subtitleStyle.italic}
-              onChange={(e) => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  italic: e.target.checked
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className="rounded"
-            />
-            <span className="text-white text-sm italic">Italic</span>
-          </label>
-        </div>
-      </div>
-
-      {/* Text Effects */}
-      <div>
-        <label className="block text-white text-sm font-medium mb-2">Text Effects</label>
-        <div className="space-y-2">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={subtitleStyle.textShadow}
-              onChange={(e) => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  textShadow: e.target.checked
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className="rounded"
-            />
-            <span className="text-white text-sm">Drop Shadow</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={subtitleStyle.textStroke}
-              onChange={(e) => {
-                const newStyle = {
-                  ...subtitleStyle,
-                  textStroke: e.target.checked
-                };
-                onSubtitleStyleChange(newStyle);
-                setCookie('homeflix_subtitle_style', JSON.stringify(newStyle));
-              }}
-              className="rounded"
-            />
-            <span className="text-white text-sm">Text Outline</span>
-          </label>
-        </div>
-      </div>
     </div>
   );
 
@@ -1015,9 +498,7 @@ const VideoPlayerSettings: React.FC<VideoPlayerSettingsProps> = ({
                   transition={{ duration: 0.2 }}
                 >
                   {activePanel === 'main' && renderMainPanel()}
-                  {activePanel === 'subtitles' && renderSubtitlePanel()}
                   {activePanel === 'audio' && renderAudioPanel()}
-                  {activePanel === 'appearance' && renderAppearancePanel()}
                   {activePanel === 'playback' && renderPlaybackPanel()}
                   {activePanel === 'quality' && renderQualityPanel()}
                   {activePanel === 'volumeBoost' && renderVolumeBoostPanel()}
