@@ -40,6 +40,7 @@ import SkipOverlay from './player/SkipOverlay';
 import { cueAt, NO_SEGMENTS, parseSegments, Segments } from '@/lib/playerSegments';
 import { updatePlaybackProgress, getPlaybackProgress, trackView, initializePlaybackProgress } from '@/lib/playback';
 import PauseScreen from './player/PauseScreen';
+import { loadPauseFeed } from '@/lib/pauseFeed';
 import { Media } from '@/types/media';
 
 interface VideoPlayerProps {
@@ -1635,18 +1636,25 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
     }
   };
 
-  // Pause screen visibility logic
+  // Pause screen visibility: shown when playback is really paused. Buffering
+  // and seeking leave it as it is (a seek while paused used to hide and show
+  // it again, which looked like a stutter), and never bring it up.
   useEffect(() => {
-    if (!isPlaying && !isLoading && !isBuffering && isOpen && !isCasting) {
-      // Add a small delay to ensure the video has actually paused
-      const timer = setTimeout(() => {
-        setShowPauseScreen(true);
-      }, 100);
+    if (isSeeking || isBuffering) return;
+    if (!isPlaying && !isLoading && isOpen && !isCasting) {
+      // A short delay so a pause that is only a step of a seek doesn't flash it.
+      const timer = setTimeout(() => setShowPauseScreen(true), 200);
       return () => clearTimeout(timer);
-    } else {
-      setShowPauseScreen(false);
     }
-  }, [isPlaying, isLoading, isBuffering, isOpen, isCasting]);
+    setShowPauseScreen(false);
+  }, [isPlaying, isLoading, isBuffering, isOpen, isCasting, isSeeking]);
+
+  // The pause screen mounts the first time it shows and then stays, hidden,
+  // so it fades in and out and reopens without loading again. Its titles are
+  // fetched when the player opens.
+  const [pauseMounted, setPauseMounted] = useState(false);
+  useEffect(() => { if (isOpen) void loadPauseFeed(); }, [isOpen]);
+  useEffect(() => { if (showPauseScreen || showNextEpisode) setPauseMounted(true); }, [showPauseScreen, showNextEpisode]);
 
   // Handle fullscreen change events
   useEffect(() => {
@@ -3364,11 +3372,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ media, isOpen, onClose, start
             onVolumeBoostChange={handleVolumeBoostChange}
           />
 
-          {(showPauseScreen || showNextEpisode) && !panelOpen && (
-            <PauseScreen key={media.id} media={media} series={media.type === "episode" ? seriesData : null}
+          {pauseMounted && (
+            <PauseScreen key={media.id} open={(showPauseScreen || showNextEpisode) && !panelOpen}
+              media={media} series={media.type === "episode" ? seriesData : null}
               logo={pauseLogo}
               time={currentTime} duration={duration} formatTime={formatTime} ended={showNextEpisode}
-              close={handleClose} settings={() => setShowSettings(true)} subtitles={() => setShowTracksPanel(true)}
+              close={handleClose}
               next={nextEpisode ? handlePlayNext : undefined}
               resume={() => { void videoRef.current?.play().catch(() => {}); }}
             />

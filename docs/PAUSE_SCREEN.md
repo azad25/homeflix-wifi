@@ -12,10 +12,10 @@ has finished, the pause screen (`components/player/PauseScreen.tsx`) fills the p
   bottom right. The slider waits while a mouse is over the cards or the slide's title,
   or the keyboard is in them. With no titles, the paused title's own backdrop shows.
 - **In front, left: the paused title.** Its poster, its logo (title text on phones, or
-  when there is no logo), year, episode, rating, genre, the episode's name, how much is
-  left, and Resume (Replay when finished), Next episode, Audio & Subtitles and Settings.
+  when there is no logo; never both, and nothing while the logo loads), year, episode, rating, genre, the episode's name, how much is
+  left, and Resume (Replay when finished) and Next episode.
   A click anywhere that isn't a button or a card resumes, as before. Subtitles stay
-  hidden while paused (VideoPlayer hides the overlay).
+  hidden while paused (VideoPlayer hides the overlay). It fades in over 0.4 s when you pause and out over 0.35 s when you resume (playback starts at once); after the first pause it stays mounted, hidden, so it reopens without loading again. Seeking or buffering while paused leaves it as it is.
 - **Right (below on phones): the current slide.** Its badge, where it plays, a line on
   when (Added yesterday, Out Dec 5, This week), its logo or else its title text, year
   and genres, two lines of its story on big screens, and Watch next (More info for TMDB
