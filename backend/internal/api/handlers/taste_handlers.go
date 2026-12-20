@@ -28,14 +28,21 @@ func GetForYouRecommendations(taste *services.TasteService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		perRow, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 		// ?kind=movie|series for the Movies / Shows pages; ?unique=1 = no title in two rows.
+		tvMovies := isTVAppClient(c) && c.Query("kind") == "movie" && c.Query("unique") == "1"
 		res, err := taste.RecommendWith(tasteUserID(c), services.RecommendOptions{
-			PerRow: perRow, Kind: c.Query("kind"), Unique: c.Query("unique") == "1" || c.Query("unique") == "true",
+			TVMovies: tvMovies,
+			PerRow:   perRow, Kind: c.Query("kind"), Unique: c.Query("unique") == "1" || c.Query("unique") == "true",
 		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.Header("Cache-Control", "private, max-age=15")
+		c.Writer.Header().Add("Vary", "User-Agent")
+		if tvMovies {
+			c.Header("Cache-Control", "private, no-store")
+		} else {
+			c.Header("Cache-Control", "private, max-age=15")
+		}
 		c.JSON(http.StatusOK, res)
 	}
 }

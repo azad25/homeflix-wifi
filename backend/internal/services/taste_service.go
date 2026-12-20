@@ -21,6 +21,7 @@ package services
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -614,7 +615,8 @@ func toItems(list []scored) []TasteItem {
 // Recommend builds the personalised home rows for a user.
 // RecommendOptions narrows /recommendations/for-you.
 type RecommendOptions struct {
-	PerRow int
+	TVMovies bool // TV resolves arrival IDs against /media/movies.
+	PerRow   int
 	// Kind limits recommendations to "movie" or "series" (empty = both).
 	Kind string
 	// Unique: every title appears in at most one row (TV pages want no repeats).
@@ -643,6 +645,17 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 		return nil, err
 	}
 
+	// TV 5.21 re-sorts New Releases by release date. Its new-for-you
+	// slot preserves server order, but is ignored on fallback responses.
+	var arrivals []scored
+	arrivalRow := TasteRow{ID: "new-for-you", Title: "Recently Added", Kind: "new-for-you"}
+	if opts.TVMovies {
+		arrivals, err = s.tvMovieArrivals(dislikedKeys(signals))
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	positives := 0
 	for _, sg := range signals {
 		if sg.weight > 0 {
@@ -650,6 +663,10 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 		}
 	}
 	if positives == 0 {
+		if len(arrivals) > 0 {
+			arrivalRow.Items = toItems(arrivals[:min(perRow, len(arrivals))])
+			return &TasteResult{Personalized: true, Rows: []TasteRow{arrivalRow}}, nil
+		}
 		return s.fallback(idx, perRow, dislikedKeys(signals), opts.Kind), nil
 	}
 
@@ -731,6 +748,15 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 		}
 		row.Items = toItems(filtered)
 		res.Rows = append(res.Rows, row)
+	}
+
+	// Reserve arrivals before taste-based rows consume them. Leave space
+	// for other recommendations in small libraries.
+	if len(arrivals) > 0 {
+		n := min(len(arrivals), max(3, len(cands)/3))
+		addRow(arrivalRow, arrivals[:n], 1)
+		// Rank the remaining pool so arrivals cannot crowd out Top Picks.
+		cands = slices.DeleteFunc(cands, func(c scored) bool { return rowUse[c.u.key] >= maxUse })
 	}
 
 	// 1. Top picks (diversified).
@@ -822,7 +848,7 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 	}
 
 	// New arrivals that match their taste (Apple TV's "New for You").
-	{
+	if !opts.TVMovies {
 		var fresh []scored
 		for _, c := range cands {
 			if now.Sub(c.u.createdAt) <= 60*24*time.Hour && c.rel > 0.02 {
@@ -902,6 +928,28 @@ func (s *TasteService) RecommendWith(userID string, opts RecommendOptions) (*Tas
 		return s.fallback(idx, perRow, dislikedKeys(signals), opts.Kind), nil
 	}
 	return res, nil
+}
+
+// Read the same bounded arrival window as /media/movies directly. The
+// ten-minute taste index can predate a scan, while TV refreshes only once
+// per library version. TV looks up each item by type and ID.
+func (s *TasteService) tvMovieArrivals(exclude map[string]bool) ([]scored, error) {
+	var movies []models.Media
+	if err := s.db.Select("id", "title", "created_at").Where("type = ?", "movie").
+		Order("created_at DESC, id DESC").Limit(40).Find(&movies).Error; err != nil {
+		return nil, err
+	}
+	var out []scored
+	for _, m := range movies {
+		key := fmt.Sprintf("m:%d", m.ID)
+		if exclude[key] {
+			continue
+		}
+		u := &tasteUnit{key: key, id: m.ID, createdAt: m.CreatedAt,
+			item: TasteItem{ID: m.ID, Type: "movie", Title: m.Title, IsLocal: true}}
+		out = append(out, scored{u: u, reason: "Recently added"})
+	}
+	return out, nil
 }
 
 func topFeatures(profile map[string]float64, idx *tasteIndex, n int) []string {
