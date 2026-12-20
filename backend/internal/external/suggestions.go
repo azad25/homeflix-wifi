@@ -65,6 +65,12 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 			db = db.Where("t.season IS NULL")
 			if tv {
 				limit = 220
+				if c.Query("kind") == "movie" && c.Query("unique") == "1" {
+					for _, id := range tvArrivalIDs(db) {
+						seen[id] = true
+						candidates = append(candidates, id)
+					}
+				}
 			}
 		}
 		order := releaseField + " DESC,t.id DESC"
@@ -76,6 +82,9 @@ func (b tvBridge) suggestions(c *gin.Context) []Suggestion {
 			return nil
 		}
 		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
 			seen[id] = true
 			candidates = append(candidates, id)
 		}

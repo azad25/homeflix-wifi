@@ -33,7 +33,9 @@ func GetForYouRecommendations(taste *services.TasteService, providers ...externa
 		if len(providers) > 0 && tasteUserID(c) == "1" {
 			extra = providers[0](c)
 		}
+		tvMovies := isTVAppClient(c) && c.Query("kind") == "movie" && c.Query("unique") == "1"
 		res, err := taste.RecommendWith(tasteUserID(c), services.RecommendOptions{
+			TVMovies: tvMovies,
 			External: extra, PerRow: perRow, Kind: c.Query("kind"), Unique: c.Query("unique") == "1" || c.Query("unique") == "true",
 		})
 		if err != nil {

@@ -18,7 +18,7 @@ func TestTVChartPool(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	src := Source{Name: "ISP", Enabled: true, Visibility: Visibility{Published: true, TV: true}, Origin: Origin{Address: "https://private.example", IP: "192.168.1.12"}}
+	src := Source{Name: "ISP", Enabled: true, Visibility: Visibility{Published: true, TV: true, Recommendations: true}, Origin: Origin{Address: "https://private.example", IP: "192.168.1.12"}}
 	if err = db.Create(&src).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -131,4 +131,22 @@ func TestTVChartPool(t *testing.T) {
 	if !found || len(list) != 4 || list[0]["title"] != "Local" {
 		t.Fatalf("list = %v", list)
 	}
+
+	// A fresh scan adds an old film outside both release-date windows.
+	for i := 0; i < 305; i++ {
+		add(art(Entry{Title: fmt.Sprintf("Catalog %d", i), Year: 2015, Path: fmt.Sprintf("/lib%d.mp4", i)}))
+	}
+	old := add(art(Entry{Title: "Fresh scan", Year: 1950, Path: "/fresh.mp4"}))
+	if !strings.Contains(call(tv, "media/movies?limit=300"), "Fresh scan") {
+		t.Fatal("new ISP arrival missing from movie catalog")
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/api/recommendations/for-you?kind=movie&unique=1", nil)
+	c.Request.Header.Set("User-Agent", tv)
+	for _, v := range bridge.suggestions(c) {
+		if v.ID == tvID(old.ID) && !v.HistoryOnly {
+			return
+		}
+	}
+	t.Fatal("new ISP arrival missing from recommendations")
 }

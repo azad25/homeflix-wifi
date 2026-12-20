@@ -291,24 +291,22 @@ func GetMovies(mediaService *services.MediaService) gin.HandlerFunc {
 			}
 		}
 
+		c.Writer.Header().Add("Vary", "User-Agent")
 		if isTVAppClient(c) {
-			// Newest releases first, sorted by full release date inside each
-			// year (SQL). Kept in that order: personalizing or shuffling here
-			// mixed older releases in among the newest. The TV app builds its
-			// own personalized rows from /recommendations/for-you.
-			recentPool, err := mediaService.GetRecentMoviesPool(80)
+			c.Header("Cache-Control", "private, no-store")
+			// Page arrivals first, even when the film itself is an old release.
+			// Keep the release pool too: TV builds New Releases from these IDs.
+			added, err := mediaService.GetRecentlyAddedMovies(40)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			// Plus the newest additions, so an older film added today reaches
-			// the TV's rows too, not only search. Appended after the release
-			// pool (no duplicates); the app orders its rows itself.
-			if added, err := mediaService.GetRecentlyAddedMovies(40); err == nil {
-				recentPool = appendNewMedia(recentPool, added)
+			releases, err := mediaService.GetRecentMoviesPool(80)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
 			}
-
-			sliced := paginateMedia(recentPool, offset, limit)
+			sliced := paginateMedia(appendNewMedia(added, releases), offset, limit)
 			c.JSON(http.StatusOK, toTVAppMediaResults(sliced))
 			return
 		}

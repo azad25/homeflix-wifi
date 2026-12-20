@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // visibleTo is the source condition for virtual IDs: Android TV needs the
@@ -127,6 +128,15 @@ func (w *tvArray) Write(data []byte) (int, error) {
 	return len(data), err
 }
 
+// Use the same arrival window in the TV catalog and recommendation pool.
+// Clone the filtered query so release ranking stays independent.
+func tvArrivalIDs(db *gorm.DB) []uint {
+	var ids []uint
+	db.Session(&gorm.Session{}).Group("t.source_id,"+titleGroup).
+		Order("MAX(t.added_at) DESC, MAX(t.id) DESC").Limit(40).Pluck(tvBestID, &ids)
+	return ids
+}
+
 func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 	saved := path == "mylist"
 	recent := strings.HasPrefix(path, "playback/")
@@ -165,6 +175,7 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 			return
 		}
 	}
+	var arrivals []uint
 	if saved || recent {
 		db = db.Joins("JOIN external_activity a ON a.item_id=t.id AND a.source_id=t.source_id")
 		if saved {
@@ -197,6 +208,9 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 		}
 		if strings.HasPrefix(path, "recommendations/") {
 			db = db.Where("s.recommendations").Order(ratingField + " DESC")
+		}
+		if tv && path == "media/movies" && offset == 0 && c.Param("genre")+c.Query("genre") == "" {
+			arrivals = tvArrivalIDs(db)
 		}
 		if path == "recommendations/recent" {
 			db = db.Order(recentBatchOrder)
@@ -249,18 +263,27 @@ func (b tvBridge) feed(c *gin.Context, path string, tv bool) {
 		} else if path == "media/movies" && offset == 0 && c.Param("genre")+c.Query("genre") == "" {
 			// Movies that may enter the Top 10 go first, so the list always
 			// has them; the app orders its rows itself.
-			have := map[uint]bool{}
+			inPool := map[uint]bool{}
 			for _, id := range ids {
-				have[id] = true
+				inPool[id] = true
 			}
 			var first []uint
 			for _, id := range b.chartMovies(c.Request.Context()) {
-				if !have[id] {
-					have[id] = true
+				if !inPool[id] {
 					first = append(first, id)
 				}
 			}
-			ids = append(first, ids...)
+			// Interleaving with local movies can truncate even a title
+			// already in the release pool. Promote arrivals before merging.
+			var idsOut []uint
+			seen := map[uint]bool{}
+			for _, id := range append(append(first, arrivals...), ids...) {
+				if !seen[id] {
+					seen[id] = true
+					idsOut = append(idsOut, id)
+				}
+			}
+			ids = idsOut
 		}
 		if len(ids) == 0 {
 			return
