@@ -85,7 +85,8 @@
     </defs>
     <rect width="1600" height="900" fill="url(#bg)"/>
     <circle class="orb" cx="1180" cy="430" r="460" fill="url(#g1)"/>
-    <circle class="orb o2" cx="1450" cy="760" r="360" fill="url(#g2)"/>`;
+    <circle class="orb o2" cx="1450" cy="760" r="360" fill="url(#g2)"/>
+    <g transform="translate(120 -30) scale(.85)">`;
   const flow = (d, k, dur = 3.2) =>
     `<path d="${d}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2" stroke-dasharray="6 10"><animate attributeName="stroke-dashoffset" from="64" to="0" dur="1.6s" repeatCount="indefinite"/></path>` +
     [0, 1, 2].map((j) => `<g>${poster(-9, -13, 18, 26, k + j)}<animateMotion dur="${dur}s" begin="${(-j * dur) / 3}s" repeatCount="indefinite" rotate="0" path="${d}"/></g>`).join("");
@@ -233,7 +234,7 @@
         <circle cx="1500" cy="620" r="14" fill="#22c55e"/><path d="M1493 620 l5 5 9 -10" stroke="#fff" stroke-width="3" fill="none"/></g>`;
     },
   };
-  const art = (name) => `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><g class="kb">${ART[name]().replace(/id="(\w+)"/g, `id="${name}-$1"`).replace(/url\(#(\w+)\)/g, `url(#${name}-$1)`)}</g></svg>`;
+  const art = (name) => `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><g class="kb">${ART[name]().replace(/id="(\w+)"/g, `id="${name}-$1"`).replace(/url\(#(\w+)\)/g, `url(#${name}-$1)`)}</g></g></svg>`;
 
   $$(".spot-scene").forEach((el, k) => el.insertAdjacentHTML("afterbegin", `<div class="scene active">${scene(el.dataset.theme, 101 + k)}</div>`));
 

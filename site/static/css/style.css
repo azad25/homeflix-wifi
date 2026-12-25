@@ -104,7 +104,7 @@ h1, h2, h3, h4, .btn { font-family: var(--display); }
 .scene svg { position: absolute; inset: -4%; width: 108%; height: 108%; }
 .scene .kb { transform-origin: 70% 45%; }
 .scene.active .kb { animation: kenburns 16s ease-out both; }
-@keyframes kenburns { from { transform: scale(1.12) translate3d(1.5%, 1%, 0); } to { transform: scale(1) translate3d(0, 0, 0); } }
+@keyframes kenburns { from { transform: scale(1.05) translate3d(0.5%, 0.5%, 0); } to { transform: scale(1) translate3d(0, 0, 0); } }
 .scene .hill { animation: drift 28s ease-in-out infinite alternate; }
 .scene .hill.h2 { animation-duration: 36s; animation-direction: alternate-reverse; }
 .scene .hill.h3 { animation-duration: 44s; }
