@@ -50,6 +50,8 @@
     </svg>`;
   };
 
+  $$(".spot-scene").forEach((el, k) => el.insertAdjacentHTML("afterbegin", `<div class="scene active">${scene(el.dataset.theme, 101 + k)}</div>`));
+
   const hero = $(".hero");
   if (hero) {
     const scenes = $$(".scene", hero);
