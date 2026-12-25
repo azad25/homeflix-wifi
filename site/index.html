@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="static/css/style.css?v=6">
+  <link rel="stylesheet" href="static/css/style.css?v=7">
 </head>
 <body>
 
@@ -35,10 +35,10 @@
 <!-- ============ HERO ============ -->
 <section class="hero" aria-roledescription="carousel" aria-label="HomeFlix highlights">
   <div class="scenes" aria-hidden="true">
-    <div class="scene active" data-theme="dusk"></div>
-    <div class="scene" data-theme="teal"></div>
-    <div class="scene" data-theme="violet"></div>
-    <div class="scene" data-theme="crimson"></div>
+    <div class="scene active" data-art="network"></div>
+    <div class="scene" data-art="living"></div>
+    <div class="scene" data-art="desktop"></div>
+    <div class="scene" data-art="library"></div>
   </div>
   <div class="hero-shade" aria-hidden="true"></div>
   <div class="grain" aria-hidden="true"></div>
@@ -47,7 +47,7 @@
     <article class="slide active">
       <span class="eyebrow">Self-hosted streaming</span>
       <h1>Your movies.<br>Your shows.<br><span class="grad">Your HomeFlix.</span></h1>
-      <p>Turn the films and series on your own drives into a streaming service, with artwork, trailers and picks made for you, on every screen in the house.</p>
+      <p>One small server at home streams the films and series on your own drives to your laptop, your phone and your TV, with artwork, trailers and picks made for you.</p>
       <div class="meta"><span class="chip red">No subscriptions</span><span class="chip">Web</span><span class="chip">Phone</span><span class="chip">Android TV</span></div>
       <div class="actions">
         <a class="btn btn-primary" href="docs.html"><span class="play-ico"></span>Get started</a>
@@ -57,7 +57,7 @@
     <article class="slide">
       <span class="eyebrow">HomeFlix TV</span>
       <h2>Made for the <span class="grad">big screen.</span></h2>
-      <p>A full-screen Android TV app built for the remote: billboard trailers, Coming Soon, a screensaver of new arrivals, Live TV and a player that skips intros for you.</p>
+      <p>Sit back on the couch with an Android TV app built for the remote: billboard trailers, Continue Watching, Coming Soon and a screensaver of new arrivals.</p>
       <div class="meta"><span class="chip">Android TV 6.0+</span><span class="chip">Coming Soon</span><span class="chip">Screensaver</span><span class="chip">Updates itself</span></div>
       <div class="actions">
         <a class="btn btn-primary" href="docs.html#tv-install"><span class="play-ico"></span>Install on your TV</a>
@@ -74,12 +74,13 @@
       </div>
     </article>
     <article class="slide">
-      <span class="eyebrow">Live TV</span>
-      <h2>Channels, with a <span class="grad">real guide.</span></h2>
-      <p>Free-to-air channels with health checks, a mini guide over the picture and a full guide with live preview, on the web and on the TV.</p>
-      <div class="meta"><span class="chip">Channel guide</span><span class="chip">Favorites</span><span class="chip">Groups</span></div>
+      <span class="eyebrow">Your library</span>
+      <h2>Your drives, <span class="grad">beautifully organised.</span></h2>
+      <p>Point HomeFlix at your folders and it does the rest: every film and show gets its poster, cast, trailer and seasons, ready to browse on every screen.</p>
+      <div class="meta"><span class="chip">Matched with TMDB</span><span class="chip">Several drives</span><span class="chip">Cloud drives</span></div>
       <div class="actions">
-        <a class="btn btn-primary" href="#tv"><span class="play-ico"></span>See Live TV</a>
+        <a class="btn btn-primary" href="docs.html#first-run"><span class="play-ico"></span>Add your library</a>
+        <a class="btn btn-glass" href="#web">See it on the web</a>
       </div>
     </article>
   </div>
@@ -87,10 +88,10 @@
   <div class="upnext">
     <span class="upnext-label">Up next</span>
     <div class="thumbs">
-      <button class="thumb-btn active" aria-label="Slide 1: web app"><img src="static/img/web-hero.webp" alt=""><span>Web app</span><i><b></b></i></button>
+      <button class="thumb-btn active" aria-label="Slide 1: every screen"><img src="static/img/web-hero.webp" alt=""><span>Every screen</span><i><b></b></i></button>
       <button class="thumb-btn" aria-label="Slide 2: TV app"><img src="static/img/tv-home.webp" alt=""><span>TV app</span><i><b></b></i></button>
       <button class="thumb-btn" aria-label="Slide 3: player"><img src="static/img/web-pause.webp" alt=""><span>Player</span><i><b></b></i></button>
-      <button class="thumb-btn" aria-label="Slide 4: Live TV"><img src="static/img/tv-guide.webp" alt=""><span>Live TV</span><i><b></b></i></button>
+      <button class="thumb-btn" aria-label="Slide 4: your library"><img src="static/img/web-home-rows.webp" alt=""><span>Your library</span><i><b></b></i></button>
     </div>
   </div>
 </section>
@@ -176,14 +177,6 @@
     <button class="card" data-chips="TV|Coming Soon" data-desc="The most anticipated upcoming films and series with trailers, release dates and a Notify Me button.">
       <div class="thumb"><img src="static/img/tv-coming-soon.webp" alt="Coming Soon screen with a release date and Notify Me button" loading="lazy"></div>
       <div class="info"><h3>Coming Soon</h3><p>Trailers, release dates, Notify Me.</p></div>
-    </button>
-    <button class="card" data-chips="TV|Live TV" data-desc="Watch a channel full screen with a banner showing the channel number, LIVE badge and the clock. Up and down change channel.">
-      <div class="thumb"><img src="static/img/tv-live.webp" alt="Live TV channel banner" loading="lazy"></div>
-      <div class="info"><h3>Live TV</h3><p>Channel banner with number and clock.</p></div>
-    </button>
-    <button class="card" data-chips="TV|Live TV" data-desc="Press OK for a mini guide over the playing channel. Press left for the full guide with groups, favorites and a live preview.">
-      <div class="thumb"><img src="static/img/tv-mini-guide.webp" alt="Mini guide over a playing channel" loading="lazy"></div>
-      <div class="info"><h3>Mini guide</h3><p>Channel list over the picture.</p></div>
     </button>
     <button class="card" data-chips="TV|Search" data-desc="A compact on-screen keyboard and genre list, with a poster grid that fills as you type.">
       <div class="thumb"><img src="static/img/tv-search.webp" alt="TV search with keyboard and results grid" loading="lazy"></div>
@@ -351,6 +344,6 @@
   </div>
 </div>
 
-<script src="static/js/main.js?v=6" defer></script>
+<script src="static/js/main.js?v=7" defer></script>
 </body>
 </html>

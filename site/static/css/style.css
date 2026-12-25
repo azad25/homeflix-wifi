@@ -118,7 +118,7 @@ h1, h2, h3, h4, .btn { font-family: var(--display); }
 .hero-shade {
   z-index: 1; pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(5,5,8,0.92) 0%, rgba(5,5,8,0.7) 30%, rgba(5,5,8,0.15) 62%, rgba(5,5,8,0) 80%),
+    linear-gradient(90deg, rgba(5,5,8,0.94) 0%, rgba(5,5,8,0.72) 30%, rgba(5,5,8,0.1) 55%, rgba(5,5,8,0) 70%),
     linear-gradient(0deg, var(--bg) 0%, rgba(7,7,10,0.6) 18%, rgba(7,7,10,0) 42%),
     linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 18%);
 }
@@ -194,6 +194,33 @@ h1, h2, h3, h4, .btn { font-family: var(--display); }
 }
 .arrow:hover { background: rgba(255,255,255,0.22); transform: scale(1.06); }
 .arrow svg { width: 18px; height: 18px; }
+
+/* Hero illustration motion */
+.scene svg * { transform-box: fill-box; transform-origin: center; }
+.scene .orb { animation: orb 14s ease-in-out infinite alternate; }
+.scene .orb.o2 { animation-duration: 18s; animation-direction: alternate-reverse; }
+@keyframes orb { from { transform: translate(-30px, -10px) scale(0.95); } to { transform: translate(30px, 20px) scale(1.06); } }
+.scene .bob { animation: bob 6s ease-in-out infinite alternate; }
+.scene .bob.b2 { animation-delay: -2s; animation-duration: 7s; }
+.scene .bob.b3 { animation-delay: -4s; animation-duration: 8s; }
+@keyframes bob { from { transform: translateY(0); } to { transform: translateY(-12px); } }
+.scene .beam { animation: beam 4s ease-in-out infinite; }
+@keyframes beam { 0%, 100% { opacity: 0.9; } 40% { opacity: 0.6; } 55% { opacity: 1; } 70% { opacity: 0.75; } }
+.scene .viewer { animation: nod 5s ease-in-out infinite; }
+.scene .viewer.v2 { animation-delay: -2.5s; }
+@keyframes nod { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-4px) rotate(-1.5deg); } }
+.scene .kernel { animation: kernel 2.4s ease-out infinite; }
+@keyframes kernel { 0% { transform: translate(0, 20px); opacity: 0; } 20% { opacity: 1; } 60% { transform: translate(-18px, -40px); } 100% { transform: translate(-30px, 30px); opacity: 0; } }
+.scene .pause-layer { animation: pauseCycle 12s ease-in-out infinite; }
+.scene .pause-layer .cards { animation: cardsUp 12s var(--ease) infinite; }
+.scene .skip { animation: skipCycle 12s ease-in-out infinite; }
+@keyframes pauseCycle { 0%, 45% { opacity: 0; } 52%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes cardsUp { 0%, 48% { transform: translateY(40px); } 58%, 100% { transform: translateY(0); } }
+@keyframes skipCycle { 0%, 6% { opacity: 0; transform: scale(0.9); } 12%, 38% { opacity: 1; transform: scale(1); } 25% { transform: scale(1.06); } 44%, 100% { opacity: 0; transform: scale(0.9); } }
+.scene .tile-in { animation: tileIn 9s ease-in-out infinite; animation-delay: calc(var(--k) * 0.18s); }
+@keyframes tileIn { 0% { opacity: 0; transform: scale(0.6) translateY(10px); } 12%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(0.9); } }
+.scene .steam path:last-child { animation: steam 3s ease-in-out infinite; }
+@keyframes steam { 0% { opacity: 0; transform: translateY(6px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(-10px); } }
 
 /* Ambient glow behind the page */
 body::before {
