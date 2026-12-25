@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="static/css/style.css?v=4">
+  <link rel="stylesheet" href="static/css/style.css?v=5">
 </head>
 <body>
 
@@ -162,21 +162,50 @@ git pull
 
     <section id="tv-install">
       <h2>Install the TV app</h2>
-      <p>HomeFlix TV isn't in the Play Store. You install the APK once, and after that it updates itself.</p>
-      <h3>Option 1: from your HomeFlix server</h3>
+      <p>HomeFlix TV isn't in the Play Store. You install the APK once, and after that it updates itself from your server.</p>
+
+      <h3>1. Download the APK</h3>
+      <div class="dl-card">
+        <div>
+          <b>HomeFlix TV for Android TV</b>
+          <span>Always the newest build from the TV app repository</span>
+        </div>
+        <a class="btn btn-red btn-sm" href="https://github.com/azad25/homeflix-tv-app/raw/v5/apk/homeflix-tv-v5.apk">Download APK</a>
+      </div>
+      <p>You can also pick a build from the <a href="https://github.com/azad25/homeflix-tv-app/releases/latest">latest TV app release</a> on GitHub. If you already run the server, <b>Settings → Dashboard → HomeFlix TV App</b> in the web app fetches the same build onto your server.</p>
+
+      <h3>2. Put it on the TV</h3>
+      <p>Pick whichever is easier for you.</p>
+
+      <h3>Option A: copy the file to the TV (no computer setup)</h3>
       <ol>
-        <li>In the web app, open <b>Settings → Dashboard → HomeFlix TV App</b> and fetch the newest build. The server downloads <code>apk/homeflix-tv-v5.apk</code> from the TV app repository.</li>
-        <li>Install that APK on the TV with one of the methods below.</li>
+        <li>On the TV, install a file manager or downloader app from the TV's app store.</li>
+        <li>Get the APK onto the TV, either:
+          <ul>
+            <li>copy it to a USB stick and plug that into the TV, or</li>
+            <li>open the download link above in the downloader app on the TV.</li>
+          </ul>
+        </li>
+        <li>Open the APK in that app. When Android asks, allow that app to <b>install unknown apps</b> (on older TVs: <b>Settings → Security → Unknown sources</b>).</li>
+        <li>Choose <b>Install</b>, then <b>Open</b>.</li>
       </ol>
-      <h3>Option 2: from GitHub</h3>
-      <p>Download the APK from the <a href="https://github.com/azad25/homeflix-tv-app/releases/latest">latest TV app release</a>.</p>
-      <h3>Getting the APK onto the TV</h3>
-      <ul>
-        <li><b>With a sideloading app:</b> install a downloader or file manager app from the TV's app store, open the APK's download link on the TV, and allow that app to install unknown apps when Android asks.</li>
-        <li><b>With adb</b> from a computer: turn on <b>Developer options → USB debugging</b> (or network debugging) on the TV, then:</li>
-      </ul>
+
+      <h3>Option B: install from a computer with adb</h3>
+      <p>adb sends the APK from your computer to the TV over your network. It needs a few one-time steps on the TV first.</p>
+      <ol>
+        <li><b>Turn on Developer options:</b> on the TV, open <b>Settings → System → About</b> (on some TVs <b>Settings → Device Preferences → About</b>) and select <b>Build</b> seven times, until it says you're a developer.</li>
+        <li><b>Turn on debugging:</b> go back to <b>Settings → System → Developer options</b> and turn on <b>USB debugging</b>. If there's a <b>Network debugging</b> or <b>ADB debugging</b> switch, turn that on too.</li>
+        <li><b>Find the TV's IP address:</b> <b>Settings → Network &amp; Internet</b>, then select your network. Note the IP address, for example <code>192.168.1.50</code>.</li>
+        <li><b>Install adb on the computer:</b> download Google's <a href="https://developer.android.com/tools/releases/platform-tools">SDK Platform Tools</a>, or install it from your package manager (<code>sudo apt install adb</code> on Ubuntu, <code>brew install android-platform-tools</code> on macOS).</li>
+        <li><b>Connect and install</b> from a terminal in the folder with the APK:</li>
+      </ol>
 <pre><code>adb connect &lt;tv-ip&gt;:5555
-adb install -r HomeFlix-TV.apk</code></pre>
+adb install -r homeflix-tv-v5.apk</code></pre>
+      <ol start="6">
+        <li><b>Allow the connection on the TV:</b> the first time, the TV asks <b>Allow USB debugging?</b> Tick <b>Always allow from this computer</b> and choose <b>OK</b>, then run <code>adb install</code> again if it stopped.</li>
+        <li>When it prints <code>Success</code>, open HomeFlix from the TV's apps. You can turn debugging off again afterwards.</li>
+      </ol>
+      <div class="callout"><span>💡</span><div>On Android 11 and newer Google TV devices, <code>adb connect</code> may need <b>Wireless debugging</b> instead: turn it on in Developer options, choose <b>Pair device with pairing code</b>, then run <code>adb pair &lt;ip&gt;:&lt;port&gt;</code> with the code the TV shows, and <code>adb connect</code> to the address it lists.</div></div>
     </section>
 
     <section id="tv-connect">
@@ -254,6 +283,6 @@ adb install -r HomeFlix-TV.apk</code></pre>
   <nav aria-label="Code"><h4>Code</h4><a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app/releases/latest">Latest TV release</a></nav>
 </footer>
 
-<script src="static/js/main.js?v=4" defer></script>
+<script src="static/js/main.js?v=5" defer></script>
 </body>
 </html>
