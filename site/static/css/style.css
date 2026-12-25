@@ -108,7 +108,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .slide-inner {
   position: relative; z-index: 2; height: 100%;
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 48px;
-  padding: 110px var(--pad) 120px;
+  padding: 96px var(--pad) 130px;
 }
 .slide-copy { max-width: 560px; }
 .eyebrow {
@@ -117,10 +117,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 .eyebrow::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--red); }
 .slide h1, .slide h2 {
-  font-size: clamp(38px, 5.6vw, 76px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; margin: 16px 0 18px;
+  font-size: clamp(36px, min(5vw, 8.5vh), 72px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; margin: 16px 0 18px;
 }
 .slide p { color: #d4d4d8; font-size: clamp(16px, 1.35vw, 19px); max-width: 520px; }
-.meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 28px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 24px; }
 .chip {
   font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
   background: var(--panel-strong); border: 1px solid var(--line); color: #e4e4e7;
@@ -128,7 +128,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .chip.red { background: rgba(229, 9, 20, 0.2); border-color: rgba(229, 9, 20, 0.45); color: #ffd4d6; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .slide-shot {
-  justify-self: end; width: 100%; max-width: 900px; border-radius: 16px; overflow: hidden;
+  justify-self: end; width: 100%; height: auto; max-width: 900px; max-height: 62vh; object-fit: cover; object-position: top; border-radius: 16px; overflow: hidden;
   box-shadow: 0 40px 100px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08);
   transform: translateX(40px) scale(0.98); opacity: 0;
   transition: transform 1.3s var(--ease), opacity 1.1s var(--ease);
@@ -323,7 +323,7 @@ td { color: #d4d4d8; }
 /* ---------- Responsive ---------- */
 @media (max-width: 980px) {
   .slide-inner { grid-template-columns: 1fr; align-content: end; gap: 26px; padding-bottom: 110px; }
-  .slide-shot { justify-self: start; max-width: 640px; order: -1; }
+  .slide-shot { justify-self: start; max-width: 640px; max-height: 34vh; order: -1; }
   .products { grid-template-columns: 1fr; }
   .steps { grid-template-columns: 1fr; }
   .docs { grid-template-columns: 1fr; }
