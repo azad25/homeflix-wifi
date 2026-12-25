@@ -216,15 +216,15 @@
       }
       for (let j = 0; j < 4; j++) {
         files += `<g><rect x="-16" y="-20" width="32" height="40" rx="5" fill="#f5f5f7" opacity=".85"/><path d="M-8 -4 l12 6 -12 6z" fill="#e50914"/>` +
-          `<animateMotion dur="3.6s" begin="${-j * 0.9}s" repeatCount="indefinite" path="M920 640 C 960 520 1000 470 1060 440"/>` +
+          `<animateMotion dur="3.6s" begin="${-j * 0.9}s" repeatCount="indefinite" path="M985 548 C 1020 500 1050 470 1110 440"/>` +
           `<animate attributeName="opacity" values="0;1;1;0" dur="3.6s" begin="${-j * 0.9}s" repeatCount="indefinite"/></g>`;
       }
       const drive = (x, y, lbl) => `<g class="bob"><rect x="${x}" y="${y}" width="150" height="56" rx="12" fill="#1a1512" stroke="rgba(255,255,255,.14)"/>` +
         `<circle cx="${x + 128}" cy="${y + 28}" r="5" fill="#f59e0b"><animate attributeName="opacity" values="1;.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` +
         `<text x="${x + 20}" y="${y + 34}" font-family="Inter, sans-serif" font-size="14" fill="rgba(255,255,255,.7)">${lbl}</text></g>`;
       return defs(t) + `
-      ${drive(830, 600, "Movies")}${drive(830, 676, "TV Shows")}${drive(830, 752, "USB drive")}
-      <path d="M920 640 C 960 520 1000 470 1060 440" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="2" stroke-dasharray="6 10"><animate attributeName="stroke-dashoffset" from="64" to="0" dur="1.6s" repeatCount="indefinite"/></path>
+      ${drive(830, 520, "Movies")}${drive(830, 592, "TV Shows")}${drive(830, 664, "USB drive")}
+      <path d="M985 548 C 1020 500 1050 470 1110 440" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="2" stroke-dasharray="6 10"><animate attributeName="stroke-dashoffset" from="64" to="0" dur="1.6s" repeatCount="indefinite"/></path>
       ${files}
       <rect x="1120" y="150" width="440" height="400" rx="20" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.08)"/>
       ${wall}
