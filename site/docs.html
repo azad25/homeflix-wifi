@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup guide · HomeFlix</title>
+  <meta name="description" content="Install the HomeFlix server and web app, then connect the HomeFlix Android TV app.">
+  <meta name="theme-color" content="#07070a">
+  <link rel="icon" href="static/img/favicon.png">
+  <link rel="apple-touch-icon" href="static/img/apple-touch-icon.png">
+  <link rel="stylesheet" href="static/css/style.css">
+</head>
+<body>
+
+<header class="nav scrolled">
+  <a class="logo" href="./" aria-label="HomeFlix home"><span class="logo-mark"></span>Home<b>Flix</b></a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="./#features">Features</a>
+    <a href="./#web">Web app</a>
+    <a href="./#tv">TV app</a>
+    <a href="docs.html" class="active">Setup guide</a>
+  </nav>
+  <a class="btn btn-glass btn-sm nav-cta" href="https://github.com/azad25/homeflix-wifi">GitHub</a>
+  <button class="menu-btn" aria-label="Menu"><span></span></button>
+</header>
+
+<div class="docs-hero">
+  <span class="eyebrow">Setup guide</span>
+  <h1>Set up HomeFlix in about 15 minutes.</h1>
+  <p>Install the server, which also serves the web app, on a computer that holds your media. Then install the TV app on your Android TV and let it find the server.</p>
+</div>
+
+<div class="docs">
+  <aside class="toc" aria-label="On this page">
+    <h4>Start</h4>
+    <a href="#overview">How it fits together</a>
+    <a href="#requirements">Requirements</a>
+    <h4>Server and web app</h4>
+    <a href="#server">Install the server</a>
+    <a href="#config">Configuration</a>
+    <a href="#first-run">First run</a>
+    <a href="#service">Run as a service</a>
+    <a href="#docker">Docker</a>
+    <a href="#server-updates">Updating the server</a>
+    <h4>TV app</h4>
+    <a href="#tv">Requirements</a>
+    <a href="#tv-install">Install the app</a>
+    <a href="#tv-connect">Connect to the server</a>
+    <a href="#tv-updates">TV app updates</a>
+    <a href="#cast">Casting from the browser</a>
+    <h4>Help</h4>
+    <a href="#ports">Ports</a>
+    <a href="#troubleshooting">Troubleshooting</a>
+    <a href="#more">More documentation</a>
+  </aside>
+
+  <article class="doc">
+    <section id="overview">
+      <h2>How it fits together</h2>
+      <p>HomeFlix has two parts:</p>
+      <table>
+        <tr><th>Part</th><th>What it does</th><th>Address</th></tr>
+        <tr><td><b>Server</b> (<code>backend/</code>, Go)</td><td>Scans your folders, fetches artwork, streams and transcodes, keeps progress, My List and recommendations</td><td><code>http://&lt;server-ip&gt;:8252/api</code></td></tr>
+        <tr><td><b>Web app</b> (<code>frontend/</code>, Next.js)</td><td>HomeFlix in any browser or phone; casts to the TV app</td><td><code>http://&lt;server-ip&gt;:3008</code></td></tr>
+        <tr><td><b>TV app</b> (separate repository)</td><td>HomeFlix on Android TV and Google TV</td><td>Finds the server by itself</td></tr>
+      </table>
+      <p>Both the server and the web app live in <a href="https://github.com/azad25/homeflix-wifi">azad25/homeflix-wifi</a>. The TV app lives in <a href="https://github.com/azad25/homeflix-tv-app">azad25/homeflix-tv-app</a>. Everything stays on your home network.</p>
+    </section>
+
+    <section id="requirements">
+      <h2>Requirements</h2>
+      <ul>
+        <li><b>A computer that stays on</b>, running Linux (Ubuntu or Debian recommended) or macOS, with your media on its drives.</li>
+        <li><b>Go 1.24+</b>, <b>Node.js 18+</b> and <b>FFmpeg</b>.</li>
+        <li><b>A free TMDB API key</b> for posters, backdrops, cast and trailers. Create one in your account settings at <a href="https://www.themoviedb.org/settings/api">themoviedb.org</a>.</li>
+        <li>Optional: <b>Redis</b> for faster asset loading, <b>rclone</b> for cloud drives, <b>Docker</b> for Jackett.</li>
+        <li>For the TV app: an <b>Android TV or Google TV</b> device running Android 6.0 or newer, on the same network as the server.</li>
+      </ul>
+    </section>
+
+    <section id="server">
+      <h2>Install the server</h2>
+      <p>Install the dependencies, clone the repository and run the quick start script. It checks dependencies, sets up folders and starts the server and the web app.</p>
+<pre><code><span class="c"># Ubuntu / Debian</span>
+sudo apt install golang-go nodejs npm ffmpeg redis-server
+
+git clone -b release/v5.5 https://github.com/azad25/homeflix-wifi.git
+cd homeflix-wifi
+./quick-start.sh        <span class="c"># or ./install.sh for the setup wizard</span></code></pre>
+      <p>Later, start it again with:</p>
+<pre><code>./start.sh</code></pre>
+      <div class="callout"><span>💡</span><div>The TV app needs the server's <code>release/v5.5</code> branch, which has casting, TV app updates, thumbs ratings and recommendations.</div></div>
+    </section>
+
+    <section id="config">
+      <h2>Configuration</h2>
+      <p>Put these in <code>backend/.env</code> or in the service's environment. Only the TMDB key is required.</p>
+      <table>
+        <tr><th>Variable</th><th>Purpose</th></tr>
+        <tr><td><code>TMDB_API_KEY</code></td><td>Movie and show metadata (required)</td></tr>
+        <tr><td><code>MEDIA_PATH</code></td><td>Default media folder. You can add more in Settings.</td></tr>
+        <tr><td><code>OPENSUB_API_KEY</code>, <code>OPENSUB_USERNAME</code>, <code>OPENSUB_PASSWORD</code></td><td>Subtitle downloads from OpenSubtitles</td></tr>
+        <tr><td><code>REDIS_URL</code></td><td>Redis cache, for example <code>redis://localhost:6379</code></td></tr>
+        <tr><td><code>YOUTUBE_API_KEY</code></td><td>Music and video features (optional)</td></tr>
+        <tr><td><code>HW_ACCEL</code></td><td>Force a hardware encoder. It's detected automatically otherwise.</td></tr>
+        <tr><td><code>HOMEFLIX_SERVER_NAME</code></td><td>Name the TV app shows when more than one server answers</td></tr>
+        <tr><td><code>HOMEFLIX_DISCOVERY</code></td><td>Set to <code>off</code> to stop answering TV discovery</td></tr>
+      </table>
+      <div class="callout warn"><span>⚠️</span><div>Keep <code>backend/.env</code> private. Never commit API keys to a public repository.</div></div>
+    </section>
+
+    <section id="first-run">
+      <h2>First run</h2>
+      <ol>
+        <li>Open <code>http://localhost:3008</code> on the server, or <code>http://&lt;server-ip&gt;:3008</code> from another device on your network.</li>
+        <li>Go to <b>Settings → Storage</b> and add your movie and TV show folders. Give each a priority, and turn on any external or cloud drives you use.</li>
+        <li>Let the first scan finish. Titles appear with artwork as they're matched.</li>
+        <li>Skip Intro and Next Episode work out of the box. Optionally, add a free intro database key under <b>Settings → Playback → Intro and credits times</b> for higher limits.</li>
+        <li>On a phone, use your browser's <b>Add to Home Screen</b> to open HomeFlix like an app.</li>
+      </ol>
+      <div class="doc-shot"><img src="static/img/web-storage.webp" alt="Settings, Storage page with media folders, priorities and free space" loading="lazy"></div>
+      <p><b>Optional downloads:</b> run <code>./setup-jackett.sh</code>, then enter the Jackett URL and API key in <b>Settings → Downloads</b>.</p>
+    </section>
+
+    <section id="service">
+      <h2>Run as a service</h2>
+      <p>To start HomeFlix at boot and keep it running, install the included systemd unit. Edit the <code>User</code> and paths in <code>homeflix.service</code> first.</p>
+<pre><code>sudo cp homeflix.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now homeflix
+journalctl -u homeflix -f      <span class="c"># follow the logs</span></code></pre>
+      <p>The service runs <code>scripts/start-service.sh</code> and <code>scripts/stop-service.sh</code> from the repository folder.</p>
+    </section>
+
+    <section id="docker">
+      <h2>Docker</h2>
+      <p>A <code>docker-compose.yml</code> is included for the backend, web app, Redis and Jackett. Set <code>MEDIA_PATH</code> to your media folder, then:</p>
+<pre><code>docker compose up -d --build</code></pre>
+      <div class="callout"><span>💡</span><div>Network broadcasts don't cross Docker's default bridge network, so the TV can't discover a containerised server by itself. Run the backend with <code>network_mode: host</code>, or type the server address on the TV.</div></div>
+    </section>
+
+    <section id="server-updates">
+      <h2>Updating the server</h2>
+      <p>Open <b>Settings → Software Update</b>. HomeFlix pulls the newest commit of your release branch, offers newer release branches, rebuilds the server and web app, and rolls back if the build fails.</p>
+      <p>To update by hand instead:</p>
+<pre><code>cd homeflix-wifi
+git pull
+./start.sh</code></pre>
+    </section>
+
+    <section id="tv">
+      <h2>TV app requirements</h2>
+      <ul>
+        <li>Android TV or Google TV, Android 6.0 or newer. The app is tuned to run well on TVs with 2 GB of memory.</li>
+        <li>The HomeFlix server running on the same network (same Wi-Fi or wired network, not a guest network).</li>
+      </ul>
+      <div class="doc-shot"><img src="static/img/tv-home.webp" alt="HomeFlix TV home screen" loading="lazy"></div>
+    </section>
+
+    <section id="tv-install">
+      <h2>Install the TV app</h2>
+      <p>HomeFlix TV isn't in the Play Store. You install the APK once, and after that it updates itself.</p>
+      <h3>Option 1: from your HomeFlix server</h3>
+      <ol>
+        <li>In the web app, open <b>Settings → Dashboard → HomeFlix TV App</b> and fetch the newest build. The server downloads <code>apk/homeflix-tv-v5.apk</code> from the TV app repository.</li>
+        <li>Install that APK on the TV with one of the methods below.</li>
+      </ol>
+      <h3>Option 2: from GitHub</h3>
+      <p>Download the APK from the <a href="https://github.com/azad25/homeflix-tv-app/releases/latest">latest TV app release</a>.</p>
+      <h3>Getting the APK onto the TV</h3>
+      <ul>
+        <li><b>With a sideloading app:</b> install a downloader or file manager app from the TV's app store, open the APK's download link on the TV, and allow that app to install unknown apps when Android asks.</li>
+        <li><b>With adb</b> from a computer: turn on <b>Developer options → USB debugging</b> (or network debugging) on the TV, then:</li>
+      </ul>
+<pre><code>adb connect &lt;tv-ip&gt;:5555
+adb install -r HomeFlix-TV.apk</code></pre>
+    </section>
+
+    <section id="tv-connect">
+      <h2>Connect to the server</h2>
+      <p>Open HomeFlix on the TV. It finds the server on its own: it sends a discovery message on the network, the server answers, and the app checks and saves the address. Nobody has to type an IP address.</p>
+      <p>If it doesn't find the server:</p>
+      <ol>
+        <li>Make sure the TV and the server are on the same network. Most routers don't pass discovery between a guest Wi-Fi and the main network.</li>
+        <li>Allow inbound UDP port 8253 on the server, for example <code>sudo ufw allow 8253/udp</code>.</li>
+        <li>On the TV, open <b>Profile → Settings → Find server automatically</b>.</li>
+        <li>Or type the address yourself under <b>Profile → Settings → Server address</b>: <code>&lt;server-ip&gt;:8252</code>. A typed address wins until it stops answering.</li>
+      </ol>
+      <div class="callout"><span>🔒</span><div>The server only answers discovery from private and local network addresses.</div></div>
+    </section>
+
+    <section id="tv-updates">
+      <h2>TV app updates</h2>
+      <p>The TV app updates itself from your HomeFlix server. Connected TVs hear about a new build right away; the others check at launch, every 6 hours and when the app comes back to the foreground. The TV downloads and verifies the build in the background, then shows <b>Update available</b>, which needs one OK press. Settings and progress are kept.</p>
+      <p>To publish a new build to your TVs, use <b>Settings → Dashboard → HomeFlix TV App</b> in the web app, or copy the APK into <code>backend/app-updates/tv/</code> on the server. The folder is checked every minute and the highest version wins.</p>
+      <div class="callout"><span>💡</span><div>If the TV app repository's default branch isn't <code>v5</code>, set <code>HOMEFLIX_TV_APP_BRANCH=v5</code> on the server.</div></div>
+    </section>
+
+    <section id="cast">
+      <h2>Casting from the browser</h2>
+      <p>With the TV app open, play something in the web app and choose the cast button. Playback moves to the TV, and progress is saved on the server so you can resume anywhere.</p>
+    </section>
+
+    <section id="ports">
+      <h2>Ports</h2>
+      <table>
+        <tr><th>Port</th><th>Used for</th></tr>
+        <tr><td><code>3008</code> TCP</td><td>Web app</td></tr>
+        <tr><td><code>8252</code> TCP</td><td>Server API and streaming (the TV app connects here)</td></tr>
+        <tr><td><code>8253</code> UDP</td><td>TV app discovery</td></tr>
+        <tr><td><code>3009</code> TCP</td><td>Setup wizard (only while it runs)</td></tr>
+      </table>
+    </section>
+
+    <section id="troubleshooting">
+      <h2>Troubleshooting</h2>
+      <ul>
+        <li><b>The web app doesn't open:</b> ports 3008 and 8252 must be free. Check <code>startup.log</code> or <code>journalctl -u homeflix</code>.</li>
+        <li><b>Titles are missing:</b> the user running HomeFlix needs read access to your media folders, and write access to download folders.</li>
+        <li><b>No posters or details:</b> check that <code>TMDB_API_KEY</code> is set and the server can reach the internet.</li>
+        <li><b>The TV can't find the server:</b> see <a href="#tv-connect">Connect to the server</a>, and check that UDP 8253 isn't blocked.</li>
+        <li><b>Playback stutters on the TV:</b> use a wired connection if you can. HomeFlix transcodes only when the TV can't play a file directly.</li>
+        <li><b>An update failed:</b> HomeFlix rolls back automatically. The details are shown under <b>Settings → Software Update</b>.</li>
+      </ul>
+    </section>
+
+    <section id="more">
+      <h2>More documentation</h2>
+      <p>The repositories have detailed guides for each feature:</p>
+      <ul>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/INSTALLATION.md">Full installation guide</a></li>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/docs/LAN_DISCOVERY.md">Finding the server on the home network</a></li>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/docs/TV_APP_UPDATES.md">TV app updates</a></li>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/docs/SKIP_INTRO.md">Skip Intro and Next Episode</a></li>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/docs/LIVE_TV.md">Live TV</a></li>
+        <li><a href="https://github.com/azad25/homeflix-wifi/blob/release/v5.5/docs/TV_CAST_PROTOCOL.md">Casting protocol</a></li>
+        <li><a href="https://github.com/azad25/homeflix-tv-app#readme">TV app: building from source</a></li>
+      </ul>
+    </section>
+  </article>
+</div>
+
+<footer class="footer">
+  <div>
+    <a class="logo" href="./"><span class="logo-mark"></span>Home<b>Flix</b></a>
+    <p style="margin-top:10px;max-width:460px">Screenshots use made-up titles and artwork.</p>
+  </div>
+  <nav aria-label="Footer">
+    <a href="./">Home</a>
+    <a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a>
+    <a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a>
+  </nav>
+</footer>
+
+<script src="static/js/main.js" defer></script>
+</body>
+</html>
