@@ -440,6 +440,21 @@ td { color: #d4d4d8; }
 .toc::-webkit-scrollbar { display: none; }
 .doc-shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); margin: 16px 0; }
 
+/* ---------- About ---------- */
+.about { max-width: 980px; margin: 0 auto; padding: 48px var(--pad) 0; display: grid; gap: 20px; }
+.about-card { padding: 30px 32px; border-radius: 24px; background: var(--bg-2); border: 1px solid var(--line); display: grid; gap: 12px; }
+.about-card h2 { font-size: var(--fs-h2); letter-spacing: -0.03em; line-height: 1.1; }
+.about-card p { color: #d4d4d8; max-width: 640px; }
+.about-card .actions { margin-top: 6px; }
+.about-card.coffee { background: radial-gradient(80% 140% at 100% 0%, rgba(245,158,11,0.18), transparent 60%), var(--bg-2); }
+.repo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 6px; }
+.repo { display: grid; gap: 4px; padding: 20px; border-radius: 16px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); transition: transform 0.4s var(--ease), border-color 0.3s, background 0.3s; }
+.repo:hover { transform: translateY(-4px); border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.07); }
+.repo b { font-family: var(--display); font-size: 18px; }
+.repo span { color: var(--muted); font-size: 14px; }
+.repo em { font-style: normal; color: #fbbf24; font-weight: 600; font-size: 14px; margin-top: 6px; }
+@media (max-width: 640px) { .repo-grid { grid-template-columns: 1fr; } }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 980px) {
   .hero-content { align-items: end; }
@@ -456,7 +471,9 @@ td { color: #d4d4d8; }
   .nav-links, .nav-cta { display: none; }
   .menu-btn { display: block; }
   .nav.open { flex-wrap: wrap; background: rgba(10,10,14,0.95); backdrop-filter: blur(20px); }
-  .nav.open .nav-links { display: flex; flex-direction: column; width: 100%; margin: 10px 0 0; }
+  .nav.open .nav-links { display: flex; flex-direction: column; width: 100%; margin: 12px 0 4px; padding: 8px; gap: 2px; border-radius: 16px; background: rgba(22,22,28,0.96); }
+  .nav.open .nav-links a { padding: 13px 14px; border-radius: 10px; font-size: 16px; }
+  .nav.open .nav-cta { display: inline-flex; width: 100%; justify-content: center; margin: 4px 0 8px; }
   .hero { min-height: 680px; }
   .slide h1, .slide h2 { font-size: 44px; }
   .thumb-btn { width: 64px; } .thumb-btn.active { width: 120px; } .thumb-btn span { display: none; }
