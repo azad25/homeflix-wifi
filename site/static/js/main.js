@@ -14,41 +14,76 @@
     btn && btn.addEventListener("click", () => nav.classList.toggle("open"));
   }
 
-  // Hero slider with progress indicators
+  // Hero: animated scenes in the style of the app's artwork, crossfading slides
+  const THEMES = {
+    dusk:    { sky: ["#0d0716", "#2e1626", "#7a3f26"], moon: "#f6c76b", hills: ["#2a1620", "#1b0e15", "#0b0609"], accent: "#ffc58a" },
+    teal:    { sky: ["#020c12", "#06262b", "#0e4a47"], moon: "#8fe3cf", hills: ["#0c3533", "#082524", "#041312"], accent: "#9ff0dc" },
+    violet:  { sky: ["#07061a", "#1f1745", "#4a2f6e"], moon: "#efd7ff", hills: ["#22184a", "#160f31", "#0a0718"], accent: "#d9b8ff" },
+    crimson: { sky: ["#0c0307", "#2e0812", "#6e1620"], moon: "#ffb59e", hills: ["#2e0b13", "#1d060c", "#0c0306"], accent: "#ff9a9a" },
+  };
+  const scene = (name, seed) => {
+    const t = THEMES[name];
+    let r = seed;
+    const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+    let stars = "";
+    for (let k = 0; k < 90; k++) {
+      const x = (rnd() * 1600).toFixed(0), y = (rnd() * 520).toFixed(0), s = (rnd() * 1.6 + 0.4).toFixed(2);
+      stars += `<circle class="star" cx="${x}" cy="${y}" r="${s}" fill="#fff" style="--t:${(3 + rnd() * 4).toFixed(1)}s;--d:${(-rnd() * 6).toFixed(1)}s"/>`;
+    }
+    const id = name + seed;
+    return `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="s${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.sky[0]}"/><stop offset=".55" stop-color="${t.sky[1]}"/><stop offset="1" stop-color="${t.sky[2]}"/></linearGradient>
+        <radialGradient id="h${id}"><stop offset="0" stop-color="${t.moon}" stop-opacity=".55"/><stop offset=".4" stop-color="${t.moon}" stop-opacity=".16"/><stop offset="1" stop-color="${t.moon}" stop-opacity="0"/></radialGradient>
+        <radialGradient id="m${id}" cx=".38" cy=".35"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".5" stop-color="${t.moon}"/><stop offset="1" stop-color="${t.moon}"/></radialGradient>
+      </defs>
+      <g class="kb">
+        <rect width="1600" height="900" fill="url(#s${id})"/>
+        <g>${stars}</g>
+        <circle class="halo" cx="1140" cy="390" r="430" fill="url(#h${id})"/>
+        <circle class="moon" cx="1140" cy="390" r="150" fill="url(#m${id})"/>
+        <ellipse cx="1000" cy="640" rx="900" ry="90" fill="${t.moon}" opacity=".08"/>
+        <path class="hill" fill="${t.hills[0]}" d="M-100 620 C 200 540 420 600 640 585 S 1080 520 1320 560 S 1640 600 1760 570 V 900 H -100 Z"/>
+        <path class="hill h2" fill="${t.hills[1]}" d="M-100 700 C 180 640 460 690 760 660 S 1220 640 1460 680 S 1700 690 1760 670 V 900 H -100 Z"/>
+        <path class="hill h3" fill="${t.hills[2]}" d="M-100 780 C 260 730 560 770 880 750 S 1380 730 1760 760 V 900 H -100 Z"/>
+      </g>
+    </svg>`;
+  };
+
   const hero = $(".hero");
   if (hero) {
+    const scenes = $$(".scene", hero);
+    scenes.forEach((el, k) => (el.innerHTML = scene(el.dataset.theme, 17 + k * 31)));
     const slides = $$(".slide", hero);
-    const bars = $$(".indicator", hero);
-    const DURATION = 7000;
-    let i = 0, start = 0, raf = 0, paused = false, elapsed = 0;
+    const thumbs = $$(".thumb-btn", hero);
+    const DURATION = 8000;
+    let i = 0, start = 0, paused = false, elapsed = 0;
 
     const show = (n) => {
       i = (n + slides.length) % slides.length;
-      slides.forEach((s, k) => s.classList.toggle("active", k === i));
-      bars.forEach((b, k) => {
-        b.classList.toggle("active", k === i);
-        b.classList.toggle("done", k < i);
-        b.firstElementChild.style.width = k < i ? "100%" : "0";
-      });
+      [scenes, slides, thumbs].forEach((list) => list.forEach((el, k) => el.classList.toggle("active", k === i)));
+      thumbs.forEach((b, k) => ($("b", b).style.width = k < i ? "100%" : "0"));
+      hero.style.setProperty("--accent", THEMES[scenes[i].dataset.theme].accent);
+      // restart the slow zoom on the scene that comes in
+      const kb = $(".kb", scenes[i]);
+      if (kb) { kb.style.animation = "none"; void kb.getBoundingClientRect(); kb.style.animation = ""; }
       elapsed = 0;
       start = performance.now();
     };
     const tick = (t) => {
       if (!paused) {
         const p = Math.min(1, (elapsed + t - start) / DURATION);
-        bars[i].firstElementChild.style.width = p * 100 + "%";
+        $("b", thumbs[i]).style.width = p * 100 + "%";
         if (p >= 1) show(i + 1);
       }
-      raf = requestAnimationFrame(tick);
+      requestAnimationFrame(tick);
     };
     const pause = () => { if (!paused) { paused = true; elapsed += performance.now() - start; } };
     const resume = () => { if (paused) { paused = false; start = performance.now(); } };
 
-    bars.forEach((b, k) => b.addEventListener("click", () => show(k)));
-    $(".arrow.prev", hero)?.addEventListener("click", () => show(i - 1));
-    $(".arrow.next", hero)?.addEventListener("click", () => show(i + 1));
-    hero.addEventListener("mouseenter", pause);
-    hero.addEventListener("mouseleave", resume);
+    thumbs.forEach((b, k) => b.addEventListener("click", () => show(k)));
+    $(".hero-content", hero).addEventListener("mouseenter", pause);
+    $(".hero-content", hero).addEventListener("mouseleave", resume);
     document.addEventListener("visibilitychange", () => (document.hidden ? pause() : resume()));
     addEventListener("keydown", (e) => {
       if ($(".modal.open") || scrollY > innerHeight * 0.6) return;
@@ -63,8 +98,15 @@
       if (Math.abs(dx) > 50) show(i + (dx < 0 ? 1 : -1));
       x0 = null;
     });
+    // gentle parallax of the scene while scrolling past the hero
+    if (!reduced) {
+      const sc = $(".scenes", hero);
+      addEventListener("scroll", () => {
+        if (scrollY < innerHeight) sc.style.transform = `translate3d(0, ${scrollY * 0.25}px, 0)`;
+      }, { passive: true });
+    }
     show(0);
-    if (!reduced) raf = requestAnimationFrame(tick);
+    if (!reduced) requestAnimationFrame(tick);
   }
 
   // Row arrows
@@ -113,7 +155,9 @@
   const io = "IntersectionObserver" in window && !reduced
     ? new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add("in"), io.unobserve(e.target))), { rootMargin: "0px 0px -8% 0px" })
     : null;
-  $$(".reveal").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
+  $$(".row > .card, .row > .rank").forEach((el) => el.classList.add("rise"));
+  $$(".row, .grid, .steps").forEach((list) => [...list.children].forEach((el, k) => el.style.setProperty("--i", k)));
+  $$(".reveal, .rise").forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
 
   // Docs: copy buttons and active section in the sidebar
   $$(".doc pre").forEach((pre) => {

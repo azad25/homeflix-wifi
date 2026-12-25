@@ -11,8 +11,7 @@
   <meta property="og:image" content="static/img/web-hero.webp">
   <link rel="icon" href="static/img/favicon.png">
   <link rel="apple-touch-icon" href="static/img/apple-touch-icon.png">
-  <link rel="preload" as="image" href="static/img/web-hero.webp">
-  <link rel="stylesheet" href="static/css/style.css?v=2">
+    <link rel="stylesheet" href="static/css/style.css?v=3">
 </head>
 <body>
 
@@ -32,82 +31,66 @@
 <main>
 <!-- ============ HERO ============ -->
 <section class="hero" aria-roledescription="carousel" aria-label="HomeFlix highlights">
-  <article class="slide active">
-    <div class="slide-bg" style="background-image:url(static/img/web-hero.webp)"></div>
-    <div class="slide-inner">
-      <div class="slide-copy">
-        <span class="eyebrow">Self-hosted streaming</span>
-        <h1>Your movies.<br>Your shows.<br>Your HomeFlix.</h1>
-        <p>HomeFlix turns the films and series on your own drives into a streaming service, with artwork, trailers and recommendations, on every screen in the house.</p>
-        <div class="meta"><span class="chip red">No subscriptions</span><span class="chip">Web</span><span class="chip">Phone</span><span class="chip">Android TV</span></div>
-        <div class="actions">
-          <a class="btn btn-primary" href="docs.html"><span class="play-ico"></span>Get started</a>
-          <a class="btn btn-glass" href="#features">Explore features</a>
-        </div>
-      </div>
-      <img class="slide-shot" src="static/img/web-hero.webp" alt="HomeFlix web app home page with a phone beside it" width="1600" height="900">
-    </div>
-  </article>
+  <div class="scenes" aria-hidden="true">
+    <div class="scene active" data-theme="dusk"></div>
+    <div class="scene" data-theme="teal"></div>
+    <div class="scene" data-theme="violet"></div>
+    <div class="scene" data-theme="crimson"></div>
+  </div>
+  <div class="hero-shade" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
 
-  <article class="slide">
-    <div class="slide-bg" style="background-image:url(static/img/tv-home.webp)"></div>
-    <div class="slide-inner">
-      <div class="slide-copy">
-        <span class="eyebrow">HomeFlix TV</span>
-        <h2>Made for the big screen.</h2>
-        <p>A full-screen Android TV app built for the remote: billboard trailers, Continue Watching, Live TV and a player that skips intros for you.</p>
-        <div class="meta"><span class="chip">Android TV 6.0+</span><span class="chip">D-pad first</span><span class="chip">Updates itself</span></div>
-        <div class="actions">
-          <a class="btn btn-primary" href="docs.html#tv-install"><span class="play-ico"></span>Install on your TV</a>
-          <a class="btn btn-glass" href="#tv">See the TV app</a>
-        </div>
+  <div class="hero-content">
+    <article class="slide active">
+      <span class="eyebrow">Self-hosted streaming</span>
+      <h1>Your movies.<br>Your shows.<br><span class="grad">Your HomeFlix.</span></h1>
+      <p>Turn the films and series on your own drives into a streaming service, with artwork, trailers and picks made for you, on every screen in the house.</p>
+      <div class="meta"><span class="chip red">No subscriptions</span><span class="chip">Web</span><span class="chip">Phone</span><span class="chip">Android TV</span></div>
+      <div class="actions">
+        <a class="btn btn-primary" href="docs.html"><span class="play-ico"></span>Get started</a>
+        <a class="btn btn-glass" href="#features">Explore features</a>
       </div>
-      <img class="slide-shot" src="static/img/tv-home.webp" alt="HomeFlix TV home screen with a billboard and Continue Watching" width="1280" height="720" loading="lazy">
-    </div>
-  </article>
-
-  <article class="slide">
-    <div class="slide-bg" style="background-image:url(static/img/web-pause.webp)"></div>
-    <div class="slide-inner">
-      <div class="slide-copy">
-        <span class="eyebrow">The player</span>
-        <h2>Pause, and something good appears.</h2>
-        <p>The pause screen shows what you're watching with what's new in your library. Skip Intro, Next Episode and clean subtitles are built in.</p>
-        <div class="meta"><span class="chip">Skip Intro</span><span class="chip">Next Episode</span><span class="chip">Subtitles</span></div>
-        <div class="actions">
-          <a class="btn btn-primary" href="#player"><span class="play-ico"></span>Inside the player</a>
-        </div>
+    </article>
+    <article class="slide">
+      <span class="eyebrow">HomeFlix TV</span>
+      <h2>Made for the <span class="grad">big screen.</span></h2>
+      <p>A full-screen Android TV app built for the remote: billboard trailers, Continue Watching, Live TV and a player that skips intros for you.</p>
+      <div class="meta"><span class="chip">Android TV 6.0+</span><span class="chip">D-pad first</span><span class="chip">Updates itself</span></div>
+      <div class="actions">
+        <a class="btn btn-primary" href="docs.html#tv-install"><span class="play-ico"></span>Install on your TV</a>
+        <a class="btn btn-glass" href="#tv">See the TV app</a>
       </div>
-      <img class="slide-shot" src="static/img/web-pause.webp" alt="HomeFlix web player pause screen with title details and new movie cards" width="1440" height="900" loading="lazy">
-    </div>
-  </article>
-
-  <article class="slide">
-    <div class="slide-bg" style="background-image:url(static/img/tv-guide.webp)"></div>
-    <div class="slide-inner">
-      <div class="slide-copy">
-        <span class="eyebrow">Live TV</span>
-        <h2>Channels, with a proper guide.</h2>
-        <p>Free-to-air channels with health checks, a mini guide over the picture and a full guide with live preview, on the web and on the TV.</p>
-        <div class="meta"><span class="chip">Channel guide</span><span class="chip">Favorites</span><span class="chip">Groups</span></div>
-        <div class="actions">
-          <a class="btn btn-primary" href="#tv"><span class="play-ico"></span>See Live TV</a>
-        </div>
+    </article>
+    <article class="slide">
+      <span class="eyebrow">The player</span>
+      <h2>Press pause. <span class="grad">Find more.</span></h2>
+      <p>The pause screen shows what you're watching beside what's new in your library. Skip Intro, Next Episode and clean subtitles come built in.</p>
+      <div class="meta"><span class="chip">Skip Intro</span><span class="chip">Next Episode</span><span class="chip">Subtitles</span></div>
+      <div class="actions">
+        <a class="btn btn-primary" href="#player"><span class="play-ico"></span>Inside the player</a>
       </div>
-      <img class="slide-shot" src="static/img/tv-guide.webp" alt="HomeFlix TV Live TV guide with channel groups and a live preview" width="1280" height="720" loading="lazy">
-    </div>
-  </article>
+    </article>
+    <article class="slide">
+      <span class="eyebrow">Live TV</span>
+      <h2>Channels, with a <span class="grad">real guide.</span></h2>
+      <p>Free-to-air channels with health checks, a mini guide over the picture and a full guide with live preview, on the web and on the TV.</p>
+      <div class="meta"><span class="chip">Channel guide</span><span class="chip">Favorites</span><span class="chip">Groups</span></div>
+      <div class="actions">
+        <a class="btn btn-primary" href="#tv"><span class="play-ico"></span>See Live TV</a>
+      </div>
+    </article>
+  </div>
 
-  <div class="indicators">
-    <button class="indicator active" aria-label="Slide 1"><i></i></button>
-    <button class="indicator" aria-label="Slide 2"><i></i></button>
-    <button class="indicator" aria-label="Slide 3"><i></i></button>
-    <button class="indicator" aria-label="Slide 4"><i></i></button>
-    <div class="hero-arrows">
-      <button class="arrow prev" aria-label="Previous slide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <button class="arrow next" aria-label="Next slide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+  <div class="upnext">
+    <span class="upnext-label">Up next</span>
+    <div class="thumbs">
+      <button class="thumb-btn active" aria-label="Slide 1: web app"><img src="static/img/web-hero.webp" alt=""><span>Web app</span><i><b></b></i></button>
+      <button class="thumb-btn" aria-label="Slide 2: TV app"><img src="static/img/tv-home.webp" alt=""><span>TV app</span><i><b></b></i></button>
+      <button class="thumb-btn" aria-label="Slide 3: player"><img src="static/img/web-pause.webp" alt=""><span>Player</span><i><b></b></i></button>
+      <button class="thumb-btn" aria-label="Slide 4: Live TV"><img src="static/img/tv-guide.webp" alt=""><span>Live TV</span><i><b></b></i></button>
     </div>
   </div>
+  <a class="scroll-cue" href="#features" aria-label="Scroll to features"><span></span></a>
 </section>
 
 <!-- ============ TOP 6 ============ -->
@@ -340,6 +323,6 @@
   </div>
 </div>
 
-<script src="static/js/main.js?v=2" defer></script>
+<script src="static/js/main.js?v=3" defer></script>
 </body>
 </html>
