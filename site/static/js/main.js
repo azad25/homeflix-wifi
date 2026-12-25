@@ -16,10 +16,10 @@
 
   // Hero: animated scenes in the style of the app's artwork, crossfading slides
   const THEMES = {
-    dusk:    { sky: ["#0d0716", "#2e1626", "#7a3f26"], moon: "#f6c76b", hills: ["#2a1620", "#1b0e15", "#0b0609"], accent: "#ffc58a" },
-    teal:    { sky: ["#020c12", "#06262b", "#0e4a47"], moon: "#8fe3cf", hills: ["#0c3533", "#082524", "#041312"], accent: "#9ff0dc" },
-    violet:  { sky: ["#07061a", "#1f1745", "#4a2f6e"], moon: "#efd7ff", hills: ["#22184a", "#160f31", "#0a0718"], accent: "#d9b8ff" },
-    crimson: { sky: ["#0c0307", "#2e0812", "#6e1620"], moon: "#ffb59e", hills: ["#2e0b13", "#1d060c", "#0c0306"], accent: "#ff9a9a" },
+    dusk:    { sky: ["#0d0716", "#2e1626", "#7a3f26"], moon: "#f6c76b", edge: "#d9a04a", hills: ["#3a1d26", "#24121a", "#0d070a"], accent: "#ffc58a" },
+    teal:    { sky: ["#020c12", "#06262b", "#0e4a47"], moon: "#8fe3cf", edge: "#5fbfa9", hills: ["#124541", "#0b2f2d", "#051514"], accent: "#9ff0dc" },
+    violet:  { sky: ["#07061a", "#1f1745", "#4a2f6e"], moon: "#efd7ff", edge: "#c3a2e0", hills: ["#2d2160", "#1c1440", "#0b081b"], accent: "#d9b8ff" },
+    crimson: { sky: ["#0c0307", "#2e0812", "#6e1620"], moon: "#ffb59e", edge: "#e08a72", hills: ["#3f101a", "#270910", "#0e0407"], accent: "#ff9a9a" },
   };
   const scene = (name, seed) => {
     const t = THEMES[name];
@@ -35,7 +35,7 @@
       <defs>
         <linearGradient id="s${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.sky[0]}"/><stop offset=".55" stop-color="${t.sky[1]}"/><stop offset="1" stop-color="${t.sky[2]}"/></linearGradient>
         <radialGradient id="h${id}"><stop offset="0" stop-color="${t.moon}" stop-opacity=".55"/><stop offset=".4" stop-color="${t.moon}" stop-opacity=".16"/><stop offset="1" stop-color="${t.moon}" stop-opacity="0"/></radialGradient>
-        <radialGradient id="m${id}" cx=".38" cy=".35"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".5" stop-color="${t.moon}"/><stop offset="1" stop-color="${t.moon}"/></radialGradient>
+        <radialGradient id="m${id}" cx=".4" cy=".38" r=".7"><stop offset="0" stop-color="${t.moon}"/><stop offset=".75" stop-color="${t.moon}"/><stop offset="1" stop-color="${t.edge}"/></radialGradient>
       </defs>
       <g class="kb">
         <rect width="1600" height="900" fill="url(#s${id})"/>
