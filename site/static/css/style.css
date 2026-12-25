@@ -197,6 +197,7 @@ h1, h2, h3, h4, .btn { font-family: var(--display); }
 
 /* Hero illustration motion */
 .scene svg * { transform-box: fill-box; transform-origin: center; }
+.scene svg .fit { transform-box: view-box; transform-origin: 0 0; }
 .scene .orb { animation: orb 14s ease-in-out infinite alternate; }
 .scene .orb.o2 { animation-duration: 18s; animation-direction: alternate-reverse; }
 @keyframes orb { from { transform: translate(-30px, -10px) scale(0.95); } to { transform: translate(30px, 20px) scale(1.06); } }
