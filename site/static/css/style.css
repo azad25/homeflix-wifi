@@ -474,6 +474,8 @@ td { color: #d4d4d8; }
   .nav.open .nav-links { display: flex; flex-direction: column; width: 100%; margin: 12px 0 4px; padding: 8px; gap: 2px; border-radius: 16px; background: rgba(22,22,28,0.96); }
   .nav.open .nav-links a { padding: 13px 14px; border-radius: 10px; font-size: 16px; }
   .nav.open .nav-cta { display: inline-flex; width: 100%; justify-content: center; margin: 4px 0 8px; }
+  .nav.open .nav-links { order: 2; }
+  .nav.open .nav-cta { order: 3; }
   .hero { min-height: 680px; }
   .slide h1, .slide h2 { font-size: 44px; }
   .thumb-btn { width: 64px; } .thumb-btn.active { width: 120px; } .thumb-btn span { display: none; }
