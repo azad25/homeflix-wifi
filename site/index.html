@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HomeFlix: your own streaming service</title>
+  <meta name="description" content="HomeFlix turns the movies and shows on your drives into your own streaming service, on the web, on phones and on Android TV.">
+  <meta name="theme-color" content="#07070a">
+  <meta property="og:title" content="HomeFlix: your own streaming service">
+  <meta property="og:description" content="A self-hosted media server, web app and Android TV app for the movies and shows on your drives.">
+  <meta property="og:image" content="static/img/web-hero.webp">
+  <link rel="icon" href="static/img/favicon.png">
+  <link rel="apple-touch-icon" href="static/img/apple-touch-icon.png">
+  <link rel="preload" as="image" href="static/img/web-hero.webp">
+  <link rel="stylesheet" href="static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="logo" href="./" aria-label="HomeFlix home"><span class="logo-mark"></span>Home<b>Flix</b></a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#web">Web app</a>
+    <a href="#tv">TV app</a>
+    <a href="#player">Player</a>
+    <a href="docs.html">Setup guide</a>
+  </nav>
+  <a class="btn btn-glass btn-sm nav-cta" href="https://github.com/azad25/homeflix-wifi">GitHub</a>
+  <button class="menu-btn" aria-label="Menu"><span></span></button>
+</header>
+
+<main>
+<!-- ============ HERO ============ -->
+<section class="hero" aria-roledescription="carousel" aria-label="HomeFlix highlights">
+  <article class="slide active">
+    <div class="slide-bg" style="background-image:url(static/img/web-hero.webp)"></div>
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="eyebrow">Self-hosted streaming</span>
+        <h1>Your movies.<br>Your shows.<br>Your HomeFlix.</h1>
+        <p>HomeFlix turns the films and series on your own drives into a streaming service, with artwork, trailers and recommendations, on every screen in the house.</p>
+        <div class="meta"><span class="chip red">No subscriptions</span><span class="chip">Web</span><span class="chip">Phone</span><span class="chip">Android TV</span></div>
+        <div class="actions">
+          <a class="btn btn-primary" href="docs.html"><span class="play-ico"></span>Get started</a>
+          <a class="btn btn-glass" href="#features">Explore features</a>
+        </div>
+      </div>
+      <img class="slide-shot" src="static/img/web-hero.webp" alt="HomeFlix web app home page with a phone beside it" width="1600" height="900">
+    </div>
+  </article>
+
+  <article class="slide">
+    <div class="slide-bg" style="background-image:url(static/img/tv-home.webp)"></div>
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="eyebrow">HomeFlix TV</span>
+        <h2>Made for the big screen.</h2>
+        <p>A full-screen Android TV app built for the remote: billboard trailers, Continue Watching, Live TV and a player that skips intros for you.</p>
+        <div class="meta"><span class="chip">Android TV 6.0+</span><span class="chip">D-pad first</span><span class="chip">Updates itself</span></div>
+        <div class="actions">
+          <a class="btn btn-primary" href="docs.html#tv-install"><span class="play-ico"></span>Install on your TV</a>
+          <a class="btn btn-glass" href="#tv">See the TV app</a>
+        </div>
+      </div>
+      <img class="slide-shot" src="static/img/tv-home.webp" alt="HomeFlix TV home screen with a billboard and Continue Watching" width="1280" height="720" loading="lazy">
+    </div>
+  </article>
+
+  <article class="slide">
+    <div class="slide-bg" style="background-image:url(static/img/web-pause.webp)"></div>
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="eyebrow">The player</span>
+        <h2>Pause, and something good appears.</h2>
+        <p>The pause screen shows what you're watching with what's new in your library. Skip Intro, Next Episode and clean subtitles are built in.</p>
+        <div class="meta"><span class="chip">Skip Intro</span><span class="chip">Next Episode</span><span class="chip">Subtitles</span></div>
+        <div class="actions">
+          <a class="btn btn-primary" href="#player"><span class="play-ico"></span>Inside the player</a>
+        </div>
+      </div>
+      <img class="slide-shot" src="static/img/web-pause.webp" alt="HomeFlix web player pause screen with title details and new movie cards" width="1440" height="900" loading="lazy">
+    </div>
+  </article>
+
+  <article class="slide">
+    <div class="slide-bg" style="background-image:url(static/img/tv-guide.webp)"></div>
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="eyebrow">Live TV</span>
+        <h2>Channels, with a proper guide.</h2>
+        <p>Free-to-air channels with health checks, a mini guide over the picture and a full guide with live preview, on the web and on the TV.</p>
+        <div class="meta"><span class="chip">Channel guide</span><span class="chip">Favorites</span><span class="chip">Groups</span></div>
+        <div class="actions">
+          <a class="btn btn-primary" href="#tv"><span class="play-ico"></span>See Live TV</a>
+        </div>
+      </div>
+      <img class="slide-shot" src="static/img/tv-guide.webp" alt="HomeFlix TV Live TV guide with channel groups and a live preview" width="1280" height="720" loading="lazy">
+    </div>
+  </article>
+
+  <div class="indicators">
+    <button class="indicator active" aria-label="Slide 1"><i></i></button>
+    <button class="indicator" aria-label="Slide 2"><i></i></button>
+    <button class="indicator" aria-label="Slide 3"><i></i></button>
+    <button class="indicator" aria-label="Slide 4"><i></i></button>
+    <div class="hero-arrows">
+      <button class="arrow prev" aria-label="Previous slide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow next" aria-label="Next slide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TOP 6 ============ -->
+<section class="section" id="features">
+  <div class="section-head reveal">
+    <div><h2>Top 6 reasons to run HomeFlix</h2><p>Everything a streaming service does, running on your own computer.</p></div>
+    <div class="row-controls" data-row="row-top">
+      <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  <div class="row ranked" id="row-top">
+    <div class="rank"><span class="num">1</span><div class="box"><h3>Your library, organised</h3><p>Folders are scanned and matched with TMDB for posters, backdrops, cast and trailers. Shows are grouped by season.</p></div></div>
+    <div class="rank"><span class="num">2</span><div class="box" style="--glow:rgba(99,102,241,.5)"><h3>Plays on anything</h3><p>Direct play when the device can, on-the-fly HLS transcoding when it can't, with GPU encoding where available.</p></div></div>
+    <div class="rank"><span class="num">3</span><div class="box" style="--glow:rgba(16,185,129,.45)"><h3>Continue Watching everywhere</h3><p>Stop on the TV, pick up in the browser. Progress is shared across every device.</p></div></div>
+    <div class="rank"><span class="num">4</span><div class="box" style="--glow:rgba(234,179,8,.45)"><h3>Picks made for you</h3><p>Rows and Top 10 charts learned from what you watch, your thumbs ratings and My List.</p></div></div>
+    <div class="rank"><span class="num">5</span><div class="box" style="--glow:rgba(236,72,153,.45)"><h3>A real TV app</h3><p>Android TV app that finds your server by itself and installs its own updates with one OK press.</p></div></div>
+    <div class="rank"><span class="num">6</span><div class="box" style="--glow:rgba(56,189,248,.45)"><h3>Keeps itself current</h3><p>Update the server from Settings. A failed build rolls back on its own.</p></div></div>
+  </div>
+</section>
+
+<!-- ============ WEB ROW ============ -->
+<section class="section" id="web">
+  <div class="section-head reveal">
+    <div><h2>On the web</h2><p>The HomeFlix web app, for desktop browsers and phones.</p></div>
+    <div class="row-controls" data-row="row-web">
+      <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  <div class="row" id="row-web">
+    <button class="card" data-chips="Web|Home" data-desc="A cinematic home page: a full-width hero with trailers, then rows picked from your library. Recommended, New releases, Recently added, Series for you and Top rated are scored from what you watch, how new a title is and when it arrived.">
+      <div class="thumb"><img src="static/img/web-home-rows.webp" alt="Home rows: Top Picks for You and Because You Watched" loading="lazy"></div>
+      <div class="info"><h3>Home</h3><p>Rows learned from what you watch.</p></div>
+    </button>
+    <button class="card" data-chips="Web|What's New" data-desc="A live mosaic of everything that just arrived in your library, what's trending and what's downloading, with filters for For You, Trailers, Coming Soon and News.">
+      <div class="thumb"><img src="static/img/web-whats-new.webp" alt="What's New page with a mosaic of new arrivals" loading="lazy"></div>
+      <div class="info"><h3>What's New</h3><p>New arrivals, trends and downloads at a glance.</p></div>
+    </button>
+    <button class="card" data-chips="Web|For You" data-desc="Entertainment news and videos about the people in what you watch, beside a live activity feed from your server: new episodes ready, downloads, updates.">
+      <div class="thumb"><img src="static/img/web-for-you.webp" alt="For You page with news and server activity" loading="lazy"></div>
+      <div class="info"><h3>For You</h3><p>News about the people you watch.</p></div>
+    </button>
+    <button class="card" data-chips="Web|Movies|Trailers" data-desc="Browse Trending Movies, In Theaters Now and your genres. Hover a card and its trailer plays right in the tile.">
+      <div class="thumb"><img src="static/img/web-movies.webp" alt="Movies page with Trending and In Theaters Now rows" loading="lazy"></div>
+      <div class="info"><h3>Movies</h3><p>Hover a card to play its trailer.</p></div>
+    </button>
+    <button class="card" data-chips="Web|Title page" data-desc="A full-bleed title page with the background trailer, rating, runtime, cast and seasons. Play, watch the trailer or add it to My List.">
+      <div class="thumb"><img src="static/img/web-title.webp" alt="Title page for a film with Play, Trailer and Watchlist buttons" loading="lazy"></div>
+      <div class="info"><h3>Title pages</h3><p>Trailer backdrop, cast, seasons, My List.</p></div>
+    </button>
+    <button class="card" data-chips="Web|Phone" data-desc="The same app on a phone: the hero, rows and What's New all adapt to small screens. Add it to your home screen like an app.">
+      <div class="thumb"><img src="static/img/web-mobile.webp" alt="HomeFlix on three phone screens" loading="lazy"></div>
+      <div class="info"><h3>On your phone</h3><p>Every page adapts to small screens.</p></div>
+    </button>
+    <button class="card" data-chips="Web|Settings|Storage" data-desc="Add several drives and cloud drives through rclone, set priorities and watch free space. New downloads go to the drive with room, and move if a drive fills up.">
+      <div class="thumb"><img src="static/img/web-storage.webp" alt="Settings, Storage page with three media folders and free space bars" loading="lazy"></div>
+      <div class="info"><h3>Storage</h3><p>Several drives, priorities, free space.</p></div>
+    </button>
+  </div>
+</section>
+
+<!-- ============ TV ROW ============ -->
+<section class="section" id="tv">
+  <div class="section-head reveal">
+    <div><h2>On your TV</h2><p>HomeFlix TV for Android TV and Google TV, built for the remote.</p></div>
+    <div class="row-controls" data-row="row-tv">
+      <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  <div class="row" id="row-tv">
+    <button class="card" data-chips="TV|Home" data-desc="A billboard with background trailers and Coming Soon slides, a top menu (Home, Shows, Movies, My HomeFlix, Live TV), Continue Watching and New on HomeFlix sorted by when titles arrived.">
+      <div class="thumb"><img src="static/img/tv-home.webp" alt="TV home screen with billboard" loading="lazy"></div>
+      <div class="info"><h3>Home</h3><p>Billboard, top menu, Continue Watching.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Title page" data-desc="Full-screen title pages with Resume, Play from beginning, My List and thumbs ratings, plus More Like This. Series pages list seasons and episodes.">
+      <div class="thumb"><img src="static/img/tv-title.webp" alt="TV title page with Resume and My List buttons" loading="lazy"></div>
+      <div class="info"><h3>Title pages</h3><p>Resume, My List, rate, More Like This.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Coming Soon" data-desc="The most anticipated upcoming films and series with trailers, release dates and a Notify Me button.">
+      <div class="thumb"><img src="static/img/tv-coming-soon.webp" alt="Coming Soon screen with a release date and Notify Me button" loading="lazy"></div>
+      <div class="info"><h3>Coming Soon</h3><p>Trailers, release dates, Notify Me.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Live TV" data-desc="Watch a channel full screen with a banner showing the channel number, LIVE badge and the clock. Up and down change channel.">
+      <div class="thumb"><img src="static/img/tv-live.webp" alt="Live TV channel banner" loading="lazy"></div>
+      <div class="info"><h3>Live TV</h3><p>Channel banner with number and clock.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Live TV" data-desc="Press OK for a mini guide over the playing channel. Press left for the full guide with groups, favorites and a live preview.">
+      <div class="thumb"><img src="static/img/tv-mini-guide.webp" alt="Mini guide over a playing channel" loading="lazy"></div>
+      <div class="info"><h3>Mini guide</h3><p>Channel list over the picture.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Search" data-desc="A compact on-screen keyboard and genre list, with a poster grid that fills as you type.">
+      <div class="thumb"><img src="static/img/tv-search.webp" alt="TV search with keyboard and results grid" loading="lazy"></div>
+      <div class="info"><h3>Search</h3><p>Compact keyboard, instant results.</p></div>
+    </button>
+    <button class="card" data-chips="TV|Notifications" data-desc="New movies and episodes grouped by day, with artwork and filters for Movies and Shows. Open a title straight from the list.">
+      <div class="thumb"><img src="static/img/tv-notifications.webp" alt="TV notifications grouped by day" loading="lazy"></div>
+      <div class="info"><h3>Notifications</h3><p>New arrivals, grouped by day.</p></div>
+    </button>
+  </div>
+</section>
+
+<!-- ============ PLAYER ROW ============ -->
+<section class="section" id="player">
+  <div class="section-head reveal">
+    <div><h2>Inside the player</h2><p>The same features in the web player and the TV player.</p></div>
+    <div class="row-controls" data-row="row-player">
+      <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  <div class="row" id="row-player">
+    <button class="card" data-chips="Web player|Pause screen" data-desc="Pause and the screen fills with the title you're watching, its episode and progress, and cards for the newest titles in your library. Resume, skip to the next episode or change subtitles from there.">
+      <div class="thumb"><img src="static/img/web-pause.webp" alt="Pause screen with title details and new movie cards" loading="lazy"></div>
+      <div class="info"><h3>Pause screen</h3><p>What you're watching, plus what's new.</p></div>
+    </button>
+    <button class="card" data-chips="Web player|TV player|Skip Intro" data-desc="Skip Intro appears during the opening and a Next Episode countdown during the credits. Intro and credit times come from an online intro database and are checked against your file's length.">
+      <div class="thumb"><img src="static/img/web-next.webp" alt="Next Episode countdown in the player" loading="lazy"></div>
+      <div class="info"><h3>Skip Intro, Next Episode</h3><p>On the web and on the TV.</p></div>
+    </button>
+    <button class="card" data-chips="Web player|TV player|Subtitles" data-desc="Pick audio and subtitles by language, choose Small, Medium or Large text, and get clean white subtitles with an outline. Subtitles are searched and matched to your files automatically.">
+      <div class="thumb"><img src="static/img/web-subtitles.webp" alt="Audio and subtitles panel with size choices" loading="lazy"></div>
+      <div class="info"><h3>Audio and subtitles</h3><p>Languages, sizes, auto-matched files.</p></div>
+    </button>
+    <button class="card" data-chips="Web player|Settings" data-desc="Stable volume, volume boost, playback speed and quality, one tap away while you watch.">
+      <div class="thumb"><img src="static/img/web-settings.webp" alt="Player settings panel" loading="lazy"></div>
+      <div class="info"><h3>Player settings</h3><p>Volume boost, speed, quality.</p></div>
+    </button>
+  </div>
+</section>
+
+<!-- ============ PRODUCTS ============ -->
+<section class="section">
+  <div class="section-head reveal"><div><h2>Two apps, one HomeFlix</h2><p>The server runs on your computer. Everything else connects to it.</p></div></div>
+  <div class="products">
+    <article class="product reveal">
+      <div class="shot"><img src="static/img/web-hero.webp" alt="" loading="lazy"></div>
+      <div class="body">
+        <span class="eyebrow">Server and web app</span>
+        <h3>HomeFlix Server</h3>
+        <ul>
+          <li>Go media server with a REST API, scanner, streaming and transcoding</li>
+          <li>Next.js web app for browsers and phones, with casting to the TV</li>
+          <li>Runs on Linux or macOS, as a systemd service or with Docker</li>
+          <li>Updates itself from Settings, with automatic rollback</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-red" href="docs.html#server">Set up the server</a>
+          <a class="btn btn-glass" href="https://github.com/azad25/homeflix-wifi">Source code</a>
+        </div>
+      </div>
+    </article>
+    <article class="product reveal">
+      <div class="shot"><img src="static/img/tv-title.webp" alt="" loading="lazy"></div>
+      <div class="body">
+        <span class="eyebrow">Android TV</span>
+        <h3>HomeFlix TV</h3>
+        <ul>
+          <li>Jetpack Compose app tuned for low-memory TVs</li>
+          <li>Finds your server on the network by itself</li>
+          <li>Media3 player with Skip Intro, subtitles and Live TV</li>
+          <li>Installs new versions from your server with one OK press</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-red" href="docs.html#tv">Set up the TV app</a>
+          <a class="btn btn-glass" href="https://github.com/azad25/homeflix-tv-app/releases/latest">Download APK</a>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ============ EVERYTHING ============ -->
+<section class="section">
+  <div class="section-head reveal"><div><h2>Everything included</h2><p>No subscriptions. No accounts. Just your library.</p></div></div>
+  <div class="grid">
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg></div><h3>Trailers everywhere</h3><p>Background trailers on heroes and title pages, hover trailers on cards, and a full-screen trailers page.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0116 0"/><path d="M8 12a4 4 0 018 0"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg></div><h3>Cast to the TV</h3><p>Send playback from the browser to the HomeFlix TV app over your home network.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></div><h3>One search for everything</h3><p>Library titles and TMDB results ranked together, with genre browsing.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 004 0"/></svg></div><h3>Coming Soon and Notify Me</h3><p>The most anticipated releases with trailers. Notify Me keeps track of release day for you.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Screensaver</h3><p>The TV shows new arrivals and upcoming releases while it's idle.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><h3>Subtitles</h3><p>Searched and downloaded from OpenSubtitles and matched to your files.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/></svg></div><h3>Downloads and Auto Download</h3><p>Optional downloads through your own Jackett setup, spread across drives with room.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg></div><h3>Privacy controls</h3><p>Optional image caching, privacy-friendly video embeds and admin pages that refuse requests from other sites.</p></div>
+    <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.5l4 4 10-10"/></svg></div><h3>Finds itself</h3><p>The TV app discovers the server on your network, so nobody types an IP address.</p></div>
+  </div>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section class="section">
+  <div class="section-head reveal"><div><h2>Up and running in three steps</h2><p>The full guide covers services, Docker, updates and troubleshooting.</p></div></div>
+  <div class="steps">
+    <div class="step reveal"><h3>Install the server</h3><p>Clone the repository and run <code>./quick-start.sh</code>. It checks Go, Node.js and FFmpeg and starts everything.</p></div>
+    <div class="step reveal"><h3>Add your folders</h3><p>Open the web app on port 3008, add a TMDB key and point <b>Settings → Storage</b> at your movie and show folders.</p></div>
+    <div class="step reveal"><h3>Open HomeFlix on the TV</h3><p>Install the APK on your Android TV. It finds the server by itself and keeps itself up to date.</p></div>
+  </div>
+
+  <div class="cta reveal">
+    <span class="eyebrow">Ready when you are</span>
+    <h2>Start your own streaming service tonight.</h2>
+    <p>Step-by-step setup for the server, the web app and the Android TV app.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="docs.html"><span class="play-ico"></span>Read the setup guide</a>
+      <a class="btn btn-glass" href="https://github.com/azad25/homeflix-wifi">Star on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <div>
+    <a class="logo" href="./"><span class="logo-mark"></span>Home<b>Flix</b></a>
+    <p style="margin-top:10px;max-width:460px">Screenshots use made-up titles and artwork. Movie and show data comes from TMDB; HomeFlix isn't endorsed by TMDB.</p>
+  </div>
+  <nav aria-label="Footer">
+    <a href="docs.html">Setup guide</a>
+    <a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a>
+    <a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a>
+    <a href="https://github.com/azad25/homeflix-tv-app/releases/latest">Latest TV release</a>
+  </nav>
+</footer>
+
+<div class="modal" role="dialog" aria-modal="true" aria-label="Screenshot">
+  <div class="modal-backdrop"></div>
+  <div class="modal-card">
+    <button class="modal-close" aria-label="Close">×</button>
+    <img src="" alt="">
+    <div class="info"><div class="meta" style="margin:0 0 10px"></div><h3></h3><p></p></div>
+  </div>
+</div>
+
+<script src="static/js/main.js" defer></script>
+</body>
+</html>
