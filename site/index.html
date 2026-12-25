@@ -11,7 +11,10 @@
   <meta property="og:image" content="static/img/web-hero.webp">
   <link rel="icon" href="static/img/favicon.png">
   <link rel="apple-touch-icon" href="static/img/apple-touch-icon.png">
-    <link rel="stylesheet" href="static/css/style.css?v=3">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
+  <link rel="stylesheet" href="static/css/style.css?v=4">
 </head>
 <body>
 
@@ -90,13 +93,12 @@
       <button class="thumb-btn" aria-label="Slide 4: Live TV"><img src="static/img/tv-guide.webp" alt=""><span>Live TV</span><i><b></b></i></button>
     </div>
   </div>
-  <a class="scroll-cue" href="#features" aria-label="Scroll to features"><span></span></a>
 </section>
 
 <!-- ============ TOP 6 ============ -->
 <section class="section" id="features">
   <div class="section-head reveal">
-    <div><h2>Top 6 reasons to run HomeFlix</h2><p>Everything a streaming service does, running on your own computer.</p></div>
+    <div><span class="kicker">Why HomeFlix</span><h2>Top 6 reasons to run HomeFlix</h2><p>Everything a streaming service does, running on your own computer.</p></div>
     <div class="row-controls" data-row="row-top">
       <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -115,7 +117,7 @@
 <!-- ============ WEB ROW ============ -->
 <section class="section" id="web">
   <div class="section-head reveal">
-    <div><h2>On the web</h2><p>The HomeFlix web app, for desktop browsers and phones.</p></div>
+    <div><span class="kicker">Web app</span><h2>On the web</h2><p>The HomeFlix web app, for desktop browsers and phones.</p></div>
     <div class="row-controls" data-row="row-web">
       <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -156,7 +158,7 @@
 <!-- ============ TV ROW ============ -->
 <section class="section" id="tv">
   <div class="section-head reveal">
-    <div><h2>On your TV</h2><p>HomeFlix TV for Android TV and Google TV, built for the remote.</p></div>
+    <div><span class="kicker">TV app</span><h2>On your TV</h2><p>HomeFlix TV for Android TV and Google TV, built for the remote.</p></div>
     <div class="row-controls" data-row="row-tv">
       <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -197,7 +199,7 @@
 <!-- ============ PLAYER ROW ============ -->
 <section class="section" id="player">
   <div class="section-head reveal">
-    <div><h2>Inside the player</h2><p>The same features in the web player and the TV player.</p></div>
+    <div><span class="kicker">Player</span><h2>Inside the player</h2><p>The same features in the web player and the TV player.</p></div>
     <div class="row-controls" data-row="row-player">
       <button class="arrow prev" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button class="arrow next" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -225,7 +227,7 @@
 
 <!-- ============ PRODUCTS ============ -->
 <section class="section">
-  <div class="section-head reveal"><div><h2>Two apps, one HomeFlix</h2><p>The server runs on your computer. Everything else connects to it.</p></div></div>
+  <div class="section-head reveal"><div><span class="kicker">The apps</span><h2>Two apps, one HomeFlix</h2><p>The server runs on your computer. Everything else connects to it.</p></div></div>
   <div class="products">
     <article class="product reveal">
       <div class="shot"><img src="static/img/web-hero.webp" alt="" loading="lazy"></div>
@@ -266,7 +268,7 @@
 
 <!-- ============ EVERYTHING ============ -->
 <section class="section">
-  <div class="section-head reveal"><div><h2>Everything included</h2><p>No subscriptions. No accounts. Just your library.</p></div></div>
+  <div class="section-head reveal"><div><span class="kicker">Features</span><h2>Everything included</h2><p>No subscriptions. No accounts. Just your library.</p></div></div>
   <div class="grid">
     <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg></div><h3>Trailers everywhere</h3><p>Background trailers on heroes and title pages, hover trailers on cards, and a full-screen trailers page.</p></div>
     <div class="tile reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0116 0"/><path d="M8 12a4 4 0 018 0"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg></div><h3>Cast to the TV</h3><p>Send playback from the browser to the HomeFlix TV app over your home network.</p></div>
@@ -282,7 +284,7 @@
 
 <!-- ============ HOW IT WORKS ============ -->
 <section class="section">
-  <div class="section-head reveal"><div><h2>Up and running in three steps</h2><p>The full guide covers services, Docker, updates and troubleshooting.</p></div></div>
+  <div class="section-head reveal"><div><span class="kicker">Setup</span><h2>Up and running in three steps</h2><p>The full guide covers services, Docker, updates and troubleshooting.</p></div></div>
   <div class="steps">
     <div class="step reveal"><h3>Install the server</h3><p>Clone the repository and run <code>./quick-start.sh</code>. It checks Go, Node.js and FFmpeg and starts everything.</p></div>
     <div class="step reveal"><h3>Add your folders</h3><p>Open the web app on port 3008, add a TMDB key and point <b>Settings → Storage</b> at your movie and show folders.</p></div>
@@ -302,16 +304,14 @@
 </main>
 
 <footer class="footer">
-  <div>
+  <div class="footer-brand">
     <a class="logo" href="./"><span class="logo-mark"></span>Home<b>Flix</b></a>
-    <p style="margin-top:10px;max-width:460px">Screenshots use made-up titles and artwork. Movie and show data comes from TMDB; HomeFlix isn't endorsed by TMDB.</p>
+    <p>Your own streaming service for the movies and shows on your drives.</p>
+    <p class="fine">Screenshots use made-up titles and artwork. Movie and show data comes from TMDB; HomeFlix isn't endorsed by TMDB.</p>
   </div>
-  <nav aria-label="Footer">
-    <a href="docs.html">Setup guide</a>
-    <a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a>
-    <a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a>
-    <a href="https://github.com/azad25/homeflix-tv-app/releases/latest">Latest TV release</a>
-  </nav>
+  <nav aria-label="Product"><h4>Product</h4><a href="./#web">Web app</a><a href="./#tv">TV app</a><a href="./#player">Player</a><a href="./#features">Features</a></nav>
+  <nav aria-label="Setup"><h4>Setup</h4><a href="docs.html#server">Install the server</a><a href="docs.html#tv-install">Install the TV app</a><a href="docs.html#tv-connect">Connect the TV</a><a href="docs.html#troubleshooting">Troubleshooting</a></nav>
+  <nav aria-label="Code"><h4>Code</h4><a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app/releases/latest">Latest TV release</a></nav>
 </footer>
 
 <div class="modal" role="dialog" aria-modal="true" aria-label="Screenshot">
@@ -323,6 +323,6 @@
   </div>
 </div>
 
-<script src="static/js/main.js?v=3" defer></script>
+<script src="static/js/main.js?v=4" defer></script>
 </body>
 </html>
