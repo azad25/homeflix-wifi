@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="static/css/style.css?v=5">
+  <link rel="stylesheet" href="static/css/style.css?v=6">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
   <aside class="toc" aria-label="On this page">
     <h4>Start</h4>
     <a href="#overview">How it fits together</a>
-    <a href="#requirements">Requirements</a>
+    <a href="#requirements">System requirements</a>
     <h4>Server and web app</h4>
     <a href="#server">Install the server</a>
     <a href="#config">Configuration</a>
@@ -71,14 +71,43 @@
     </section>
 
     <section id="requirements">
-      <h2>Requirements</h2>
+      <h2>System requirements</h2>
+      <p>These numbers are guidance based on what the stack uses: a Go server, a Next.js web app built on the server, SQLite, and FFmpeg for transcoding. Your library size and how many people watch at once matter most.</p>
+
+      <h3>Server</h3>
+      <table>
+        <tr><th></th><th>Minimum</th><th>Recommended</th></tr>
+        <tr><td><b>Operating system</b></td><td>64-bit Linux (Ubuntu or Debian) or macOS</td><td>Ubuntu 22.04 or 24.04 LTS, running as a systemd service</td></tr>
+        <tr><td><b>CPU</b></td><td>2 cores, x86-64 or ARM64. Enough for direct play.</td><td>4 or more cores with a hardware video encoder: Intel Quick Sync, NVIDIA NVENC or AMD (VAAPI)</td></tr>
+        <tr><td><b>Memory</b></td><td>4 GB. Building the web app on the server needs about 2 GB of that.</td><td>8 GB or more</td></tr>
+        <tr><td><b>Disk for HomeFlix</b></td><td>20 GB free for the app, database, artwork and preview cache</td><td>An SSD with 50 GB or more for HomeFlix itself. Media can live on any drives.</td></tr>
+        <tr><td><b>Media storage</b></td><td>Any local or USB drive the server can read</td><td>Several drives, or cloud drives through rclone, added in <b>Settings → Storage</b></td></tr>
+        <tr><td><b>Network</b></td><td>100 Mbps wired or 5 GHz Wi-Fi</td><td>Gigabit wired Ethernet for the server</td></tr>
+      </table>
+
+      <h3>Transcoding and streaming</h3>
       <ul>
-        <li><b>A computer that stays on</b>, running Linux (Ubuntu or Debian recommended) or macOS, with your media on its drives.</li>
-        <li><b>Go 1.24+</b>, <b>Node.js 18+</b> and <b>FFmpeg</b>.</li>
-        <li><b>A free TMDB API key</b> for posters, backdrops, cast and trailers. Create one in your account settings at <a href="https://www.themoviedb.org/settings/api">themoviedb.org</a>.</li>
-        <li>Optional: <b>Redis</b> for faster asset loading, <b>rclone</b> for cloud drives, <b>Docker</b> for Jackett.</li>
-        <li>For the TV app: an <b>Android TV or Google TV</b> device running Android 6.0 or newer, on the same network as the server.</li>
+        <li><b>Direct play</b> sends the file as it is, so it barely uses the CPU. HomeFlix uses it whenever the device can play the file.</li>
+        <li><b>HLS transcoding</b> runs FFmpeg when a device can't play a file. Without a hardware encoder, plan for about 2 to 4 CPU cores per 1080p stream. With Quick Sync, NVENC or VAAPI, one machine handles several streams. HomeFlix detects the encoder, or you can set <code>HW_ACCEL</code>.</li>
+        <li><b>Bandwidth per stream:</b> about 8 to 20 Mbps for 1080p, and 40 to 80 Mbps or more for 4K remuxes.</li>
       </ul>
+
+      <h3>Software</h3>
+      <table>
+        <tr><th></th><th>Required</th><th>Optional</th></tr>
+        <tr><td><b>Installed directly</b></td><td>Go 1.24+, Node.js 18+ (22 works), FFmpeg, Git</td><td>Redis for faster asset loading, rclone for cloud drives</td></tr>
+        <tr><td><b>With Docker</b></td><td>Docker 20.10+ with Docker Compose</td><td>Jackett runs as a container</td></tr>
+        <tr><td><b>Accounts</b></td><td>A free <a href="https://www.themoviedb.org/settings/api">TMDB API key</a></td><td>OpenSubtitles account for subtitle downloads</td></tr>
+      </table>
+
+      <h3>TV and other devices</h3>
+      <table>
+        <tr><th></th><th>Minimum</th><th>Recommended</th></tr>
+        <tr><td><b>TV app</b></td><td>Android TV 6.0 or newer, 2 GB RAM. The app scales caches and buffers down on low-memory TVs.</td><td>Android TV 9+ or Google TV, 3 GB RAM or more</td></tr>
+        <tr><td><b>TV storage</b></td><td>About 50 MB free (the app is about 13 MB)</td><td>100 MB free, for updates downloaded in the background</td></tr>
+        <tr><td><b>TV network</b></td><td>Same network as the server, 5 GHz Wi-Fi</td><td>Wired Ethernet, above all for 4K</td></tr>
+        <tr><td><b>Web app</b></td><td>A current Chrome, Edge, Firefox or Safari</td><td>A Chromium browser for the widest direct-play support</td></tr>
+      </table>
     </section>
 
     <section id="server">
@@ -283,6 +312,6 @@ adb install -r homeflix-tv-v5.apk</code></pre>
   <nav aria-label="Code"><h4>Code</h4><a href="https://github.com/azad25/homeflix-wifi">Server on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app">TV app on GitHub</a><a href="https://github.com/azad25/homeflix-tv-app/releases/latest">Latest TV release</a></nav>
 </footer>
 
-<script src="static/js/main.js?v=5" defer></script>
+<script src="static/js/main.js?v=6" defer></script>
 </body>
 </html>
